@@ -1408,7 +1408,13 @@
       for (const r of rules) {
         if (out.length > 2000) return;
         if (r.cssRules && r.conditionText !== undefined) walk(r.cssRules, (t) => wrap(`@${r.constructor.name === 'CSSSupportsRule' ? 'supports' : 'media'} ${r.conditionText}{${t}}`));
-        else if (r.selectorText && r.selectorText.includes(':hover')) out.push(wrap(`${r.selectorText.replace(/:hover/g, '[data-lite-hover]')}{${r.style.cssText}}`));
+        else if (r.selectorText && r.selectorText.includes(':hover')) {
+          // Web test 30: a rule that holds while the pointer is NOT there (:not(:hover),
+          // which hides a slideshow's arrows) cannot be undone by a copy: the rule itself
+          // is made to take the mark as the pointer.
+          if (/:not\([^)]*:hover/.test(r.selectorText)) { try { r.selectorText = r.selectorText.replace(/:hover/g, ':is(:hover, [data-lite-hover])'); } catch (e) { /* kept as it is */ } }
+          else out.push(wrap(`${r.selectorText.replace(/:hover/g, '[data-lite-hover]')}{${r.style.cssText}}`));
+        }
       }
     };
     for (const sh of document.styleSheets) { try { walk(sh.cssRules, (t) => t); } catch (e) { /* another site's sheet: not readable */ } }
@@ -1750,7 +1756,17 @@
   // Text of a list of blocks, cut at 3,300 characters from `from`, with the share of
   // the whole page's text read so far (this part's end, counted in page characters).
   const cutRead = (I, list, from, cmd) => {
-    const text = list.map((b) => b.text).join('\n');
+    // Web test 30: text that is not shown (a closed tab's panel, a part the page has
+    // hidden) is one line here too, as in `read`; it was given as if it were shown.
+    const parts = [];
+    let hid = 0, hidHead = '';
+    const flush = () => { if (hid) parts.push(`(hidden text left out: ${hid} characters, starting "${clean(hidHead, 80)}"; litectl find TEXT searches it)`); hid = 0; hidHead = ''; };
+    for (const b of list) {
+      if (!b.h && !bshown(b)) { if (!hid) hidHead = b.text; hid += b.text.length; continue; }
+      flush(); parts.push(b.text);
+    }
+    flush();
+    const text = parts.join('\n');
     from = Math.max(0, from | 0);
     const part = text.slice(from, from + 3300);
     const r = { doc: lite.doc, url: location.href, text: part };
@@ -3181,8 +3197,19 @@
     if (!tplus.length && !tminus.length && a.order && b.order && a.order.join('\n') !== b.order.join('\n')) {
       let k = 0;
       while (k < a.order.length && a.order[k] === b.order[k]) k++;
-      out.reordered = 'the same text in a new order (rows sorted or moved)';
-      out.order_now = cut(a.order.slice(k, k + 6), 5);
+      // Web test 30: only when it is the same lines. A line that went (a paragraph the
+      // page hid, the same words still standing elsewhere) or came is said as that.
+      const tally = (l) => { const m = new Map(); for (const x of l) m.set(x, (m.get(x) || 0) + 1); return m; };
+      const ta = tally(a.order), tb = tally(b.order), went = [], came = [];
+      for (const [x, c] of tb) if ((ta.get(x) || 0) < c) went.push(x);
+      for (const [x, c] of ta) if ((tb.get(x) || 0) < c) came.push(x);
+      if (went.length || came.length) {
+        if (came.length) out.text_new = cut(came, 8);
+        if (went.length) out.text_gone = cut(went, 5);
+      } else {
+        out.reordered = 'the same text in a new order (rows sorted or moved)';
+        out.order_now = cut(a.order.slice(k, k + 6), 5);
+      }
     }
     if (a.frames && b.frames) {
       const fr = a.frames.filter((u, i) => u !== b.frames[i]);
