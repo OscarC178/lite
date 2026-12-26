@@ -123,6 +123,46 @@ prod9_abort find a page's process through `litectl mem`. In the run above the st
 `coredumpctl info` gave nothing, so prod9_abort's "no core of lite itself" could not fail: it
 passed there without showing anything.
 
+## Evening of 26 December: branch `mac-first-read` (not merged; main is paused)
+
+Run 51995683349 on `5566762`, GitHub's hosted Mac (virtual Apple M1, 3 cores, macOS 15),
+all four jobs got a machine:
+
+| What | Result |
+|---|---|
+| Build, unit tests | pass (35 + 4) |
+| Functional checks, three groups | 150 of 151, 94 of 96, 134 of 138: **378 of 385, no new failure**; the 7 are the listed Linux-only or Mac-timing ones |
+| Fixed tasks | 8 of 8 in 21 s and 8 of 8 in 19 s (Linux 17 s, 15 s) |
+| Window test (real clicks and keys) | 6 of 6 |
+| Smoke | every line but one: a page process and the network process were alive 10 s after `quit` |
+| Traced first read (`cloud/mac/first.sh`) | the page, not a blank one, in 3 of 3 |
+
+Timing, ms, two passes, against Linux the same evening (this container, same commit's
+source): small look 207, 211 (173); small click 62, 87 (56); small fill 85, 62 (56); small
+steps x5 334, 331 (260); big look 315, 276 (233); big click, no change 130, 145 (119); big
+click, change 185, 178 (132); big fill 156, 154 (145); big steps x5 846, 1131 (658); reads
+8 to 59 (4 to 30). The earlier run on the same branch (`4e1ef01`, run 51985865987) was
+quicker: small steps x5 291, 292; big steps x5 722, 831; small click 54 to 64. The hosted
+Mac's timings move 20 to 40% between runs, so: clicks and reads on small pages are within
+about 10 to 30% of Linux, large-page steps 10 to 70% slower depending on the run.
+
+**The blank first read is fixed on this branch.** The trace showed the cause: on a cold
+machine WebKit's page process took over a second to start; until then WebKit said "not
+loading" and reported nothing about the load asked for, and lite's read gave up after 1 s
+with a blank page or "did not arrive". Three changes, all Mac-only: a load asked for and
+not yet reported counts as loading (10 s at most); what WebKit says about a load that a
+later `load_uri` replaced is dropped; a blank commit while a web address is awaited is
+not taken for its arrival. Check group 1, which failed on this in every earlier run,
+passed twice' worth of its files (fix10, prod5_errors, prod3_replies) in this run.
+
+**Still open on the Mac:**
+
+- Processes left after `quit`: 1 run in 4 on this branch (two processes started in lite's
+  first second; they are not in the list lite keeps, or the 5 s shell did not end them).
+  Cookie survival and "nothing left after kill -9" passed in all four.
+- Timing spread on the hosted machine is wide; a real Mac has not been measured.
+- No AI has driven the Mac build on public sites.
+
 ## Runs of 26 December, afternoon (where the Mac build stands)
 
 All on GitHub's hosted Mac (virtual Apple M1, 3 cores, macOS 15). Several jobs were
