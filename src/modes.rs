@@ -211,7 +211,7 @@ pub fn is_tracker_site(site: &str) -> bool {
 }
 
 /// Owner-only write: to a temporary file in the same folder, then renamed into place.
-fn write_private(path: &Path, text: &str) -> std::io::Result<()> {
+pub fn write_private(path: &Path, text: &str) -> std::io::Result<()> {
     use std::io::Write;
     use std::os::unix::fs::OpenOptionsExt;
     if let Some(d) = path.parent() {

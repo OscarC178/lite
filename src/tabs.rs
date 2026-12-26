@@ -68,10 +68,11 @@ pub(crate) fn env_u64(k: &str, d: u64) -> u64 {
 
 /// On/off setting from the environment: "off"/"0"/"no" turn it off, "on"/"1"/"yes" on,
 /// anything else (or unset) gives the default. Read once per call site.
-/// Round 7: LITE_TRACKERS=on blocks the tracker list in every mode (default off).
+/// Known tracker and advert hosts are blocked in every tab, a person's and an agent's
+/// (LITE_TRACKERS=off: only frames from them are).
 pub fn trackers_on() -> bool {
     static F: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *F.get_or_init(|| setting("LITE_TRACKERS", false))
+    *F.get_or_init(|| setting("LITE_TRACKERS", true))
 }
 
 /// Is a tracker filter (full, or frames only) wanted at all?
@@ -470,6 +471,8 @@ pub struct Tab {
     /// that session may act on it (others are refused unless `--any-session`). None: a
     /// person's tab or the default session's.
     pub owner: Option<String>,
+    /// Agent mode (lean.rs): how this tab loads its pages.
+    pub way: crate::lean::Way,
     /// prod6: this tab is a session's current tab and that session is active: kept awake
     /// while hidden (like a pinned run's tab), not frozen, slept only at the hard figure.
     pub session_keep: bool,
@@ -674,6 +677,13 @@ pub struct App {
     /// Round 3: script mode per site, the compiled Light filter (version, filter) and
     /// WebKit's store for it.
     pub modes: RefCell<Modes>,
+    /// Agent mode: the owner and the `--pictures` wish of the tab about to be made (known
+    /// before its view is, so its first load is right).
+    pub next_owner: RefCell<Option<String>>,
+    pub next_pictures: Cell<bool>,
+    pub site_notes: RefCell<crate::lean::Notes>,
+    /// The filter for lean tabs (fonts, video, sound).
+    lean_filter: RefCell<Option<(String, UserContentFilter)>>,
     light: RefCell<Option<(String, UserContentFilter)>>,
     light_building: Cell<bool>,
     light_again: Cell<bool>,
@@ -833,6 +843,10 @@ impl App {
             opened: RefCell::new(vec![]),
             load_hooks: RefCell::new(vec![]),
             modes: RefCell::new(Modes::load(profile.as_deref())),
+            next_owner: RefCell::new(None),
+            next_pictures: Cell::new(false),
+            site_notes: RefCell::new(crate::lean::Notes::load(profile.as_deref())),
+            lean_filter: RefCell::new(None),
             light: RefCell::new(None),
             light_building: Cell::new(false),
             light_again: Cell::new(false),
@@ -1016,7 +1030,8 @@ impl App {
             uri: url.to_string(),
             edited: false,
             playing: false,
-            owner: None,
+            owner: self.next_owner.borrow_mut().take(),
+            way: crate::lean::Way { asked: self.next_pictures.take(), ..Default::default() },
             session_keep: false,
             opener: None,
             foreign_nav: None,
@@ -2666,7 +2681,8 @@ impl App {
         // was never placed, so it could not sleep). It is added to open tabs when ready
         // (build_trackers); a tracker frame in those first ~50 ms is still not read
         // (frames.rs refuses frames from tracker hosts).
-        if trackers_on() && self.trackers.borrow().is_none() && !self.queue.borrow().is_empty() {
+        // Only LITE_TRACKERS=on, said outright, holds the first pages back until it is built.
+        if std::env::var("LITE_TRACKERS").as_deref() == Ok("on") && self.trackers.borrow().is_none() && !self.queue.borrow().is_empty() {
             self.build_trackers();
             if self.trackers_building.get() {
                 return;
@@ -3698,9 +3714,9 @@ impl App {
         let me = self.me.clone();
         glib::idle_add_local_once(crate::control::g0("tabs.rs:3610", move || {
             let Some(a) = me.upgrade() else { return };
+            *a.next_owner.borrow_mut() = owner.clone();
             let id = a.open_tab(&url, !behind);
             if let Some(o) = owner {
-                a.with(id, |t| t.owner = Some(o.clone()));
                 a.refresh_label(id);
                 a.note(format!("tab {id}: popup of tab {from}, belongs to session {o}"));
             }
@@ -4812,7 +4828,7 @@ impl App {
             if !free {
                 let st = self.with(n, |t| (t.state == State::Awake && t.view.is_some(), held_by_other(t, r.client.as_deref())));
                 let shown = self.current.get() == Some(n);
-                let hidden_ok = matches!(r.cmd.as_str(), "snapshot" | "read" | "click" | "fill" | "press" | "console" | "net" | "wait" | "find" | "outline" | "look" | "upload" | "scripts" | "query" | "data" | "fieldinfo" | "hiddenfield" | "go" | "settle")
+                let hidden_ok = matches!(r.cmd.as_str(), "snapshot" | "read" | "click" | "fill" | "press" | "console" | "net" | "wait" | "find" | "outline" | "look" | "upload" | "scripts" | "query" | "data" | "pictures" | "fieldinfo" | "hiddenfield" | "go" | "settle")
                     // prod6: a session's commands all act on its own tab, shown or not.
                     || (r.session.is_some());
                 // prod6 finishing (LITE_MODE_PINNED): `mode` acts on the tab its client
@@ -5216,6 +5232,11 @@ impl App {
                 let Some(v) = self.target_of(&r).and_then(|i| self.view_of(i)) else {
                     return reply(serde_json::json!({"ok":false,"error":"no awake tab","next":"litectl tabs"}));
                 };
+                // Agent mode: a picture of the page shows all of it.
+                let tid = self.target_of(&r).unwrap_or(0);
+                if self.with(tid, |t| t.way.lean && t.owner.is_some()).unwrap_or(false) {
+                    return self.way_full(tid, "shot shows the page in full", false, Box::new(move |a| a.handle(r)));
+                }
                 let tx = r.reply.clone();
                 v.snapshot(webkit6::SnapshotRegion::Visible, webkit6::SnapshotOptions::NONE, None::<&gio::Cancellable>, move |res| {
                     let out = match res.map_err(|e| e.to_string()).and_then(|t| t.save_to_png(&path).map_err(|e| e.to_string())) {
@@ -5300,7 +5321,7 @@ impl App {
             "back" => self.back_cmd(self.target_of(&r), r.reply.clone()),
             "press" if r.args.len() == 1 && r.args[0].eq_ignore_ascii_case("Alt+ArrowLeft") => self.back_cmd(self.target_of(&r), r.reply.clone()),
             // Part B: agent commands, in src/drive.rs.
-            "snapshot" | "read" | "click" | "fill" | "press" | "console" | "net" | "wait" | "find" | "outline" | "look" | "upload" | "scripts" | "query" | "data" | "fieldinfo" | "hiddenfield" => {
+            "snapshot" | "read" | "click" | "fill" | "press" | "console" | "net" | "wait" | "find" | "outline" | "look" | "upload" | "scripts" | "query" | "data" | "pictures" | "fieldinfo" | "hiddenfield" => {
                 // prod8 (LITE_RELOAD_NOTE): a read of a page that loaded again after the
                 // last action replied (the page reloaded itself after `click Save`) says
                 // so, once; any other page command forgets the mark.
@@ -5439,6 +5460,7 @@ impl App {
         // Round 7: the tracker filter goes in every mode (remove_all_filters below takes
         // it out too, so it is added again each time).
         let trk = self.trackers.borrow().clone();
+        let lean = if self.apply_way(id, uri) { self.lean_filter.borrow().clone() } else { None };
         let Some((v, had)) = self.with(id, |t| (t.view.clone(), t.filter_id.clone())) else { return };
         if let Some(v) = &v {
             let want_id = match (want_filter.as_ref().map(|(i, _)| i.clone()), trk.as_ref()) {
@@ -5447,13 +5469,17 @@ impl App {
                 (None, Some((t, _))) => Some(t.clone()),
                 (None, None) => None,
             };
+            let want_id = match &lean {
+                Some((l, _)) => Some(format!("{}+{l}", want_id.unwrap_or_default())),
+                None => want_id,
+            };
             if had != want_id {
                 if let Some(ucm) = v.user_content_manager() {
                     ucm.remove_all_filters();
                     if let Some((_, f)) = &want_filter {
                         ucm.add_filter(f);
                     }
-                    if let Some((_, f)) = &trk {
+                    for (_, f) in trk.iter().chain(lean.iter()) {
                         ucm.add_filter(f);
                     }
                 }
@@ -5550,6 +5576,32 @@ impl App {
             }
             a.next_placement();
         });
+    }
+
+    /// Agent mode: build the filter for lean tabs once; tabs already open get it when ready.
+    pub fn build_lean(&self) {
+        if !crate::lean::on() {
+            return;
+        }
+        let me = self.me.clone();
+        let bytes = glib::Bytes::from_static(crate::lean::FILTER.as_bytes());
+        self.filter_store.save("lite-lean-1", &bytes, None::<&gio::Cancellable>, move |r| {
+            let Some(a) = me.upgrade() else { return };
+            match r {
+                Ok(f) => {
+                    *a.lean_filter.borrow_mut() = Some(("lite-lean-1".into(), f));
+                    let open: Vec<(u32, String)> = a.tabs.borrow().iter().filter(|t| t.view.is_some() && t.owner.is_some()).map(|t| (t.id, t.uri.clone())).collect();
+                    for (id, uri) in open {
+                        a.apply_mode(id, &uri);
+                    }
+                }
+                Err(e) => a.note(format!("lean filter failed to build: {e}; agents' tabs load fonts and video")),
+            }
+        });
+    }
+
+    pub fn me(&self) -> Weak<App> {
+        self.me.clone()
     }
 
     /// Build (or rebuild) the Light filter if its text has changed. Async; tabs waiting

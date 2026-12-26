@@ -364,7 +364,7 @@ const SAFE: &[&str] = &[
 /// Bookkeeping that an agent does not need. "tab" and "ms" are kept for the tab
 /// commands (open's new tab number, tab's switch time), dropped for page commands.
 fn skip(cmd: &str, k: &str) -> bool {
-    let page_cmd = ["snapshot", "read", "click", "hover", "drag", "fill", "press", "console", "net", "wait", "scripts", "query", "data", "back"].contains(&cmd);
+    let page_cmd = ["snapshot", "read", "click", "hover", "drag", "fill", "press", "console", "net", "wait", "scripts", "query", "data", "pictures", "back"].contains(&cmd);
     // r9u fix5: "holds" is only a hint for litectl's own late-control wait.
     k == "ok" || k == "untrusted" || k == "holds" || (page_cmd && (k == "tab" || k == "ms"))
 }
@@ -975,7 +975,7 @@ fn ensure_lite(sock: &PathBuf) -> Result<(), String> {
 /// page: conditions use lite's own `wait` and `query` commands.
 /// The page commands a step may be (in `steps`, in a loop's body, and as a `look` item).
 /// One list: the three copies had drifted apart.
-const STEP_CMDS: &[&str] = &["data", "open", "click", "hover", "drag", "fill", "press", "wait", "back", "snapshot", "read", "find", "outline", "query",
+const STEP_CMDS: &[&str] = &["data", "pictures", "open", "click", "hover", "drag", "fill", "press", "wait", "back", "snapshot", "read", "find", "outline", "query",
     "scripts", "console", "net", "tabs", "tab", "downloads", "dialog", "shot", "upload", "reload"];
 /// Step commands that are not `look` items.
 const LOOK_NOT: &[&str] = &["open", "tabs", "downloads", "read", "outline"];
@@ -1540,7 +1540,7 @@ enum Stop {
 /// One plain step's reply, with the old stop rules. `next_snap`: the next item is a
 /// snapshot (then an `open` does not wait here); `later_refs`: a later step uses a ref.
 /// Commands whose reply is the page itself.
-const READS: &[&str] = &["snapshot", "read", "find", "outline", "query", "data"];
+const READS: &[&str] = &["snapshot", "read", "find", "outline", "query", "data", "pictures"];
 
 /// Does this step give the whole page (so the step before need not list what changed)?
 fn whole_read(s: &Step) -> bool {
@@ -2469,6 +2469,7 @@ Most jobs are one command:
 Pages and reading: open URL, tabs [--long], tab N, close N, reload, back, snapshot [--from N] [--ids],
   read [REF] [--all] [--from N], read --article [--all], find TEXT [--scroll], outline, query 'CSS'
   data 'ROW CSS' name=CSS link='CSS@href' ...  (records as JSON, one a line)
+  pictures [REF] (list them; or save one to a file), look/open URL --pictures (load them)
 Acting: click REF|NAME (a bare number is a ref; name:3 or '\"3\"' is the control named 3),
   fill REF|NAME TEXT, press KEY [REF], wait TEXT [--gone] [--timeout S] (30 s at most), upload REF PATH
 Page tools: dialog accept|dismiss, console, net [--failed], scripts, mode full|light|noscripts, mute
@@ -2722,6 +2723,7 @@ fn run_look(sock: &PathBuf, args: &[String], raw: bool) -> ! {
     LOOK_JSON.with(|j| j.set(json));
     let usage = "litectl look URL [URL2 ...] [--for WORDS]... | litectl look URL 'click NAME' 'fill 3 Ada' --for WORDS (--limit N, --scroll)";
     let (mut qs, mut items, mut limit, mut scroll) = (vec![], vec![], 6000u64, false);
+    let mut pictures = false; // agent mode: load this page's pictures too
     let mut k = 0;
     while k < args.len() {
         match args[k].as_str() {
@@ -2735,6 +2737,10 @@ fn run_look(sock: &PathBuf, args: &[String], raw: bool) -> ! {
             }
             "--scroll" => {
                 scroll = true;
+                k += 1;
+            }
+            "--pictures" => {
+                pictures = true;
                 k += 1;
             }
             "--json" => {
@@ -2948,7 +2954,11 @@ fn run_look(sock: &PathBuf, args: &[String], raw: bool) -> ! {
                 did.clear();
             }
             let wire = if reuse_open() { "go" } else { "open" };
-            match ask(sock, wire, &[it.clone()]) {
+            let mut go = vec![it.clone()];
+            if pictures {
+                go.push("--pictures".into());
+            }
+            match ask(sock, wire, &go) {
                 Some(o) if o.get("ok") == Some(&serde_json::Value::Bool(true)) => {
                     // prod3 (fault D2): a new tab was opened instead of the shown one; say so.
                     if let (true, Some(n)) = (true, o.get("note").and_then(|n| n.as_str())) {
@@ -3690,7 +3700,7 @@ fn explain_missing(sock: &PathBuf, lines: &[serde_json::Value]) -> String {
 }
 
 /// r9u fix9: read commands that `look` runs as items (their reply is printed in place).
-const LOOK_READS: &[&str] = &["data", "console", "net", "scripts", "find", "read", "outline", "query"];
+const LOOK_READS: &[&str] = &["data", "pictures", "console", "net", "scripts", "find", "read", "outline", "query"];
 
 /// r9u fix9: does a look item name a page (has a scheme, a dot, a slash or a port, or is
 /// localhost)? A bare word such as `console` does not.

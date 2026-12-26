@@ -147,8 +147,8 @@ impl App {
     /// A new tab for session `s`, opened behind (the window is not changed).
     fn session_open(&self, s: &str, url: &str) -> Result<(u32, Option<String>), String> {
         let note = self.make_room(s)?;
+        *self.next_owner.borrow_mut() = Some(s.to_string());
         let id = self.open_tab(url, false);
-        self.with(id, |t| t.owner = Some(s.to_string()));
         self.set_current(s, id);
         self.refresh_label(id);
         Ok((id, note))
@@ -210,6 +210,16 @@ impl App {
         self.sessions.borrow_mut().entry(s.clone()).or_insert_with(|| Sess { current: None, last: now, modes: HashMap::new() }).last = now;
         let cur = self.sessions.borrow().get(&s).and_then(|x| x.current).filter(|c| self.with(*c, |_| ()).is_some());
         let cmd = r.cmd.clone();
+        // Agent mode: `--pictures` on an address loads that page in full (lean.rs).
+        if matches!(cmd.as_str(), "open" | "go") {
+            let n = r.args.len();
+            r.args.retain(|a| a != "--pictures");
+            let want = r.args.len() < n;
+            if let Some(id) = r.pin.or(cur).filter(|_| cmd == "go") {
+                self.way_asked(id, want);
+            }
+            self.next_pictures.set(want);
+        }
         match cmd.as_str() {
             "session" => {
                 let end = r.args.first().map(|a| a == "end").unwrap_or(false);

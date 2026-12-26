@@ -746,6 +746,24 @@ impl App {
             let _ = r.reply.send(json!({"ok":false,"error":"no tab","next":"litectl open URL"}));
             return;
         };
+        // Agent mode (lean.rs): once for each page, before the first command that works on it.
+        if !r.args.iter().any(|a| a == "--way-done") && self.way_unchecked(id) && matches!(r.cmd.as_str(), "snapshot" | "read" | "find" | "outline" | "query" | "data" | "look" | "click" | "fill" | "press" | "pictures") && self.dialog_text(id).is_none() {
+            return self.settle(id, Duration::ZERO, Box::new(move |a: &App, _, _| {
+                let gen = a.with(id, |t| t.nav_gen);
+                a.way_check(id, Box::new(move |a: &App| {
+                    // Asked once, whatever came of it (a page still loading, no script).
+                    a.with(id, |t| if Some(t.nav_gen) == gen { t.way.checked = gen });
+                    let mut r = r;
+                    r.args.push("--way-done".into());
+                    a.drive(r)
+                }))
+            }));
+        }
+        let mut r = r;
+        r.args.retain(|a| a != "--way-done");
+        if matches!(r.cmd.as_str(), "click" | "fill" | "press") {
+            self.with(id, |t| t.way.acted = Some(t.nav_gen));
+        }
         // prod3 (fault C3): `click NAME` on a page with frames asks every frame for the
         // name first, then runs the click with what they hold: if the name is also in a
         // frame, the top page refuses and lists both (before, the top page's control was
@@ -869,6 +887,7 @@ impl App {
         // error instead, said at the moment the reply is ready.
         let reads = matches!(r.cmd.as_str(), "snapshot" | "read" | "find" | "outline" | "query" | "data" | "look");
         let me_gw = self.me.clone();
+        let first_look = r.cmd == "look" && flag_num(&r.args, "--from").unwrap_or(0) == 0;
         let send = move |mut v: Value| {
             // prod4: an error page (HTTP 4xx/5xx) says so, with its status number.
             if reads && v["ok"] == true && crate::tabs::prod4("LITE_PROD4_REPLIES") {
@@ -876,6 +895,18 @@ impl App {
                 // prod8 (LITE_BLANK_STATUS): only a web page has a status; about:blank kept
                 // the last page's "HTTP 500".
                 let web = me_gw.upgrade().and_then(|a| a.with(id, |t| t.uri.starts_with("http"))).unwrap_or(true);
+                // Agent mode: how the page was loaded, on `look` and when it has just changed.
+                if let Some(a) = me_gw.upgrade() {
+                    if a.with(id, |t| std::mem::take(&mut t.way.tell)).unwrap_or(false) || first_look {
+                        let m = a.way_line(id);
+                        if m.starts_with("stopped") {
+                            v.as_object_mut().map(|o| o.remove("playbook"));
+                        }
+                        if !m.is_empty() {
+                            v["mode"] = m.into();
+                        }
+                    }
+                }
                 if let Some(c) = code.filter(|c| *c >= 400 && web) {
                     v["status"] = format!("HTTP {c}: the server answered with an error page").into();
                 }
@@ -1133,7 +1164,8 @@ impl App {
                     }
                     k += if args[k].starts_with("--") { 2 } else { 1 };
                 }
-                let call = format!("window.__lite.look({}, {from}, {limit}, {FMARK})", Value::Array(qs));
+                let lean = self.with(id, |t| t.way.lean).unwrap_or(false);
+                let call = format!("window.__lite.look({}, {from}, {limit}, {FMARK}, {lean})", Value::Array(qs));
                 let session = r.session.clone().unwrap_or_default();
                 self.settle_f(id, Box::new(move |a, ms, capped, f| {
                     let Some(v) = a.view_of(id) else { return send(a.gone(id)) };
@@ -1162,6 +1194,7 @@ impl App {
                     });
                 }));
             }
+            "pictures" => self.pictures_cmd(id, &args, Rc::new(send)),
             // data ROW NAME=SELECTOR[@ATTR]... [--from N]: records as JSON, one a line.
             "data" => {
                 let from = flag_num(&args, "--from").unwrap_or(1).max(1) as usize;

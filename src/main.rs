@@ -17,6 +17,7 @@ mod drive;
 mod frames;
 mod history;
 mod home;
+mod lean;
 mod login;
 mod mem;
 mod netlog;
@@ -205,6 +206,7 @@ fn main() {
     // Round 3: build the Light filter now (a few ms), so it is ready for the first page.
     app.build_light();
     app.build_trackers();
+    app.build_lean();
 
     // Messages from worker threads (control socket, memory thread, freezer).
     let me = std::rc::Rc::downgrade(&app);

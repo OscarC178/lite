@@ -5,10 +5,17 @@
 
 LITECTL=/path/to/litectl picks the build. Needs a screen (WAYLAND_DISPLAY). Each part
 starts its own lite with a throwaway profile under tmp/ and quits it."""
-import json, http.server, os, re, sys, threading, time
+import http.server, json, os, re, struct, sys, threading, time, zlib
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import test_scorecard as T
-from test_scorecard import Lite, check, rows
+from test_scorecard import check, rows
+
+
+class Lite(T.Lite):
+    """T.Lite with switches, and its folder at hand."""
+    def __init__(self, name, **env):
+        super().__init__(name); self.dir = os.path.dirname(self.env["LITE_RUNTIME_DIR"]); self.env.update(env)
+
 
 PORT = 18872
 A, B = f"http://127.0.0.1:{PORT}", f"http://127.0.0.2:{PORT}"
@@ -31,11 +38,34 @@ PAGES = {
 }
 
 
+# A small real picture (PNG), made here.
+def png(w=80, h=60):
+    c = lambda t, d: struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d))
+    return b"\x89PNG\r\n\x1a\n" + c(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)) + c(b"IDAT", zlib.compress((b"\0" + b"\x20\x80\xc0" * w) * h)) + c(b"IEND", b"")
+
+
+WORDS = "<p>" + "Plain words about the harbour and its boats. " * 12 + "</p>"
+PAGES |= {
+    "/pics": "<title>Pics</title><style>@font-face{font-family:F;src:url(/f.woff2)} p{font-family:F}</style>" + WORDS +
+             "<img src=/p.png?red alt='A red boat' width=80 height=60><video src=/v.mp4 width=80 height=60 preload=auto></video>",
+    "/chart": "<title>Chart</title><h1>Rain</h1><canvas id=c width=900 height=600></canvas><script>i=new Image;i.onload=()=>{c.getContext('2d').drawImage(i,0,0);h=document.createElement('p');h.textContent='Chart drawn';document.body.append(h)};i.src='/p.png?chart'</script>",
+    # Shows nothing until its picture has come.
+    "/late": "<title>Late</title><div></div><script>i=new Image;i.onload=()=>{document.querySelector('div').textContent='Here at last'};i.src='/p.png?late'</script>",
+    "/check": "<title>Just a moment...</title><p>Checking</p><img src=/p.png?check width=300 height=300>",
+    "/ads": f"<title>Ads</title>{WORDS}<b id=b>no advert</b><script src={B}/ad.js></script>",
+}
+
+
 class H(http.server.BaseHTTPRequestHandler):
     def log_message(self, *a): pass
     def do_GET(self):
         path, _, q = self.path.partition("?"); SEEN.append((self.headers.get("Host", ""), self.path))
         if path == "/slow": time.sleep(1.5)
+        if path in ("/p.png", "/ad.js"):
+            b, t = (png(), "image/png") if path == "/p.png" else (b"b.textContent='advert here'", "text/javascript")
+            self.send_response(200); self.send_header("Content-Type", t); self.send_header("Content-Length", str(len(b))); self.end_headers()
+            try: return self.wfile.write(b)
+            except OSError: return  # a load that was cut short
         body = "<title>Slow</title><button onclick=\"this.after(' pressed')\">Press</button>" if path == "/slow" else f"<title>Found</title><p>Found: {q}</p>" if path == "/found" else PAGES.get(path)
         b = ("<!doctype html><meta charset=utf-8>" + (body or "Not here")).encode()
         self.send_response(200 if body else 404); self.send_header("Content-Type", "text/html; charset=utf-8"); self.send_header("Content-Length", str(len(b))); self.end_headers(); self.wfile.write(b)
@@ -75,7 +105,38 @@ def short():
         o = l("data", "article.p", "name=h3["); check("short: a bad selector is refused", l.code == 1 and "selector" in o, o)
 
 
-ALL = ["first", "names", "short"]
+def asked(what): return [p for _, p in SEEN if what in p]
+
+
+def lean():
+    # C: an agent's tab leaves pictures, fonts and films out until they are needed.
+    with Lite("am-lean") as l:
+        U = A + "/pics"; SEEN.clear()
+        o = l("look", U); check("lean: no picture, font or film is fetched, and the reply says lean", "mode: lean" in o and not asked("p.png") and not asked("f.woff2") and not asked("v.mp4"), o + str(SEEN))
+        check("lean: the text names the picture and its address", '"A red boat"' in o and "/p.png?red" in o, o)
+        m = re.search(r"\[(\d+)\] \"A red boat\"", o); o = l("pictures", m[1] if m else "1"); f = re.search(r"saved_to: (.*)", o)
+        check("lean: one picture is fetched to a file", bool(f) and open(f[1], "rb").read() == png(), o)
+        SEEN.clear(); o = l("look", U, "--pictures"); check("lean: --pictures loads the page in full", "mode: full, because asked for" in o and asked("p.png?red") and asked("f.woff2"), o + str(SEEN))
+        o = l("look", U); check("lean: the next look without it is lean again", "mode: lean" in o, o)
+        SEEN.clear(); shot = os.path.join(l.dir, "a.png"); o = l("shot", shot); o2 = l("snapshot"); check("lean: shot loads the page in full first", os.path.exists(shot) and "mode: full, because shot" in o2, o + o2 + str(SEEN))
+        SEEN.clear(); o = l("look", A + "/check"); check("lean: a bot check is a stop, and nothing more is loaded for it", "mode: stopped" in o and not asked("p.png"), o)
+        o = l("look", A + "/late"); check("lean: an empty page is loaded in full by itself", "Here at last" in o and "mode: full, because the lean page was empty" in o, o)
+        N = os.path.join(l.dir, "prof", "site-notes.json"); n = json.load(open(N))["sites"]; check("lean: the site's note says so", n.get("127.0.0.1", {}).get("step") == "full", str(n))
+        SEEN.clear(); o = l("look", A + "/late"); check("lean: the next visit starts there: one load", "last time" in o and len(asked("/late")) == 1, o + str(SEEN))
+        o = l("look", B + "/chart"); check("lean: a canvas page is loaded in full by itself", "Chart drawn" in o and "canvas or chart" in o, o)
+        l.env.pop("LITE_SESSION", None); SEEN.clear(); o = l("look", B + "/pics"); check("lean: a person's tab loads everything", asked("p.png?red") and asked("f.woff2") and "mode:" not in o, o + str(SEEN))
+
+
+def ads():
+    for sw, want in (("", False), ("off", True)):
+        with Lite("am-ads" + sw, LITE_BLOCK_TEST_HOSTS="127.0.0.2", **({"LITE_TRACKERS": sw} if sw else {})) as l:
+            l("look", A + "/count")
+            for who in ("agent", "person"):
+                if who == "person": l.env.pop("LITE_SESSION", None)
+                SEEN.clear(); o = l("look", A + "/ads"); check(f"ads: {who}, switch {sw or 'as it comes'}: advert script {'runs' if want else 'blocked'}", ("advert here" in o) == want and bool(asked("ad.js")) == want, o + str(SEEN))
+
+
+ALL = ["first", "names", "short", "lean", "ads"]
 if __name__ == "__main__":
     for ip in ("127.0.0.1", "127.0.0.2"):
         s = http.server.ThreadingHTTPServer((ip, PORT), H); s.daemon_threads = True

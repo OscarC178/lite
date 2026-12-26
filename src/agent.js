@@ -1414,6 +1414,48 @@
     return r;
   };
 
+  // ---- agent mode (lean.rs)
+  const picSrc = (i) => i.currentSrc || i.src || '';
+  // Pictures that are content: not tiny, not drawn into the page's own code (data:).
+  const realPics = () => [...document.images].filter((i) => /^https?:/.test(picSrc(i)) && !(+i.getAttribute('width') === 1 || +i.getAttribute('height') === 1) && getComputedStyle(i).display !== 'none' && (i.offsetParent || i.getClientRects().length));
+  // Is the lean page enough to work on? {} or {kind} (see lean.rs), or {stop} for a bot check.
+  lite.needs = () => {
+    if (/^none/.test(pbHint())) return { stop: true };
+    if (/^image\//.test(document.contentType || '')) return { kind: 'picture' };
+    const t = norm(document.body ? document.body.innerText : ''), pics = realPics();
+    const big = [...document.querySelectorAll('canvas')].some((c) => { const r = c.getBoundingClientRect(); return r.width >= 200 && r.height >= 150 && r.width * r.height >= innerWidth * innerHeight * 0.2; });
+    if (big && t.length < 3000) return { kind: 'canvas' };
+    if (t.length < 1500 && /(enable|turn on|allow|requires?|needs?) (your )?(browser'?s? )?(java ?script|images|pictures)|java ?script (is|must be) (disabled|required|enabled|turned)/i.test(t)) return { kind: 'asks' };
+    if (t.length < 200 && pics.length && pics.length * 60 > t.length) return { kind: 'picture' };
+    const fields = document.querySelector('input:not([type=hidden]),select,textarea,button,a[href]');
+    if (t.length < 20 && !fields && document.body && document.body.childElementCount) return { kind: 'empty' };
+    // Links and buttons that hold only a picture with no words for it.
+    let mute = 0;
+    for (const i of pics) { const c = i.closest('a[href],button,[role=button]'); if (c && !i.complete && !norm(i.alt) && !nameOf(c)) mute++; }
+    // An article has such links among its many; what counts is a page worked by them.
+    const ctl = document.querySelectorAll('a[href],button,[role=button]').length;
+    if ((mute >= 3 && mute * 4 >= ctl) || document.querySelector('input[type=image]:not([alt])')) return { kind: 'buttons' };
+    // A map or a gallery: pictures over half the window, and few words.
+    if (t.length < 1500) {
+      let area = 0;
+      for (const i of pics) { const r = i.getBoundingClientRect(); area += Math.max(0, Math.min(r.right, innerWidth) - Math.max(r.left, 0)) * Math.max(0, Math.min(r.bottom, innerHeight) - Math.max(r.top, 0)); }
+      if (area > innerWidth * innerHeight * 0.5) return { kind: 'picture' };
+    }
+    return {};
+  };
+  // After the picture setting and the filter have gone: ask again for what was refused.
+  lite.refetch = () => {
+    for (const l of [...document.querySelectorAll('link[rel~=stylesheet]')].slice(0, 40)) { const n = l.cloneNode(true); n.onload = n.onerror = () => l.remove(); l.after(n); }
+    for (const s of [...document.querySelectorAll('style')].filter((s) => s.textContent.includes('@font-face')).slice(0, 20)) s.textContent = s.textContent;
+    for (const v of document.querySelectorAll('video,audio')) if (v.error || v.networkState === 3) try { v.load(); } catch (_) {}
+    return true;
+  };
+  // Pictures in view that are still on their way.
+  lite.picturesDue = () => realPics().filter((i) => { const r = i.getBoundingClientRect(); return !i.complete && r.bottom > 0 && r.top < innerHeight; }).length + (document.fonts && document.fonts.status === 'loading' ? 1 : 0);
+  const picLine = (i) => `[${refOf(i)}] "${clean(i.alt || i.title || '', 100)}" ${picSrc(i).slice(0, 200)}`;
+  lite.pictures = () => realPics().slice(0, 1000).map(picLine);
+  lite.pictureUrl = (n) => { const e = byRef(n), i = e && (e.tagName === 'IMG' ? e : e.querySelector('img')); return i ? picSrc(i) : ''; };
+
   // data ROW NAME=SELECTOR[@ATTR]...: one record for each element ROW matches, as JSON.
   // An empty selector is the row itself; @href and @src give the full address. The page is
   // only read; password values are never given. A part that is not there is null.
@@ -1634,7 +1676,7 @@
   };
   lite.pbHint = pbHint;
 
-  lite.look = (qs, from, limit, F) => {
+  lite.look = (qs, from, limit, F, pics) => {
     const I = pageIndex(F || null);
     qs = (qs || []).map((q) => norm(q)).filter(Boolean);
     const key = JSON.stringify([qs, limit]);
@@ -1654,6 +1696,12 @@
     if (!from) { const st = styleText(); if (st.length) r.style_text = 'drawn by the page\'s style, not part of its text below: ' + st.map((t) => `"${t}"`).join(', '); }
     const an = awayNote(I);
     if (an) r.unsearched = an;
+    // Agent mode: the pictures a lean tab did not load. Five or fewer are listed; more are
+    // counted (`pictures` lists every one with its address).
+    if (!from && !qs.length && pics) {
+      const p = realPics().filter((i) => i.alt || i.getBoundingClientRect().width >= 60 || +i.getAttribute('width') >= 60);
+      if (p.length) r.pictures = p.length <= 5 ? p.map(picLine) : [`${p.length}, not loaded: litectl pictures lists them (description, address)`];
+    }
     return r;
   };
   // r9t: the whole sentences of `t` that hold any of the words `qs`, in page order,
