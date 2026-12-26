@@ -5,7 +5,7 @@
 
 LITECTL=/path/to/litectl picks the build. Needs a screen (WAYLAND_DISPLAY). Each part
 starts its own lite with a throwaway profile under tmp/ and quits it."""
-import http.server, json, os, re, struct, sys, tempfile, threading, time, zlib
+import http.server, json, os, re, shlex, struct, sys, tempfile, threading, time, zlib
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import test_scorecard as T
 from test_scorecard import check, rows
@@ -58,6 +58,9 @@ PAGES |= {
              "<img src=/p.png?red alt='A red boat' width=80 height=60><video src=/v.mp4 width=80 height=60 preload=auto></video>",
     "/chart": "<title>Chart</title><h1>Rain</h1><canvas id=c width=900 height=600></canvas><script>i=new Image;i.onload=()=>{c.getContext('2d').drawImage(i,0,0);h=document.createElement('p');h.textContent='Chart drawn';document.body.append(h)};i.src='/p.png?chart'</script>",
     "/longpics": "<title>Long</title>" + WORDS * 12 + "<img src=/p.png?long alt='A long boat' width=80 height=60>",
+    "/longdata": "<title>Long data</title><ul>" + "".join(f"<li><b>row {i}</b> <i>Some words to make it long</i></li>" for i in range(300)) + "</ul>",
+    "/unseen": "<title>Unseen</title><style>.zz{display:none}</style>" + "<p>Shown words</p>" * 60 + "<div id=onetrust-banner-sdk>SECRET cookies</div><p style='visibility:hidden'>SECRET</p><div aria-hidden=true>SECRET</div><template>SECRET</template><noscript>SECRET</noscript><dialog>SECRET</dialog>"
+               "<button aria-expanded=false aria-controls=mm>Menu</button><ul id=mm><li>SECRET</ul><p class=zz>SECRET</p><details><summary>Summary</summary>SECRET</details><script></script>",
     # One line waits for its picture.
     "/part": "<title>Part</title>" + WORDS + "<p id=s>not yet</p><img src=/p.png?tide width=80 height=60 onload=\"s.textContent='High water 04:12'\">",
     # Shows nothing until its picture has come.
@@ -72,6 +75,7 @@ PAGES |= {
     "/social": f"""<title>Social</title><h1>Feed</h1><div role=search><form action=/found><input type=search name=q aria-label=Search></form></div>
       <article><p>Ada said hello</p><button onclick="fetch('/did?like')">Like</button> <button aria-expanded=false onclick="m.hidden=false">Show more</button><p id=m hidden>The rest of it</p>
       <a href=/who>Ada's page</a> <a href=# onclick="fetch('/did?connect');return false">Connect</a> <a href=/logout>Leave quietly</a> <a href={A}/who>Elsewhere</a></article>
+      <button onclick="fetch('/did?gone')">Remove post</button> <button id=nameless onclick="fetch('/did?gone')" style="width:20px;height:20px"></button>
       <button onclick="fetch('/did?icon')">Star</button> <label><input type=checkbox onchange="fetch('/did?box')"> Alerts</label>
       <form action=/did method=post><textarea name=t aria-label=Message onkeydown="if(event.key=='Enter')fetch('/did?enter')"></textarea><input type=password name=p aria-label=Secret><button>Send</button></form>
       <script>addEventListener('keydown',e=>{{if(e.key=='l')fetch('/did?key')}})</script>""",
@@ -94,7 +98,7 @@ class H(http.server.BaseHTTPRequestHandler):
             try: return self.wfile.write(b)
             except OSError: return  # a load that was cut short
         body = "<title>Slow</title><button onclick=\"this.after(' pressed')\">Press</button>" if path == "/slow" else f"<title>Found</title><p>Found: {q}</p>" if path == "/found" else PAGES.get(path)
-        b = ("<!doctype html><meta charset=utf-8>" + (body or "Not here")).encode()
+        b = (("" if path == "/robots.txt" else "<!doctype html><meta charset=utf-8>") + (body or "Not here")).encode()
         self.send_response(200 if body else 404); self.send_header("Content-Type", "text/html; charset=utf-8"); self.send_header("Content-Length", str(len(b))); self.end_headers(); self.wfile.write(b)
 
 
@@ -235,7 +239,7 @@ def ads():
 
 def signed():
     # E: a stand-in site on the list (127.0.0.2); 127.0.0.1 is every other site.
-    d = tempfile.mkdtemp(prefix="am-list-", dir=T.ROOT + "/tmp"); F = d + "/sites.txt"; open(F, "w").write("# mine\n127.0.0.2\n")
+    d = tempfile.mkdtemp(prefix="am-list-", dir=T.ROOT + "/tmp"); F = d + "/sites.json"; lv = lambda x: open(F, "w").write(json.dumps({"127.0.0.2": x})); lv("everyday")
     with Lite("am-signed", LITE_SIGNED_PROFILE=d + "/store", LITE_SIGNED_SITES=F) as l:
         S = B + "/social"; person = dict(l.env); person.pop("LITE_SESSION"); agent = l.env
         l.env = person; o = l("signin", A + "/who"); check("signed: signin refuses a site that is not on the list", l.code == 1 and "not on the list" in o, o)
@@ -247,18 +251,29 @@ def signed():
         l("look", S); SEEN.clear(); o = l("click", "Elsewhere"); o2 = l("tabs"); check("signed: a link to another site opens in its own tab", "opened: tab" in o, o + o2)
         n = re.search(r"opened: tab (\d+)", o); l("tab", n[1] if n else "0"); o = l("read"); check("signed: and that tab is in the ordinary store", "Cookie: none" in o and len(asked("/who")) == 1, o + str(SEEN))
         SEEN.clear(); o = l("look", S, "click 'Show more'"); check("signed: opening more text is free", l.code == 0 and "The rest of it" in o, o)
-        for a in (["click", "Like"], ["click", "Connect"], ["click", "Leave quietly"], ["click", "Star"], ["click", "Alerts"], ["click", "Send"], ["press", "l"], ["press", "Enter", "name:Message"], ["open", B + "/logout"], ["fill", "Alerts", "on"]):
+        for a in (["click", "Connect"], ["click", "Leave quietly"], ["click", "Remove post"], ["click", "Alerts"], ["click", "Send"], ["press", "l"], ["press", "Enter", "name:Message"], ["open", B + "/logout"], ["fill", "Alerts", "on"]):
             if a[0] == "press" and len(a) == 3: l("click", "Message"); a = ["press", "Enter"]
-            o = l(*a); time.sleep(.1); check(f"signed: {' '.join(a)[:40]} is refused without --confirm", l.code == 1 and "signed-in site" in o and not asked("/did") and not asked("/logout"), o + str(SEEN))
+            o = l(*a); time.sleep(.1); check(f"signed: {' '.join(a)[:40]} is refused without --confirm", l.code == 1 and "signed-in site, level everyday" in o and "--confirm" in o and not asked("/did") and not asked("/logout"), o + str(SEEN))
         o = l("fill", "Message", "Hello"); check("signed: typing a draft is free", l.code == 0, o)
         for x in ([], ["--confirm"]):
             o = l("fill", "Secret", "abc", *x); check(f"signed: a password is never typed {' '.join(x)}", l.code == 1 and "password" in o, o)
-        o = l("click", "Like", "--confirm"); time.sleep(.2); check("signed: with --confirm it goes ahead", l.code == 0 and asked("/did?like"), o + str(SEEN))
+        l("look", S); o = l("click", "Like"); time.sleep(.2); check("signed: everyday likes freely", l.code == 0 and asked("/did?like"), o + str(SEEN))
+        o = l("click", "Connect"); n = re.search(r"^next: litectl (.*?) # ", o, re.M); o = l(*shlex.split(n[1])) if n else o; time.sleep(.2); check("signed: the command a refusal gives does it", l.code == 0 and asked("/did?connect"), o + str(SEEN)); SEEN.clear()
+        lv("read"); o = l("look", S); check("signed: the level is on the page's reply", "level read" in o and "Ada said hello" in o, o)
+        for a in (["click", "Like"], ["click", "Connect", "--confirm"], ["click", "Ada's page"], ["fill", "Search", "rope"], ["click", "Remove post", "--confirm"]):
+            o = l(*a); time.sleep(.1); check(f"signed: at read, {' '.join(a)} is refused", l.code == 1 and "level read" in o and "only a person" in o and not asked("/did"), o + str(SEEN))
+        o = l("click", "Show more"); check("signed: at read, opening more text is free", l.code == 0 and "The rest of it" in o, o)
+        lv("trusted"); l("look", S); o = l("click", "Connect"); time.sleep(.2); check("signed: trusted connects freely", l.code == 0 and asked("/did?connect"), o)
+        for a in (["click", "Remove post"], ["click", "Star icon"], ["press", "l"], ["open", B + "/logout"]):
+            if a[1] == "Star icon": a = ["click", "css:#nameless"]
+            o = l(*a); time.sleep(.1); check(f"signed: trusted, {' '.join(a)} still asks", l.code == 1 and "level trusted" in o and "--confirm" in o and not asked("/did?gone") and not asked("/logout"), o)
+        o = l("click", "Remove post", "--confirm"); time.sleep(.2); check("signed: and goes ahead with --confirm", l.code == 0 and asked("/did?gone"), o)
+        SEEN.clear(); lv("everyday"); l("look", S)
         o = l("steps", "click Connect --confirm"); time.sleep(.2); check("signed: and so in steps", l.code == 0 and asked("/did?connect"), o + str(SEEN))
         o = l("steps", f"open {S}", "fill Search rope", "press Enter", "read"); check("signed: searching is free", "Found: q=rope" in o, o)
         o = l("look", S, "click \"Ada's page\""); check("signed: following a link is free", "Cookie: who=owner" in o, o)
-        check("signed: the list is as the person left it", open(F).read() == "# mine\n127.0.0.2\n")
-        open(F, "w").write("# none\n"); o = l("look", B + "/who"); check("signed: taken off the list, the site is read signed out", "Cookie: none" in o, o)
+        check("signed: the list is as the person left it", json.load(open(F)) == {"127.0.0.2": "everyday"})
+        open(F, "w").write("{}"); o = l("look", B + "/who"); check("signed: taken off the list, the site is read signed out", "Cookie: none" in o, o)
 
 
 def fetch():
@@ -266,14 +281,39 @@ def fetch():
     PAGES["/plain"] = "<title>Plain &amp; simple</title><h1>Tides</h1>" + WORDS + "<table><tr><td>2 May<td>High 05:02</table><p hidden>Not shown</p>"
     PAGES["/built"] = "<title>Built</title><div id=r></div><script>r.textContent='Built by a script'</script>"
     with Lite("am-fetch", LITE_FETCH="on") as l:
-        o = l("look", A + "/plain"); check("fetch: the words come with no page process", "mode: fetched" in o and "2 May High 05:02" in o and "Plain & simple" in o and "Not shown" not in o and l.pages() == 0, o)
-        o = l("look", A + "/plain", "--for", "2 May"); check("fetch: --for gives the row", "mode: fetched" in o and "High 05:02" in o and "Plain words" not in o, o)
-        o = l("look", A + "/built"); check("fetch: a page a script builds goes to a lean tab in the same command", "mode: lean" in o and "Built by a script" in o, o)
+        o = l("look", A + "/plain"); check("fetch: the words come with no page process", "mode: fetch" in o and "2 May High 05:02" in o and "Plain & simple" in o and "Not shown" not in o and l.pages() == 0, o)
+        o = l("look", A + "/plain", "--for", "2 May"); check("fetch: --for gives the row", "mode: fetch" in o and "High 05:02" in o and "Plain words" not in o, o)
+        o = l("look", A + "/built"); check("fetch: a page a script builds goes to a lean tab in the same command", "mode: lean, because " in o and "Built by a script" in o, o)
         o = l("look", A + "/plain", "--for", "absent"); check("fetch: words that are not there are looked for in a tab", "mode: lean" in o and "0" in o, o)
+        o = l("look", A + "/unseen"); check("fetch: what a reader would not see is left out", "mode: fetch" in o and "Shown words" in o and "Summary" in o and not re.search("SECRET", o), o)
         o = l("look", A + "/count", "click Count"); check("fetch: a page to act on is opened", "mode: lean" in o and "1" in o, o)
 
 
-ALL = ["fetch", "signed", "first", "names", "reveal", "hints", "short", "lean", "ads"]
+def crawl():
+    # G: many pages in one command; robots.txt; a page a script builds goes to a tab.
+    link = lambda *n: "".join(f"<p><a href=/c/{i}>Page {i}</a>" for i in n)
+    PAGES["/robots.txt"] = "User-agent: *\nDisallow: /c/3\n"
+    PAGES["/c/"] = "<title>Start</title>" + WORDS + link(1, 2, 3, 4) + f"<a href=/count>Off the path</a> <a href={B}/c/9>Another site</a>"
+    PAGES["/c/1"] = "<title>One</title><h1>One</h1>" + WORDS + link(2, 5); PAGES["/c/2"] = "<title>Two</title>" + WORDS + "<ul><li><b>Ash</b><li><b>Oak</b></ul>"
+    PAGES["/c/3"] = "<title>Kept out</title>" + WORDS
+    for i in (4, 5): PAGES[f"/c/{i}"] = f"<title>Built</title><div id=root></div><script>root.textContent='Built page {i}'</script>"
+    with Lite("am-crawl") as l:
+        F = l.dir + "/a.jsonl"; SEEN.clear(); t = time.time(); o = l("crawl", A + "/c/", "--follow", "/c/", "--out", F, "--rate", "10"); r = {x["url"].split("/c/")[1]: x for x in map(json.loads, open(F))}
+        check("crawl: every page on the path, once, and no other", sorted(r) == ["", "1", "2", "3", "4", "5"] and "6 page(s)" in o and not asked("/count") and not asked("/c/9"), o + str(sorted(r)))
+        check("crawl: plain pages need no tab", all(r[k].get("mode") == "fetch" and "Plain words" in r[k]["text"] for k in ("", "1", "2")) and r["1"]["title"] == "One", str(r.get("1")))
+        check("crawl: pages a script builds are read in a tab, and it says why", all(r[k].get("mode") == "lean" and f"Built page {k}" in r[k]["text"] and r[k]["because"] for k in ("4", "5")), str(r.get("4")))
+        check("crawl: robots.txt is obeyed", "robots.txt" in r["3"].get("error", "") and not asked("/c/3") and len(asked("/robots.txt")) == 1, str(r.get("3")))
+        check("crawl: its tabs are closed after", l.pages() == 0 or "crawl" not in l("tabs", "--all"), l("tabs", "--all"))
+        o = l("crawl", A + "/c/", "--out", F); check("crawl: a file that is there is not written over", l.code == 1 and "there already" in o and len(r) == 6 == len(open(F).readlines()), o)
+        t = time.time(); o = l("crawl", *[A + f"/c/{i}" for i in ("", 1, 2)], A + "/count", "--max", "3"); d = time.time() - t; check("crawl: two pages a second for one site; --max stops it", 1 <= d < 6 and "3 page(s)" in o and "left: 1" in o, f"{d:.1f} s " + o)
+        o = l("crawl", A + "/c/2", "--data", "li", "--field", "tree=b"); check("crawl: --data gives records", '{"tree":"Ash"}' in o and '{"tree":"Oak"}' in o, o)
+        l("look", A + "/longdata"); o = l("data", "li", "--limit", "40000"); check("data: a long reply is whole", "row 299" in o and "cut:" not in o, o[:200] + o[-300:])
+    with Lite("am-crawl2", LITE_SIGNED_SITES=l.dir + "/s.json") as l2:
+        open(l.dir + "/s.json", "w").write('{"127.0.0.2": "trusted"}'); SEEN.clear()
+        o = l2("crawl", B + "/c/"); check("crawl: a site on the signed-in list is never crawled", l2.code == 1 and "signed-in" in o and not SEEN, o + str(SEEN))
+
+
+ALL = ["crawl", "fetch", "signed", "first", "names", "reveal", "hints", "short", "lean", "ads"]
 if __name__ == "__main__":
     for ip in ("127.0.0.1", "127.0.0.2"):
         s = http.server.ThreadingHTTPServer((ip, PORT), H); s.daemon_threads = True
