@@ -134,6 +134,11 @@ fn main() {
         args.truncate(1);
         args.push(full);
     }
+    // Scorecard: quitting a lite that is not running is done already, not an error.
+    if cmd == "quit" && UnixStream::connect(&sock).is_err() {
+        println!("{}", if raw { r#"{"ok":true,"did":"nothing: lite was not running"}"# } else { "did: nothing: lite was not running" });
+        std::process::exit(0);
+    }
     if cmd != "quit" {
         if let Err(e) = ensure_lite(&sock) {
             println!("error: {e}\nnext: start it with ./run.sh, or try again later");
@@ -836,6 +841,8 @@ fn ensure_lite(sock: &PathBuf) -> Result<(), String> {
                     "earlier tabs are gone".to_string()
                 };
                 let line = format!("note: lite was not running; started a new one; {tabs}\nnote: started with profile {profile}, socket {}, log {}", sock.display(), dir.join("lite.log").display());
+                // Scorecard: an agent in a session has no use for the file names.
+                let line = if std::env::var("LITE_SESSION").map(|s| !s.trim().is_empty()).unwrap_or(false) { line.lines().next().unwrap_or("").to_string() } else { line };
                 if std::env::args().any(|a| a == "--json") {
                     eprintln!("{line}");
                 } else {
@@ -867,7 +874,7 @@ fn ensure_lite(sock: &PathBuf) -> Result<(), String> {
 /// The page commands a step may be (in `steps`, in a loop's body, and as a `look` item).
 /// One list: the three copies had drifted apart.
 const STEP_CMDS: &[&str] = &["open", "click", "hover", "drag", "fill", "press", "wait", "back", "snapshot", "read", "find", "outline", "query",
-    "scripts", "console", "net", "tabs", "tab", "downloads", "dialog", "shot", "upload"];
+    "scripts", "console", "net", "tabs", "tab", "downloads", "dialog", "shot", "upload", "reload"];
 /// Step commands that are not `look` items.
 const LOOK_NOT: &[&str] = &["open", "tabs", "downloads", "read", "outline"];
 
@@ -922,6 +929,7 @@ fn run_steps(sock: &PathBuf, raw: bool, steps: &[String]) -> ! {
     let mut out = String::new();
     let mut all = vec![];
     let mut tried_failed = 0;
+    let mut held: Option<(usize, String)> = None;
     // prod5 (fault 5): downloads started by these steps are named at the end.
     let dl0 = downloads_now(sock).len();
     for i in 0..n {
@@ -950,34 +958,54 @@ fn run_steps(sock: &PathBuf, raw: bool, steps: &[String]) -> ! {
                 }
             }
         }
+        LAST_FAIL.with(|f| f.take());
         let res = match &plan[i] {
-            Item::One(s) => run_one(sock, reads, s, next_snap, later_refs),
+            Item::One(s) => run_one(sock, reads, s, next_snap, matches!(plan.get(i + 1), Some(Item::One(x)) if whole_read(x)), later_refs),
             Item::Loop(l) => run_loop(sock, reads, l, later_refs),
             Item::If(c) => run_if(sock, reads, c, later_refs),
         };
+        // The read that followed gave only the page's main part: what the step before changed
+        // may lie outside it (a message in a corner), so its list goes back in.
+        if let Some((at, full)) = held.take() {
+            if res.json.contains_key("more") || res.json.get("ok") != Some(&serde_json::Value::Bool(true)) {
+                out.replace_range(at.., &full);
+            }
+        }
         if raw {
             let mut o = res.json;
             o.insert("step".into(), serde_json::Value::from(i + 1));
             all.push(serde_json::Value::Object(o));
         } else {
             out.push_str(&format!("step: {} of {n} {label}\n", i + 1));
+            if let Some(f) = res.full {
+                held = Some((out.len(), f));
+            }
             out.push_str(&res.text);
         }
         tried_failed += res.tried_failed;
+        let mut next = String::new();
         let stop = match res.stop {
             Stop::No => None,
-            Stop::Failed(extra) => Some(format!("step {} of {n} ({}) failed{extra}; steps after it were not run", i + 1, steps[i])),
+            Stop::Failed(extra) => {
+                // Scorecard: the reason itself on the first line, and its own way out on `next:`.
+                let (e, nx) = LAST_FAIL.with(|f| f.borrow().clone()).unwrap_or_default();
+                next = nx;
+                Some(format!("step {} of {n} ({}) failed{extra}{}{e}; steps after it were not run", i + 1, steps[i], if e.is_empty() { "" } else { ": " }))
+            }
             // Cloud race 3: the next step answers the dialog (`dialog accept`): go on.
             Stop::Dialog(_) if matches!(plan.get(i + 1), Some(Item::One(s)) if s.cmd == "dialog" && !s.args.is_empty()) => None,
             Stop::Dialog(extra) => Some(format!("step {} of {n} ({}) opened a page dialog{extra}; steps after it were not run", i + 1, steps[i])),
             Stop::NewPage(extra) => (i + 1 < n).then(|| format!("step {} of {n} ({}) loaded a new page{extra}, so later refs are void; steps after it were not run (a later step uses a bare number, which is a ref: for a control named with a number write click \"2015\")", i + 1, steps[i])),
         };
         if let Some(m) = stop {
+            if next.is_empty() {
+                next = "litectl snapshot".into();
+            }
             if raw {
-                println!("{}", serde_json::json!({"ok": false, "error": m, "steps": all}));
+                println!("{}", serde_json::json!({"ok": false, "error": m, "next": next, "steps": all}));
             } else {
                 out.push_str(&download_lines(sock, dl0));
-                print!("error: {m}\nnext: litectl snapshot\n{out}");
+                print!("error: {m}\nnext: {next}\n{out}");
             }
             std::process::exit(1);
         }
@@ -1001,6 +1029,29 @@ fn run_steps(sock: &PathBuf, raw: bool, steps: &[String]) -> ! {
 
 /// fix4: at most this many steps in one `steps` call (steps inside loops count too).
 const MAX_STEPS: usize = 20;
+thread_local! {
+    /// Scorecard: why the last step failed and what lite said to do next (both lite's own
+    /// lines), for the first two lines of a `steps` reply.
+    static LAST_FAIL: std::cell::RefCell<Option<(String, String)>> = const { std::cell::RefCell::new(None) };
+    /// Scorecard: the address and title this reply has given already.
+    static GIVEN: std::cell::RefCell<(String, String)> = const { std::cell::RefCell::new((String::new(), String::new())) };
+}
+
+/// Scorecard: an address and title already given in this reply are not given again.
+fn drop_given(o: &mut serde_json::Map<String, serde_json::Value>) {
+    GIVEN.with(|g| {
+        let mut g = g.borrow_mut();
+        let get = |o: &serde_json::Map<String, serde_json::Value>, k: &str| o.get(k).and_then(|v| v.as_str()).unwrap_or("").to_string();
+        let (u, t) = (get(o, "url"), get(o, "title"));
+        if !u.is_empty() {
+            if u == g.0 { o.remove("url"); } else { g.0 = u; }
+        }
+        if !t.is_empty() {
+            if t == g.1 { o.remove("title"); } else { g.1 = t; }
+        }
+    })
+}
+
 thread_local! {
     /// prod4 (fault 5M): `until` loops of this `steps` call that stopped with the
     /// condition still false.
@@ -1368,6 +1419,8 @@ struct Ran {
     json: serde_json::Map<String, serde_json::Value>,
     stop: Stop,
     tried_failed: usize,
+    /// The reply with its list of changes, when `text` leaves it out because a read follows.
+    full: Option<String>,
 }
 
 enum Stop {
@@ -1379,7 +1432,15 @@ enum Stop {
 
 /// One plain step's reply, with the old stop rules. `next_snap`: the next item is a
 /// snapshot (then an `open` does not wait here); `later_refs`: a later step uses a ref.
-fn run_one(sock: &PathBuf, reads: bool, s: &Step, next_snap: bool, later_refs: bool) -> Ran {
+/// Commands whose reply is the page itself.
+const READS: &[&str] = &["snapshot", "read", "find", "outline", "query"];
+
+/// Does this step give the whole page (so the step before need not list what changed)?
+fn whole_read(s: &Step) -> bool {
+    s.cmd == "read" && (s.args.is_empty() || s.args.iter().any(|a| a == "--all"))
+}
+
+fn run_one(sock: &PathBuf, reads: bool, s: &Step, next_snap: bool, next_reads: bool, later_refs: bool) -> Ran {
     // fix4: `fill NAME TEXT` first finds the field (one snapshot); a refusal comes back
     // as the step's reply.
     let mut args = s.args.clone();
@@ -1390,7 +1451,7 @@ fn run_one(sock: &PathBuf, reads: bool, s: &Step, next_snap: bool, later_refs: b
                 args = a;
                 matched = Some(m);
             }
-            Err(o) => return finish(s, o, false, later_refs, reads),
+            Err(o) => return finish(s, o, next_reads, later_refs, reads),
         }
     }
     // Round 9 (LITE_OPEN_REUSE, default on): `open` loads in the shown tab when it
@@ -1411,20 +1472,29 @@ fn run_one(sock: &PathBuf, reads: bool, s: &Step, next_snap: bool, later_refs: b
     } else if scroll {
         query_scroll_reply(sock, &args)
     } else {
-        ask_act(sock, wire, &args)
+        let mut r = ask_act(sock, wire, &args);
+        // Scorecard: a page that redraws its search field as it wakes (Wikipedia) made the
+        // ref a name had just given stale; nothing was done, so the name is looked up again.
+        if let (Some(rest), true) = (&s.fill_name, r.as_ref().and_then(|o| o.get("error")).and_then(|e| e.as_str()).map(|e| e.contains("is stale")).unwrap_or(false)) {
+            if let Ok((a, m)) = fill_by_name(sock, rest) {
+                matched = Some(m);
+                r = ask_act(sock, wire, &a);
+            }
+        }
+        r
     };
     let Some(mut o) = got else {
         let mut e = serde_json::Map::new();
         e.insert("ok".into(), false.into());
         e.insert("error".into(), "no answer from lite".into());
-        return finish(s, e, false, later_refs, reads);
+        return finish(s, e, next_reads, later_refs, reads);
     };
     if let Some(m) = matched {
         o.insert("field".into(), m.into());
     }
     // Round 8: an `open` step waits for the page to load before the next step (a
     // snapshot settles: not loading and quiet), unless the next step is a snapshot.
-    if reads && s.cmd == "open" && o.get("ok") == Some(&serde_json::Value::Bool(true)) && !next_snap {
+    if reads && (s.cmd == "open" || s.cmd == "reload") && o.get("ok") == Some(&serde_json::Value::Bool(true)) && !next_snap {
         match ask(sock, "snapshot", &[]) {
             Some(w) if w.get("ok") == Some(&serde_json::Value::Bool(true)) => {
                 o.insert("loaded".into(), "yes".into());
@@ -1440,15 +1510,15 @@ fn run_one(sock: &PathBuf, reads: bool, s: &Step, next_snap: bool, later_refs: b
     if s.cmd == "console" {
         let lines: Vec<serde_json::Value> = o.get("lines").and_then(|l| l.as_array()).cloned().unwrap_or_default();
         o.insert("lines".into(), dedupe_lines(&lines).into());
-        let mut r = finish(s, o, true, later_refs, reads);
+        let mut r = finish(s, o, next_reads, later_refs, reads);
         r.text.push_str(&explain_missing(sock, &lines));
         return r;
     }
-    finish(s, o, true, later_refs, reads)
+    finish(s, o, next_reads, later_refs, reads)
 }
 
 /// Turn one step's reply into a Ran (stop rules, `try`).
-fn finish(s: &Step, o: serde_json::Map<String, serde_json::Value>, _asked: bool, later_refs: bool, reads: bool) -> Ran {
+fn finish(s: &Step, o: serde_json::Map<String, serde_json::Value>, next_reads: bool, later_refs: bool, reads: bool) -> Ran {
     let ok = o.get("ok") == Some(&serde_json::Value::Bool(true));
     let mut new_page = o.get("page").and_then(|v| v.as_str()) == Some("new") || (reads && s.cmd == "open");
     // Round 8: a new page stops the run only if a later step still uses a ref.
@@ -1459,6 +1529,7 @@ fn finish(s: &Step, o: serde_json::Map<String, serde_json::Value>, _asked: bool,
     let dialog = o.contains_key("dialog") && s.cmd != "dialog";
     let mut text = String::new();
     let mut tried_failed = 0;
+    let mut full = None;
     let stop = if !ok && s.try_ {
         // fix4: a failed `try` step is reported and the run goes on.
         let e = o.get("error").and_then(|e| e.as_str()).unwrap_or("failed").to_string();
@@ -1475,9 +1546,39 @@ fn finish(s: &Step, o: serde_json::Map<String, serde_json::Value>, _asked: bool,
         Stop::No
     };
     if !(s.try_ && !ok) {
-        text.push_str(&text_form(&s.cmd, o.clone()));
+        let mut p = o.clone();
+        if !ok {
+            // These two are the reply's first lines (run_steps).
+            let mut take = |k: &str| p.remove(k).and_then(|v| v.as_str().map(no_controls)).unwrap_or_default().replace('\n', " ");
+            let f = (take("error"), take("next"));
+            LAST_FAIL.with(|l| l.replace(Some(f)));
+        } else if s.cmd == "open" || s.cmd == "reload" {
+            // Only what is out of the ordinary is worth a line.
+            if s.cmd == "open" {
+                p.remove("tab");
+            }
+            if p.get("reused").and_then(|v| v.as_str()) == Some("yes") {
+                p.remove("reused");
+            }
+            if p.get("loaded").and_then(|v| v.as_str()) == Some("yes") {
+                p.remove("loaded");
+            }
+        } else if next_reads {
+            // The next step gives the page itself: the list of what changed would say it twice.
+            full = Some(text_form(&s.cmd, p.clone()));
+            for k in ["new", "gone", "text_new", "text_gone", "focus"] {
+                p.remove(k);
+            }
+        }
+        if ok && READS.contains(&s.cmd.as_str()) {
+            drop_given(&mut p);
+        }
+        let t = text_form(&s.cmd, p);
+        if t != "ok\n" {
+            text.push_str(&t);
+        }
     }
-    Ran { text, json: o, stop, tried_failed }
+    Ran { text, json: o, stop, tried_failed, full }
 }
 
 /// Is the condition true now? Err: the check itself failed (bad selector).
@@ -1553,7 +1654,7 @@ fn run_body(sock: &PathBuf, reads: bool, body: &[Step], later_refs: bool) -> (St
     let body_refs = body.iter().any(step_uses_ref);
     for (k, s) in body.iter().enumerate() {
         let next_snap = body.get(k + 1).map(|x| x.cmd == "snapshot").unwrap_or(false);
-        let r = run_one(sock, reads, s, next_snap, later_refs || body_refs);
+        let r = run_one(sock, reads, s, next_snap, body.get(k + 1).map(|x| whole_read(x) && !x.args.is_empty()).unwrap_or(false), later_refs || body_refs);
         changed |= reply_changed(&r.json);
         tf += r.tried_failed;
         text.push_str(&r.text);
@@ -1613,6 +1714,7 @@ fn run_loop(sock: &PathBuf, reads: bool, l: &Loop, later_refs: bool) -> Ran {
                     }
                 }
                 Err(e) => {
+                    LAST_FAIL.with(|l| l.replace(Some((e.clone(), String::new()))));
                     why = e;
                     stop = Stop::Failed(String::new());
                     break;
@@ -1771,7 +1873,7 @@ fn run_loop(sock: &PathBuf, reads: bool, l: &Loop, later_refs: bool) -> Ran {
     j.insert("stopped".into(), why.into());
     j.insert("last_round".into(), serde_json::Value::Array(last_js));
     LATER_ROUND.with(|l| l.set(false));
-    Ran { text, json: j, stop, tried_failed: tf }
+    Ran { text, json: j, stop, tried_failed: tf, full: None }
 }
 
 /// fix4: `if COND: ... [else: ...]`.
@@ -1782,7 +1884,8 @@ fn run_if(sock: &PathBuf, reads: bool, c: &IfItem, later_refs: bool) -> Ran {
         Err(e) => {
             j.insert("ok".into(), false.into());
             j.insert("error".into(), e.clone().into());
-            return Ran { text: format!("if: {e}\n"), json: j, stop: Stop::Failed(String::new()), tried_failed: 0 };
+            LAST_FAIL.with(|l| l.replace(Some((e.clone(), String::new()))));
+            return Ran { text: format!("if: {e}\n"), json: j, stop: Stop::Failed(String::new()), tried_failed: 0, full: None };
         }
     };
     let part = if v { &c.then } else { &c.els };
@@ -1793,7 +1896,7 @@ fn run_if(sock: &PathBuf, reads: bool, c: &IfItem, later_refs: bool) -> Ran {
     j.insert("ok".into(), matches!(st, Stop::No).into());
     j.insert("if".into(), v.into());
     j.insert("replies".into(), serde_json::Value::Array(js));
-    Ran { text, json: j, stop: st, tried_failed: tf }
+    Ran { text, json: j, stop: st, tried_failed: tf, full: None }
 }
 
 /// fix4: `fill NAME TEXT`: find the one shown field whose label is NAME (letter case and
@@ -1969,6 +2072,13 @@ fn fill_by_name(sock: &PathBuf, rest: &str) -> Result<(Vec<String>, String), ser
                 a.extend(words(&flags));
                 return Ok((a, format!("[{}] {} \"{}\"", hits[0].0, hits[0].2, hits[0].1)));
             }
+            // Scorecard: one search box drawn twice (docs.python.org): same label, and both
+            // send the same thing to the same address, so the first will do.
+            _ if hits.iter().all(|h| norm(&h.1) == norm(&hits[0].1) && h.2 == hits[0].2) && same_field(sock, &hits) => {
+                let mut a = vec![hits[0].0.clone(), text.clone()];
+                a.extend(words(&flags));
+                return Ok((a, format!("[{}] {} \"{}\" (the first of {}, all the same field)", hits[0].0, hits[0].2, hits[0].1, hits.len())));
+            }
             _ => {
                 return Err(refuse(
                     format!("{} shown fields have \"{name}\" in their label; nothing was done", hits.len()),
@@ -1993,6 +2103,15 @@ fn fill_by_name(sock: &PathBuf, rest: &str) -> Result<(Vec<String>, String), ser
         shown.push(format!("... and {} more fields: litectl snapshot", fields.len() - 20));
     }
     Err(refuse(format!("no shown field is labelled \"{}\"; nothing was done", if tries.len() == 1 { tries[0].0.clone() } else { name }), shown))
+}
+
+/// Do these fields all belong to forms that send the same name to the same address?
+fn same_field(sock: &PathBuf, hits: &[&(String, String, String)]) -> bool {
+    let refs: Vec<String> = hits.iter().map(|h| h.0.clone()).collect();
+    let Some(o) = ask(sock, "fieldinfo", &refs) else { return false };
+    let key = |r: &String| o.get("info").and_then(|i| i.get(r)).and_then(|i| i.get("same")).and_then(|s| s.as_str()).unwrap_or("").to_string();
+    let first = key(&refs[0]);
+    !first.is_empty() && refs.iter().all(|r| key(r) == first)
 }
 
 /// prod4: LITE_PROD4=off turns the prod4 changes in litectl off (prod3 behaviour); each
@@ -2502,6 +2621,7 @@ fn run_look(sock: &PathBuf, args: &[String], raw: bool) -> ! {
     let mut out = String::new();
     let mut pages = 0;
     let mut failed = None;
+    let mut item_next = String::new(); // the failed item's own `next:`
     // prod3 (fault D1): a page that could not be read (`look failed`, a page dialog is
     // open) makes the whole reply an error: first line `error:`, exit 1 (before: exit 0).
     let page_err: std::cell::RefCell<Option<String>> = std::cell::RefCell::new(None);
@@ -2523,6 +2643,7 @@ fn run_look(sock: &PathBuf, args: &[String], raw: bool) -> ! {
                     o.insert("did".into(), m.into());
                 }
                 out.push_str(&format!("page: {}\n", pages));
+                drop_given(&mut o);
                 out.push_str(&text_form("look", o));
             }
             Err(e) => {
@@ -2570,9 +2691,13 @@ fn run_look(sock: &PathBuf, args: &[String], raw: bool) -> ! {
                             fill_note = Some(m);
                         }
                     }
-                    Err(o) => {
-                        let e = o.get("error").and_then(|e| e.as_str()).unwrap_or("failed").to_string();
-                        out.push_str(&text_form("fill", o));
+                    Err(mut o) => {
+                        let mut take = |k: &str| o.remove(k).and_then(|v| v.as_str().map(no_controls)).unwrap_or_default().replace('\n', " ");
+                        let e = take("error");
+                        item_next = take("next");
+                        if o.len() > 1 {
+                            out.push_str(&text_form("fill", o));
+                        }
                         failed = Some(format!("item {} ({it}) failed: {e}; items after it were not run", i + 1));
                         break;
                     }
@@ -2602,8 +2727,13 @@ fn run_look(sock: &PathBuf, args: &[String], raw: bool) -> ! {
                 break;
             };
             if o.get("ok") != Some(&serde_json::Value::Bool(true)) {
-                let e = o.get("error").and_then(|e| e.as_str()).unwrap_or("failed").to_string();
-                out.push_str(&text_form(&cmd, o));
+                let mut o = o;
+                let mut take = |k: &str| o.remove(k).and_then(|v| v.as_str().map(no_controls)).unwrap_or_default().replace('\n', " ");
+                let e = take("error");
+                item_next = take("next");
+                if o.len() > 1 {
+                    out.push_str(&text_form(&cmd, o));
+                }
                 failed = Some(format!("item {} ({it}) failed: {e}; items after it were not run", i + 1));
                 break;
             }
@@ -2736,6 +2866,8 @@ fn run_look(sock: &PathBuf, args: &[String], raw: bool) -> ! {
             // prod4 (fault 5J): a page still on its way gets its own next step.
             let next = if prod4("LITE_PROD4_LOADING") && m.contains("still loading after") {
                 "litectl wait TEXT --timeout 30 (text you expect), then litectl read; or look the address again later"
+            } else if !item_next.is_empty() {
+                &item_next
             } else {
                 "litectl snapshot"
             };

@@ -28,6 +28,8 @@ PAGES = {
     "/second": "<title>Second</title><p>Second page</p>",
     "/table": "<title>Table</title><h1>Table</h1><select aria-label=Kind><option>All<option selected>Kayak<option>Yacht</select><table><tr><th>Name<th>Price</tr>"
               + "".join(f"<tr><td>Boat {i}<td>£{i}</tr>" for i in range(5)) + "</table><button disabled>Next page</button><button onclick=\"document.querySelector('h1').textContent='Changed'\">Change</button>",
+    "/toast": "<title>Toast</title><main><p>Main words</p><button onclick=\"t.textContent='Saved in the corner'\">Save</button></main><div id=t></div>",
+    "/twice": "<title>Twice</title>" + "<form action=/first><label>Quick search <input type=text name=q></label></form>" * 2,
     "/big": big(1500),
     # 300 timers of 1.4 s, and a line that changes all the time: adverts and tracking.
     "/adverts": "<title>Adverts</title><p>Story text</p><i id=c></i><script>for(let i=0;i<300;i++)setTimeout(()=>{},1400);setInterval(()=>{c.textContent=Date.now()},40)</script>",
@@ -119,6 +121,9 @@ def replies():
         o = l("steps", "read", 'click "Next page"', "read"); f = o.split("\n")
         check("replies: a failed step's first line gives the reason", f[0].startswith("error:") and "disabled" in f[0] and f[1].startswith("next:"), "\n".join(f[:3]))
         l("steps", "reload", "read"); check("replies: reload is a step", l.code == 0)
+        o = l("steps", f"open {A}/toast", "click Save", "read"); check("replies: a message outside the main part is still given before a read", "Saved in the corner" in o, o)
+        o = l("steps", f"open {A}/twice", "fill Quick search shlex.join", "read"); check("replies: one search box drawn twice takes the first", l.code == 0, o)
+        o = l("read", "--section", "shlex.join"); check("replies: a heading not found says how to find the words", 'next: litectl find "shlex.join"' in o, o)
         l("quit"); l("quit"); check("replies: quit twice is not a failure", l.code == 0)
 
 

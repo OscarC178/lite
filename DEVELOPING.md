@@ -290,7 +290,7 @@ Tests and results: runs/r9u/prod8/out (test_prod8_*.py, mem10.py, results/, diar
 | LITE_CRASH_OWNER | on | any client's next reply takes the note; `reload N` |
 | LITE_OOM_LOG | on | no log line for unaccounted OOM kills |
 | LITE_SESSION_SLEEP | on | no per-session awake cap or idle sleep |
-| LITE_SESSION_AWAKE | 1 | tabs awake per session, its current one included |
+| LITE_SESSION_AWAKE | 1 | tabs awake per session, its current one included; the tab that opened the current one stays awake too |
 | LITE_SESSION_IDLE_SLEEP_S | 60 | 0: a session's current tab is kept under pressure |
 | LITE_RESTORE_OWNER | on | restored tabs belong to no session |
 | LITE_POPUP_OWNER | on | popups belong to no session |
@@ -399,6 +399,11 @@ prod6; results and diary there. `LITE_PROD6=off` turns every prod6 change off.
 |---|---|---|
 | `LITE_END_GATE` | on: never end a web process that is not fully started | `off` (prod5) |
 | `LITE_KILL_MIN_AGE_MS` | 5000 | ms |
+| `LITE_KILL_WORKED_MS` | 150: a web process that has used this much CPU may be ended from 1 s old, not 5 s (0: age only) | ms |
+| `LITE_SWEEP_AFTER_MS` | 400: how soon after a new page the old page's process is looked for | ms |
+| `LITE_LOAD_CLOCK` | on: a read's waits count from the page's load event | `off` |
+| `LITE_BLANK_START` | unset; litectl sets `asleep` when it starts lite for a session: the empty first tab has no web process | `asleep` |
+| `LITE_CG_UNIT` | set by run.sh: the unit whose cgroup is lite's own, whatever its name | unit name |
 | `LITE_KILL_MIN_THREADS` | 4 | number |
 | `LITE_WAKE_SETTLE` / `LITE_WAKE_SETTLE_MS` | on, 250: a switch to an asleep tab wakes it only if still chosen after this | `off` / ms |
 | `LITE_SESSIONS` | on: `LITE_SESSION` (litectl) is honoured | `off`: ignored |

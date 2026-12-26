@@ -1031,7 +1031,7 @@ impl App {
                                 let mut out = json!({"ok":true,"tab":id,"untrusted":true});
                                 // Round 5 (#130): say so when numbers start again.
                                 if a.set.refs_note && old.is_some() && old != d {
-                                    out["refs"] = "renumbered: new page since your last snapshot; refs from before are void".into();
+                                    out["refs"] = "renumbered: new page, earlier refs are void".into();
                                 }
                                 for (k, v) in o {
                                     out[k] = v;
@@ -1125,12 +1125,20 @@ impl App {
                     k += if args[k].starts_with("--") { 2 } else { 1 };
                 }
                 let call = format!("window.__lite.look({}, {from}, {limit}, {FMARK})", Value::Array(qs));
+                let session = r.session.clone().unwrap_or_default();
                 self.settle_f(id, Box::new(move |a, ms, capped, f| {
                     let Some(v) = a.view_of(id) else { return send(a.gone(id)) };
                     let call = call.replace(FMARK, &f);
                     a.js(&v, format!("return window.__lite && window.__lite.look ? {call} : null"), move |res| match res {
                         Ok(Value::Object(mut o)) => {
                             o.remove("doc");
+                            // Scorecard: a playbook is named once to each session, not on every look.
+                            if let Some(p) = o.get("playbook").and_then(|p| p.as_str()).filter(|p| !p.starts_with("none")).map(String::from) {
+                                match hint_once(&session, &p) {
+                                    Some(p) => o.insert("playbook".into(), p.into()),
+                                    None => o.remove("playbook"),
+                                };
+                            }
                             let mut out = json!({"ok":true,"tab":id,"untrusted":true});
                             for (k, v) in o {
                                 out[k] = v;
@@ -1807,8 +1815,43 @@ pub fn wait_failed(res: &Value, gone: bool, ms: u64, did: Option<&str>) -> Value
     v
 }
 
+/// The names in a `playbook:` line ("game (a canvas: ...), cookies: litectl playbook NAME")
+/// that this session has not been told yet; None when it knows them all.
+fn hint_once(session: &str, line: &str) -> Option<String> {
+    thread_local!(static TOLD: std::cell::RefCell<std::collections::HashSet<(String, String)>> = Default::default());
+    let list = line.strip_suffix(": litectl playbook NAME")?;
+    // A name's note in brackets may hold a comma: split only outside them.
+    let (mut names, mut depth) = (vec![String::new()], 0);
+    for c in list.chars() {
+        match c {
+            '(' => depth += 1,
+            ')' => depth -= 1,
+            ',' if depth == 0 => {
+                names.push(String::new());
+                continue;
+            }
+            _ => {}
+        }
+        names.last_mut().unwrap().push(c);
+    }
+    let new: Vec<String> = TOLD.with(|t| {
+        let mut t = t.borrow_mut();
+        names.iter().map(|n| n.trim().to_string()).filter(|n| t.insert((session.to_string(), n.split(' ').next().unwrap_or("").to_string()))).collect()
+    });
+    (!new.is_empty()).then(|| format!("{}: litectl playbook NAME", new.join(", ")))
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_playbook_is_named_once_a_session() {
+        let l = "game (a canvas: shot, then click), cookies: litectl playbook NAME";
+        assert_eq!(super::hint_once("a", l).as_deref(), Some(l));
+        assert_eq!(super::hint_once("a", l), None);
+        assert_eq!(super::hint_once("a", "cookies, form: litectl playbook NAME").as_deref(), Some("form: litectl playbook NAME"));
+        assert_eq!(super::hint_once("b", l).as_deref(), Some(l));
+    }
+
     // prod5 (fault 6): WebKit's "Unsupported result type" becomes plain words.
     #[test]
     fn plain_js_error_words() {

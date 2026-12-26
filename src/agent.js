@@ -852,7 +852,7 @@
     } catch (_) { return ''; }
   };
 
-  // snapshot: lines from `from` (a 1-based line number) until about 3,300 characters.
+  // snapshot: lines from `from` (a 1-based line number) until about 2,000 characters.
   lite.snap = (from, F, ids) => {
     from = Math.max(1, from | 0);
     showIds = !!ids;
@@ -861,7 +861,7 @@
     const lines = [];
     let size = 0, i = from - 1;
     for (; i < all.length; i++) {
-      if (size + all[i].line.length > 3000 && lines.length) break;
+      if (size + all[i].line.length > 2000 && lines.length) break;
       let line = all[i].line;
       // Web test 3: a control that lies wholly under something else was listed like any
       // other. In a snapshot (not in every reply: it costs a hit test each) it is marked.
@@ -931,6 +931,19 @@
       el = (!all && (document.querySelector('main, [role=main]') || (document.querySelectorAll('article').length === 1 ? document.querySelector('article') : null))) || document.body;
     }
     let text = (el ? el.innerText : '').replace(/[ \t]+/g, ' ').replace(/\n\s*\n+/g, '\n').trim();
+    // Scorecard: innerText of a drop-down is every option it has; the one chosen is given.
+    if (el) {
+      let at = 0, k = 0;
+      for (const sl of el.querySelectorAll('select')) {
+        if (sl.multiple || sl.size > 1 || k++ >= 60) continue;
+        const all = sl.innerText.replace(/[ \t]+/g, ' ').replace(/\n\s*\n+/g, '\n').trim();
+        const i = all.length > 1 ? text.indexOf(all, at) : -1;
+        if (i < 0) continue;
+        const now = sl.selectedOptions[0] ? clean(sl.selectedOptions[0].text, 80) : '';
+        text = text.slice(0, i) + now + text.slice(i + all.length);
+        at = i + now.length;
+      }
+    }
     // Web test 12: text inside shadow roots is not part of innerText: a read left out the
     // labels a page shows there. Open roots follow, each under a "(shadow root ...)" line;
     // a custom element that draws something yet has no content lite can reach is named as
@@ -984,7 +997,8 @@
       from = Math.max(0, text.length - 3300);
     }
     const part = text.slice(from, from + 3300);
-    const r = { doc: lite.doc, url: location.href, part: n ? `[${n}]` : (el === document.body ? 'body' : el.tagName.toLowerCase()), text: part };
+    const r = { doc: lite.doc, url: location.href, text: part };
+    if (n) r.part = `[${n}]`;
     if (from + 3300 < text.length) r.more = `${text.length - from - 3300} more characters: litectl read ${n ? n + ' ' : ''}${all ? '--all ' : ''}--from ${from + 3300}`;
     else if (!n && !all && el !== document.body) r.more = 'main part only: litectl read --all for the whole page';
     // Round 5, idea 2: a cut reply says how much of the page has been read.
@@ -1348,7 +1362,7 @@
     let el = byRef(n);
     if (el && el.tagName === 'LABEL' && el.control) el = el.control;
     if (!el || el.tagName !== 'INPUT' || el.type !== 'file') return { ok: false, error: `[${n}] is not a file field`, next: 'litectl find "file" or litectl snapshot' };
-    if (el.disabled) return { ok: false, error: `[${n}] is disabled`, next: 'litectl snapshot' };
+    if (el.disabled) return { ok: false, error: `[${n}] is disabled; nothing was done`, next: 'litectl snapshot (a field to fill or a box to tick first?)' };
     const bin = atob(b64);
     const u8 = new Uint8Array(bin.length);
     for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
@@ -1614,6 +1628,7 @@
     // judged on the shown text only.
     const skipHidden = OPTS.lookhidden !== false;
     const shownTotal = skipHidden ? I.blocks.reduce((n, b) => n + (bshown(b) ? b.text.length : 0), 0) : total;
+    let toldMenu = false, toldFind = false;
     let hidRun = 0, hidHead = '', hidAll = 0, hidParts = [], hidMenu = false;
     // prod3 (fault D5): is this hidden block part of a menu (a closed list that a button
     // opens)? Only then does the line say to open the menu first.
@@ -1632,8 +1647,10 @@
       if (!hidRun) return;
       // r9u fix9: a short hidden run (a closed menu's items) is shown whole on the line,
       // so the agent can click an item without opening the menu first to read it.
-      if (FIX9 && hidRun <= 240) out += `(hidden text left out, ${hidRun} characters: "${hidParts.map((t) => clean(t, 60)).join(' | ')}"${hidMenu ? '; to click an item, click its menu first' : ''})\n`;
-      else out += `(hidden text left out: ${hidRun} characters, starting "${clean(hidHead, 80)}"; litectl find TEXT searches it)\n`;
+      // Scorecard: the advice is given once a reply; later lines are the size and words only.
+      if (FIX9 && hidRun <= 240) out += `(hidden text left out: "${hidParts.map((t) => clean(t, 60)).join(' | ')}"${hidMenu && !toldMenu ? '; to click an item, click its menu first' : ''})\n`;
+      else out += `(hidden text left out: ${hidRun} characters, starting "${clean(hidHead, 40)}"${toldFind ? '' : '; litectl find TEXT searches it'})\n`;
+      if (hidRun <= 240) toldMenu = toldMenu || hidMenu; else toldFind = true;
       hidAll += hidRun; hidRun = 0; hidHead = ''; hidParts = []; hidMenu = false;
     };
     if (shownTotal <= limit || !qs.length) {
@@ -1667,17 +1684,25 @@
         }
         if (out) out += '== whole page:\n';
       }
-      let lastFrame = null;
+      let lastFrame = null, lastRow = null;
       let cutAt = -1;
       for (let bx = 0; bx < I.blocks.length; bx++) {
         const b = I.blocks[bx];
         if (mode !== 'whole page' && given >= limit) { cutAt = bx; break; }
+        // Scorecard: a drop-down gives the option chosen now, not every option it has
+        // (`snapshot` lists them; `find` still searches them).
+        const op = b.el && b.el.tagName === 'OPTION' ? b.el : null;
+        if (op && !op.selected) { const sl = op.closest('select'); if (sl && !sl.multiple && sl.size < 2 && shown(sl)) continue; }
         if (skipHidden && !bshown(b)) { if (!hidRun) hidHead = b.text; hidRun += b.text.length; hidParts.push(b.text); if (inMenu(b.el)) hidMenu = true; continue; }
         flushHidden();
         if (b.frame && b.frame !== lastFrame) out += `(frame ${b.frame})\n`;
         else if (!b.frame && lastFrame) out += '(frame end)\n'; // r9t: back on the page itself
         lastFrame = b.frame;
         const t = mode === 'whole page' ? b.text : b.text.slice(0, limit - given);
+        // Scorecard: the cells of a table row are one line, as in `read`.
+        const cell = b.el && b.el.closest('td,th'), row = cell && t.length < 200 ? cell.parentElement : null;
+        if (row && row === lastRow && out.endsWith('\n')) out = out.slice(0, -1) + ' ';
+        lastRow = row;
         out += (bshown(b) ? '' : '(hidden) ') + t + '\n';
         given += t.length;
         ends.push([out.length, given]);
@@ -1852,7 +1877,7 @@
       const hs = [];
       I.blocks.forEach((b, j) => { if (b.h) hs.push([b.text.toLowerCase(), j]); });
       const pick = hs.find(([t]) => t === w) || hs.find(([t]) => t.startsWith(w)) || hs.find(([t]) => t.includes(w));
-      if (!pick) return { ok: false, error: 'no heading on this page has that name', next: 'litectl outline (headings with refs) or litectl find "words"' };
+      if (!pick) return { ok: false, error: 'no heading on this page has that name', next: `litectl find "${pq(name, 60)}" (or litectl outline: the headings)` };
       i = pick[1];
     } else {
       const bad = check(n, doc, false);
@@ -2033,7 +2058,7 @@
         next: 'open it first: ' + chain.map((o) => `litectl click ${refOf(o)}`).join(', then ') + `, then litectl click ${n}` };
       return { ok: false, error: `[${n}] is hidden`, next: 'litectl snapshot (it may sit in a closed menu or tab)' };
     }
-    if (el.disabled || el.getAttribute('aria-disabled') === 'true') return { ok: false, error: `[${n}] is disabled`, next: 'litectl snapshot' };
+    if (el.disabled || el.getAttribute('aria-disabled') === 'true') return { ok: false, error: `[${n}] is disabled; nothing was done`, next: 'litectl snapshot (a field to fill or a box to tick first?)' };
     return null;
   }
 
@@ -2704,6 +2729,8 @@
       const el = byRef(+r);
       if (!el) continue;
       let group = '', ctx = '';
+      // Two fields that send the same thing to the same place (a search box drawn twice).
+      const same = el.form && el.name ? [el.type, el.name, el.form.action, el.form.method].join('\n') : '';
       const rg = el.closest('[role=radiogroup],[role=group],fieldset');
       if (rg) group = rg.tagName === 'FIELDSET' ? txt(rg.querySelector('legend')) : clean(nameOf(rg) || rg.getAttribute('aria-label') || '', 60);
       for (let a = el.parentElement; a && a !== document.body && !ctx; a = a.parentElement) {
@@ -2727,7 +2754,7 @@
       // still holds before the next step acts (never for passwords: only whether set).
       const isPw = (el.type || '').toLowerCase() === 'password';
       const val = el.isContentEditable ? (el.innerText || '') : (el.type === 'checkbox' || el.type === 'radio') ? (el.checked ? 'on' : 'off') : String(el.value ?? '');
-      out[r] = { group, ctx: clean(ctx, 60), value: isPw ? null : val.slice(0, 2000), set: val.length > 0 };
+      out[r] = { group, ctx: clean(ctx, 60), value: isPw ? null : val.slice(0, 2000), set: val.length > 0, same };
     }
     return { ok: true, info: out };
   };
