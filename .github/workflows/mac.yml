@@ -37,6 +37,9 @@ jobs:
       - name: smoke
         id: smoke
         run: cloud/mac/smoke.sh
+      - name: first read (trace)
+        if: ${{ !cancelled() }}
+        run: cloud/mac/first.sh
       - name: window
         if: ${{ !cancelled() }}
         run: brew install --quiet cliclick 2>&1 | tail -1; cloud/mac/window.sh

@@ -2278,13 +2278,35 @@ pub fn end_webkit_helpers() {
     }
     all.sort();
     all.dedup();
+    // Mac run of 26 December: ending the network process at once lost a cookie it had not
+    // yet written. Page and graphics processes end now; all of them, the network process
+    // included, are ended 5 s from now by a small shell that outlives lite, if still there.
+    let mut later: Vec<String> = vec![];
     for p in all {
         let mut path = [0u8; 4096];
         // SAFETY: the buffer is ours and its size is given.
         let k = unsafe { libc::proc_pidpath(p, path.as_mut_ptr().cast(), path.len() as u32) };
-        if p > 1 && k > 0 && String::from_utf8_lossy(&path[..k as usize]).contains("com.apple.WebKit.") {
+        let name = String::from_utf8_lossy(&path[..k.max(0) as usize]).to_string();
+        if p <= 1 || !name.contains("com.apple.WebKit.") {
+            continue;
+        }
+        later.push(p.to_string());
+        if !name.contains("Networking") {
             // SAFETY: a signal to a process just seen to be one of WebKit's that we listed.
             unsafe { libc::kill(p, libc::SIGKILL) };
         }
+    }
+    if !later.is_empty() {
+        // Checked again by name before the signal: the number may belong to another by then.
+        let sh = format!(
+            "sleep 5; for p in {}; do case \"$(ps -o comm= -p $p 2>/dev/null)\" in *com.apple.WebKit.*) kill -9 $p;; esac; done",
+            later.join(" ")
+        );
+        let _ = std::process::Command::new("/bin/sh")
+            .args(["-c", &sh])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn();
     }
 }
