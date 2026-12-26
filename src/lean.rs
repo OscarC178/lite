@@ -30,7 +30,9 @@ pub const FILTER: &str = r#"[{"trigger":{"url-filter":".*","resource-type":["fon
 
 pub fn on() -> bool {
     static F: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *F.get_or_init(|| setting("LITE_LEAN", true))
+    // Mac: the stand-in (wk.rs) keeps the pictures setting but cannot act on it yet, so a
+    // tab there would say lean and load everything. Off as it comes.
+    *F.get_or_init(|| setting("LITE_LEAN", cfg!(target_os = "linux")))
 }
 
 fn today() -> u64 {

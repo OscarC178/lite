@@ -374,6 +374,7 @@ settings! {
     accel, set_hardware_acceleration_policy, hardware_acceleration_policy, HardwareAccelerationPolicy, HardwareAccelerationPolicy::Always;
     smooth, set_enable_smooth_scrolling, enables_smooth_scrolling, bool, true;
     media, set_enable_media_stream, enables_media_stream, bool, true;
+    images, set_auto_load_images, is_auto_load_images, bool, true;
     hidden_timers, set_hidden_timers, hidden_timers, bool, false;
     hidden_anim, set_hidden_anim, hidden_anim, bool, false;
 }
