@@ -163,6 +163,40 @@ passed twice' worth of its files (fix10, prod5_errors, prod3_replies) in this ru
 - Timing spread on the hosted machine is wide; a real Mac has not been measured.
 - No AI has driven the Mac build on public sites.
 
+## Final state of the branch, 26 December 23:10 UTC (`07631d4`)
+
+Every Mac job passes on GitHub's hosted Mac (virtual Apple M1, macOS 15):
+
+| What | Result | Run |
+|---|---|---|
+| Build, unit tests | pass (35 + 4) | 52021575518 |
+| Smoke | every line passes | 52021575518 |
+| Quit, eight rounds (`cloud/mac/quits.sh`) | 8 of 8 left nothing; 8 of 8 in the run before too | 52021575518, 52020433463 |
+| Window test | 6 of 6 | 52021575518 |
+| Fixed tasks | 8 of 8 in 21 s, 8 of 8 in 19 s (Linux 17 s, 15 s) | 52021575518 |
+| Functional checks (same `src` as `a3e4c75`) | 150 of 151, 94 of 96, 134 of 138: **378 of 385, no new failure** | 52010189845, 52014583299 |
+
+**"Processes left after quit" was a fault of the test, not of lite.** The test counted
+every WebKit process started since it began. macOS's own SoftwareUpdateNotificationManager
+starts a set of three (two page processes and a network process) every so often; those
+were the ones "left". The tests now ask macOS which program answers for each process and
+count only lite's. lite's own list at quit matched its processes in every round.
+
+Timing, ms, two passes (Linux the same evening in brackets): small look 179, 202 (173);
+small click 55, 85 (56); small fill 54, 69 (56); small steps x5 265, 377 (260); big look
+229, 294 (233); big click, no change 135, 135 (119); big click, change 143, 166 (132); big
+fill 123, 143 (145); big steps x5 628, 810 (658). Over the five runs of the evening the
+better pass is within 0 to 15% of Linux on every line; the worse pass is up to 45% slower
+(the hosted machine shares its three cores).
+
+Reviews: a separate QA pass (four defects, fixed in `cb66022`) and a second engineering
+pass by another model (fragment loads, whose event ends a wait, list pruning; fixed in
+`a3e4c75`). Both read the code only.
+
+Not shown: a real Mac (only the hosted virtual one); an AI driving the Mac build on public
+sites; the second pass's untested suspicions (a `look URL#part` of the page already shown;
+the 0.65 s late first script answer on a cold start). The branch is not merged into main.
+
 ## Late evening, 26 December: after the separate QA pass (`c57bc1c`)
 
 A separate reviewer read the branch's Mac changes and found four defects, all fixed in
