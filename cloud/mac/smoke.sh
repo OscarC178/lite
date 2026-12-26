@@ -91,7 +91,10 @@ case "$out" in *"kept=yes"*) yes 0 "a cookie outlives quit" ;; *) yes 1 "a cooki
 # Killed: lite, its page, network and graphics processes must all go. The ones that were
 # there before this script started lite are not lite's.
 lite=$(cat "$LITE_RUNTIME_DIR/ui.pid" 2>/dev/null); kill -0 "$lite" 2>/dev/null; yes $? "lite runs before it is killed" "no process '$lite'"
-mine=$(webkit | grep -vxF "${before:-none}" | grep -vxF "$(echo $stale | tr ' ' '\n')")
+lr=$(resp "$lite"); mine=""
+for p in $(webkit | grep -vxF "${before:-none}" | grep -vxF "$(echo $stale | tr ' ' '\n')"); do
+  r=$(resp $p); if [ "$r" = "$lr" ] || [ "$r" = "$lite" ]; then mine="$mine $p"; else echo "not lite's: $p answers to $r $(ps -o comm= -p "$r" 2>/dev/null | cut -c1-80), started $(ps -o lstart= -p $p)"; fi
+done
 [ -n "$lite" ] && kill -9 "$lite"
 for _ in $(seq 20); do
   left=""; for p in $lite $mine; do kill -0 "$p" 2>/dev/null && left="$left $p"; done
