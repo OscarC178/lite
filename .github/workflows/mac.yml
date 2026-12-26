@@ -37,6 +37,9 @@ jobs:
       - name: smoke
         id: smoke
         run: cloud/mac/smoke.sh
+      - name: quit, eight times
+        if: ${{ !cancelled() }}
+        run: cloud/mac/quits.sh 8
       - name: first read (trace)
         if: ${{ !cancelled() }}
         run: cloud/mac/first.sh
