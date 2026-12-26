@@ -116,7 +116,9 @@ const CONSENT: &[&str] = &["onetrust", "cookielaw", "cookiebot", "didomi", "qc-c
     "cookie-consent", "cookie_consent", "cookieconsent", "cookie-notice", "cookie_notice", "cookienotice", "cookie-bar", "cookiebar", "cookie-message", "cookie-popup", "cookie-modal", "cookie-policy-banner",
     "consent-banner", "consentbanner", "consent-modal", "consent-popup", "gdpr-banner", "gdpr-consent", "global-cookie", "privacy-banner"];
 /// Classes that by long habit mean "for screen readers only" or "not shown".
-const UNSEEN: &[&str] = &["visually-hidden", "visuallyhidden", "sr-only", "screen-reader-text", "screen-reader-only", "u-visually-hidden", "govuk-visually-hidden", "nhsuk-u-visually-hidden", "is-hidden", "u-hidden", "d-none", "hidden", "mw-jump-link", "noprint-hidden"];
+const UNSEEN: &[&str] = &["visually-hidden", "visuallyhidden", "sr-only", "screen-reader-text", "screen-reader-only", "u-visually-hidden", "govuk-visually-hidden", "nhsuk-u-visually-hidden", "is-hidden", "u-hidden", "d-none", "hidden", "mw-jump-link", "noprint-hidden",
+    // Folded until pressed: MediaWiki's menus and hidden categories, GOV.UK's feedback forms.
+    "vector-dropdown-content", "mw-hidden-cats-hidden", "gem-c-feedback__form"];
 /// Elements whose end tag may be left out: the next one of the same kind, or the end of what holds them, ends them.
 const LOOSE: &[&str] = &["p", "li", "td", "th", "tr", "dt", "dd", "option", "tbody", "thead"];
 

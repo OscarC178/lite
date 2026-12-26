@@ -1408,8 +1408,17 @@ impl App {
                     let (me, r) = (self.me.clone(), Request { cmd: r.cmd.clone(), args: r.args.clone(), reply: r.reply.clone(), pin: r.pin, client: r.client.clone(), session: r.session.clone(), any: r.any });
                     Rc::new(move |k: u8, why: &str| me.upgrade().and_then(|a| a.signed_answer(id, k, why, &r)).unwrap_or_else(|| json!({"ok":false,"error":"refused on a signed-in site; nothing was done","next":"litectl read"})))
                 };
-                if signed {
+                if signed || kind == "fill" {
                     args.retain(|a| a != "--confirm");
+                }
+                // It is never typed into a page, not even as the end of a quoted text; there it
+                // confirms nothing.
+                if kind == "fill" {
+                    for a in args.iter_mut().skip(1) {
+                        while let Some(t) = a.trim_end().strip_suffix("--confirm").filter(|t| t.is_empty() || t.ends_with(char::is_whitespace)) {
+                            *a = t.trim_end().to_string();
+                        }
+                    }
                 }
                 // Evals 1: `--at X,Y` (click only) comes out before the name is read.
                 let mut at_js = "null".to_string();

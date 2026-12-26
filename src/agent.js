@@ -1856,13 +1856,13 @@
     const skipHidden = OPTS.lookhidden !== false;
     const shownTotal = skipHidden ? I.blocks.reduce((n, b) => n + (bshown(b) ? b.text.length : 0), 0) : total;
     let toldMenu = false, toldFind = false;
-    let hidRun = 0, hidHead = '', hidAll = 0, hidParts = [], hidMenu = false;
+    let hidRun = 0, hidHead = '', hidAll = 0, hidParts = [], hidMenu = false, hidList = false, toldList = false;
     // prod3 (fault D5): is this hidden block part of a menu (a closed list that a button
     // opens)? Only then does the line say to open the menu first.
     const inMenu = (el) => {
       if (!P3) return true;
       if (!el || !el.closest) return false;
-      if (el.closest('[role=menu],[role=menubar],[role=listbox],[role=tree],details,nav,select,[popover]')) return true;
+      if (el.closest('[role=menu],[role=menubar],[role=listbox],[role=tree],details,nav,[popover]')) return true;
       // A hidden box next to a button that opens it (aria-haspopup / aria-expanded / aria-controls).
       for (let e = el, n = 0; e && e !== document.body && n < 4; e = e.parentElement, n++) {
         const p = e.previousElementSibling;
@@ -1877,11 +1877,11 @@
       // Scorecard: the advice is given once a reply; later lines are the size and words only.
       // A word or two for screen readers, or a closed menu's few items: only the latter is
       // worth a line. The size of all of it is on `given:`.
-      if (hidRun < 60 && !hidMenu) { /* counted only */ }
-      else if (FIX9 && hidRun <= 240) out += `(hidden text left out: "${hidParts.map((t) => clean(t, 60)).join(' | ')}"${hidMenu && !toldMenu ? '; to click an item, click its menu first' : ''})\n`;
+      if (hidRun < 60 && !hidMenu && !hidList) { /* counted only */ }
+      else if (FIX9 && hidRun <= 240) out += `(hidden text left out: "${hidParts.map((t) => clean(t, 60)).join(' | ')}"${hidMenu && !toldMenu ? '; to click an item, click its menu first' : ''}${hidList && !toldList ? '; to choose from a drop-down list: fill NAME OPTION' : ''})\n`;
       else out += `(hidden text left out: ${hidRun} characters, starting "${clean(hidHead, 40)}"${toldFind ? '' : '; litectl find TEXT searches it'})\n`;
-      if (hidRun <= 240) toldMenu = toldMenu || hidMenu; else toldFind = true;
-      hidAll += hidRun; hidRun = 0; hidHead = ''; hidParts = []; hidMenu = false;
+      if (hidRun <= 240) { toldMenu = toldMenu || hidMenu; toldList = toldList || hidList; } else toldFind = true;
+      hidAll += hidRun; hidRun = 0; hidHead = ''; hidParts = []; hidMenu = hidList = false;
     };
     // --for gives the items that hold the words, on a short page as on a long one (the whole
     // page used to follow them: 8,500 characters where one row was asked for). When no word
@@ -1898,7 +1898,7 @@
         // (`snapshot` lists them; `find` still searches them).
         const op = b.el && b.el.tagName === 'OPTION' ? b.el : null;
         if (op && !op.selected) { const sl = op.closest('select'); if (sl && !sl.multiple && sl.size < 2 && shown(sl)) continue; }
-        if (skipHidden && !bshown(b)) { if (!hidRun) hidHead = b.text; hidRun += b.text.length; hidParts.push(b.text); if (inMenu(b.el)) hidMenu = true; continue; }
+        if (skipHidden && !bshown(b)) { if (!hidRun) hidHead = b.text; hidRun += b.text.length; hidParts.push(b.text); if (b.el && b.el.closest('select')) hidList = true; else if (inMenu(b.el)) hidMenu = true; continue; }
         flushHidden();
         // A long menu is one line with its first names (an answer is rarely in one).
         if (bx >= menuEnd && menuLink(b)) {
@@ -3060,12 +3060,20 @@
   const ENDS = /\b(delete|remove|discard|erase|deactivate|withdraw|block|leave|log ?out|sign ?out|close (my |your )?account|clear|reset|cancel (my |your )?(order|subscription|membership|plan|booking|account))\b/;
   const LIKES = /^(\d[\d,.]*[km]? likes?[ .,]*)?(un)?like(d)?\b|^(un)?react\b|^(love|celebrate|favou?rite|star|upvote)$|^(un)?(save|bookmark)(d)?( (this|the))?( (post|job|article|item|video|story|page|for later))?$/;
   const RISKY = /^(send|post|publish|submit|reply|comment|repost|retweet|quote|share|like|unlike|love|react|follow|unfollow|connect|invite|accept|ignore|decline|withdraw|message|buy|pay|order|check ?out|purchase|subscribe|unsubscribe|delete|remove|block|unblock|mute|report|save|apply|easy apply|endorse|vote|join|leave|log ?out|sign ?out|confirm|yes|ok|update|edit|upload|add|book|donate|bookmark|tip|clear|reset|turn|enable|disable|set|allow|cancel .+|close .+|undo)\b/;
-  const LOOKS = /^((show|see|view|read|load|next|previous|prev|expand|collapse|search|filter|sort|play|pause|more|less)\b.*|menu|close|dismiss|cancel|back|home|\u2026|\.\.\.|\u203a|\u2039|>|<)$/;
+  // "Like and share": what comes after the "and" counts too.
+  const ANDS = (nm) => nm.split(/\b(?:and|then)\b|[&+,;]/).slice(1).some((p) => RISKY.test(p.trim()) && !LIKES.test(p.trim()));
+  // Inline handlers: words that send something, and statements that only show or hide a part.
+  const SENDS = /fetch|submit|xmlhttp|beacon|ajax|axios|websocket|\.post\b|\.send\b/i;
+  const PART = String.raw`(?:document\.(?:getElementById|querySelector)\(\s*['"][^'"]+['"]\s*\)|[\w$.]+)`;
+  const OPENS = new RegExp(String.raw`^(?:return(?: true| false)?|(?:event|e)\.(?:preventDefault|stopPropagation)\(\)|${PART}\.(?:hidden|open)\s*=\s*!?[\w$.]+|${PART}\.style\.display\s*=\s*['"][\w-]*['"]|${PART}\.classList\.(?:toggle|add|remove)\(\s*['"][\w-]+['"]\s*\)|${PART}\.(?:showModal|showPopover|hidePopover|togglePopover)\(\))$`);
+  const opensOnly = (js) => { const p = js.split(';').map((x) => x.trim()).filter(Boolean); return p.length > 0 && p.every((x) => OPENS.test(x)); };
   const sends = (kind, el, arg) => {
     if (kind === 'hover' || kind === 'right') return [0];
     if (kind === 'drag') return [2, 'a drag may change something'];
-    const c = (el && el.closest('a[href],button,summary,select,input,textarea,[contenteditable],[role=button],[role=link],[role=tab],[role=menuitem],[role=option],[role=checkbox],[role=switch],[role=radio],label')) || el;
-    const role = (c && c.getAttribute && c.getAttribute('role')) || '', tag = c ? c.tagName : '', type = tag === 'INPUT' || tag === 'BUTTON' ? c.type : '';
+    let c = (el && el.closest('a[href],button,summary,select,input,textarea,[contenteditable],[role=button],[role=link],[role=tab],[role=menuitem],[role=option],[role=checkbox],[role=switch],[role=radio],label')) || el;
+    if (c && c.tagName === 'LABEL' && c.control) c = c.control; // a label presses its control
+    const at = (k) => (c && c.getAttribute && c.getAttribute(k)) || '';
+    const role = at('role'), tag = c ? c.tagName : '', type = tag === 'INPUT' || tag === 'BUTTON' ? c.type : '';
     const nm = c ? norm(nameOf(c) || c.innerText || c.value || '').toLowerCase().replace(/^[^\p{L}\p{N}\u2026.<>\u2039\u203a]+/u, '') : '';
     const own = c ? shownOther(c, nameOf(c)).toLowerCase() : '';
     // "Yes" in a box that asks about deleting deletes.
@@ -3073,31 +3081,61 @@
     const ends = ENDS.test(nm) || ENDS.test(own) || (box && ENDS.test(norm(box.innerText).toLowerCase()));
     const said = ends ? [3, `"${clean(nm, 40)}" may delete something or sign out`] : nm ? [2, `"${clean(nm, 40)}" may send or change something`] : [3, 'a control with no name may do anything'];
     const light = (w) => [1, w];
-    const search = !!c && ((c.form && (c.form.getAttribute('method') || 'get').toLowerCase() === 'get' && c.form.querySelector('input[type=search],[role=searchbox],[role=combobox],input[name=q],input[name=keywords]')) || !!c.closest('[role=search]'));
+    const form = c ? c.form || c.closest('form') : null;
+    const method = form ? (at('formmethod') || form.getAttribute('method') || '').toLowerCase() : '';
+    const post = method === 'post';
+    const search = !!c && !post && ((form && form.querySelector('input[type=search],[role=searchbox],[role=combobox],input[name=q],input[name=keywords]')) || !!c.closest('[role=search]'));
     const text = !!c && (isText(c) || c.isContentEditable);
+    // A list that filters or sorts what is shown: it says so (its name, its group's name, its
+    // id), or it belongs to a form that says it only asks for a page (method=get).
+    const filter = () => {
+      if (!c || ends) return false;
+      if (search || method === 'get') return true;
+      const g = c.closest('fieldset,[role=group],[role=radiogroup],[role=listbox]'), lg = g && g.querySelector('legend');
+      return [nm, g ? nameOf(g) : '', lg ? lg.textContent : ''].some((w) => /^(filters?|sort(ed|ing)?|refine|order by)\b|\b(filter|sort|order) by\b/i.test(norm(w || ''))) ||
+        [c.id, at('name'), g ? g.id : ''].some((w) => /^(filter|sort|order[_-]?by)/i.test(w || ''));
+    };
+    // Judged by what the control does. [0] only for what plainly opens a part of the page or
+    // moves about in it; a name such as "Show" or "Next" is no proof of that.
     const press = () => {
       if (!c) return [0];
-      if (tag === 'SUMMARY' || role === 'tab' || tag === 'SELECT' || text) return [0];
-      if (/^(checkbox|radio)$/.test(type) || /^(checkbox|switch|radio)$/.test(role) || type === 'range' || type === 'file') return search ? light('choosing a filter') : said;
-      const form = c.form && !search && c.form.querySelector('input:not([type=hidden]),textarea,select');
-      if (LIKES.test(nm) && !ends && !(form && /^save/.test(nm))) return light(`"${clean(nm, 40)}" likes or saves something`);
-      // A link whose name holds such a word may only be a headline: its address decides.
-      const link = tag === 'A' && !role && /^https?:/.test(c.href) && !c.hasAttribute('onclick') && (c.getAttribute('href') || '')[0] !== '#';
-      if (link && /log-?_?out|sign-?_?out|delete|remove|deactivate/i.test(c.pathname + c.search)) return [3, `"${clean(nm, 40)}" may delete something or sign out`];
-      if (link && /unsubscribe|unfollow|confirm|accept/i.test(c.pathname + c.search)) return [2, `"${clean(nm, 40)}" may change something`];
-      if (RISKY.test(nm) || (own && RISKY.test(own))) return said;
-      if (link) return light(`"${clean(nm, 40)}" is a link to follow`);
-      if (search || /^(search|filter|sort)\b/.test(nm)) return light('searching or filtering');
-      if (c.hasAttribute('aria-expanded') || c.hasAttribute('aria-haspopup') || LOOKS.test(nm)) return [0];
-      return said;
+      const web = tag === 'A' && /^https?:/.test(c.href);
+      if (web && /log-?_?out|sign-?_?out|delete|remove|deactivate/i.test(c.pathname + c.search)) return [3, `"${clean(nm, 40)}" may delete something or sign out`];
+      if (web && /unsubscribe|unfollow|confirm|accept/i.test(c.pathname + c.search)) return [2, `"${clean(nm, 40)}" may change something`];
+      if (tag === 'SELECT' || text) return [0];
+      let sent = [...(c.attributes || [])].some((a) => /^(data-)?hx-(post|put|patch|delete)$/.test(a.name) || (/^data-(turbo-)?method$/.test(a.name) && !/^get$/i.test(a.value)) || a.name === 'data-remote');
+      for (let e = c; e && e.getAttribute && !sent; e = e.parentElement) sent = ['onclick', 'onmousedown', 'onmouseup', 'onpointerdown', 'onpointerup'].some((h) => SENDS.test(e.getAttribute(h) || ''));
+      if (tag === 'SUMMARY') return sent ? said : [0];
+      if (/^(checkbox|radio)$/.test(type) || /^(checkbox|switch|radio|option|menuitemradio|menuitemcheckbox)$/.test(role) || type === 'range' || type === 'file') return type !== 'file' && filter() ? light('choosing a filter') : said;
+      const inputs = form && !search && form.querySelector('input:not([type=hidden]),textarea,select');
+      if (LIKES.test(nm) && !ends && !ANDS(nm) && !(inputs && /^save/.test(nm))) return light(`"${clean(nm, 40)}" likes or saves something`);
+      const button = tag === 'BUTTON' || tag === 'INPUT' || role === 'button';
+      const inForm = button && !!form;
+      if (role === 'tab' && nm && !ends && !sent && !inForm) return [0];
+      const link = web && !role && !c.hasAttribute('onclick') && at('href')[0] !== '#';
+      if (RISKY.test(nm) || (!link && ANDS(nm)) || (own && RISKY.test(own))) return said;
+      // A link whose name does not start with such a word: its address decides.
+      if (link && !sent) {
+        // Next, 2, Page 3: the same site, and an address or a place on the page that says so.
+        const pager = c.origin === location.origin && /^(next|previous|prev|older|newer|first|last|\d{1,4}|page \d{1,4}|(next|previous) page|[<>\u2039\u203a]+)$/.test(nm.replace(/(?<=[\p{L}\p{N}])[^\p{L}\p{N}]+$/u, '')) && !/[?&](action|act|do|cmd|op)=/i.test(c.search) &&
+          (/\b(next|prev)\b/i.test(at('rel')) || /[?&](page|p|pg|start|offset|from|cursor|after|before)=/i.test(c.search) || /\/page[/-]?\d+/i.test(c.pathname) || !!c.closest('.pagination,.pager,[aria-label*=paginat i]'));
+        return pager ? [0] : light(`"${clean(nm, 40)}" is a link to follow`);
+      }
+      if (sent && !(search && /^(search|find|go)\b/.test(nm))) return said;
+      if (search || (!post && /^(search|filter|sort)\b/.test(nm))) return light('searching or filtering');
+      if (!nm || ends || inForm) return said;
+      if (web && !role && !c.hasAttribute('onclick') && at('href').length > 1 && document.getElementById(at('href').slice(1))) return [0];
+      const pop = at('aria-haspopup');
+      if (c.hasAttribute('aria-expanded') || (pop && pop !== 'false') || c.hasAttribute('popovertarget') || (c.hasAttribute('commandfor') && /^(show-modal|close|request-close|(show|hide|toggle)-popover)$/.test(at('command')))) return [0];
+      return opensOnly(at('onclick')) ? [0] : said;
     };
     if (kind === 'click') return press();
-    if (kind === 'fill') return text || search ? light('typing in a field') : [2, 'a choice may be saved at once'];
+    if (kind === 'fill') return text ? light('typing in a field') : filter() ? light('choosing a filter') : [2, 'a choice may be saved at once'];
     const k = arg.split('+'), key = k.pop();
     if (k.some((m) => /^(control|ctrl|meta|cmd)$/i.test(m)) || (k.length && /^enter$/i.test(key))) return [2, 'that key may send something'];
     if (/^(tab|escape|pageup|pagedown|home|end)$/i.test(key)) return [0];
-    if (/^arrow/i.test(key)) return tag === 'SELECT' || /^(radio|range)$/.test(type) || role === 'radio' || role === 'slider' ? [2, 'a choice may be saved at once'] : [0];
-    if (/^enter$/i.test(key)) return !c ? [0] : text ? (search || type === 'search' || role === 'searchbox' ? light('searching') : [2, 'Enter here may send something']) : press();
+    if (/^arrow/i.test(key)) return tag === 'SELECT' || /^(radio|range)$/.test(type) || role === 'radio' || role === 'slider' ? (filter() ? light('choosing a filter') : [2, 'a choice may be saved at once']) : [0];
+    if (/^enter$/i.test(key)) return !c ? [0] : text ? (search || (!post && (type === 'search' || role === 'searchbox')) ? light('searching') : [2, 'Enter here may send something']) : press();
     if (text) return light('typing in a field');
     if (/^space$|^ $/i.test(key)) return press();
     return [3, 'a single key may be a shortcut that sends or deletes something'];
@@ -3215,6 +3253,15 @@
           next: `litectl click ${hits[0].ref} # or another of the refs below`, candidates: hits.slice(0, 4).map((x) => x.line).concat(fh.slice(0, 4)) };
       }
       const one = hits.length > 1 ? sameDeed(hits) : null;
+      // The name is an option of a drop-down list: a list is set by `fill`, never by a click.
+      if (!hits.length) {
+        const want = norm(arg).toLowerCase(), l = [...document.querySelectorAll('select')].filter((e) => shown(e) && [...e.options].some((o) => norm(o.text).toLowerCase() === want));
+        if (l.length) {
+          const nm = norm(nameOf(l[0])), to = l.length === 1 && /^[\p{L}\p{N}][\p{L}\p{N} ]{0,39}$/u.test(nm) && !/^\d+$/.test(nm) ? `"${nm}"` : refOf(l[0]);
+          return { ok: false, holds: true, error: `"${clean(arg, 40)}" is an option of a drop-down list, which is set with: fill NAME OPTION; nothing was clicked`,
+            next: `litectl fill ${to} ${shq(norm(arg))}`, candidates: l.slice(0, 8).map((e) => `[${refOf(e)}] ${safeRole(e)} "${clean(nameOf(e), 60)}"`) };
+        }
+      }
       if (hits.length !== 1 && !one) {
         // fix2 (gap C): `hidden:` lines name controls in a closed menu and what opens it.
         // r9u fix5: `holds` = a shown control holds the words, so litectl replies at once.
@@ -3274,7 +3321,11 @@
       const on = el || (document.activeElement && document.activeElement !== document.body ? document.activeElement : null);
       if (on && on.tagName === 'INPUT' && on.type === 'password' && kind !== 'click') return { ok: false, error: 'signed-in site: a password is typed by a person, never by a command; nothing was done', next: 'ask the person to run: litectl signin SITE' };
       // lite.allow: the most serious kind that may go ahead now (drive.rs, from the level).
-      const [k, why] = sends(lite.dragTo ? 'drag' : lite.hover ? 'hover' : lite.right ? 'right' : kind, on, String(arg || ''));
+      const sk = lite.dragTo ? 'drag' : lite.hover ? 'hover' : lite.right ? 'right' : kind;
+      let [k, why] = sends(sk, on, String(arg || ''));
+      // The click lands on what is at the point: a button inside the element named counts too.
+      const hit = kind === 'click' && pt ? (el.getRootNode().elementFromPoint ? el.getRootNode() : document).elementFromPoint(pt.x, pt.y) : null;
+      if (hit && hit !== el && el.contains(hit)) { const [k2, why2] = sends(sk, hit, ''); if (k2 > k) [k, why] = [k2, why2]; }
       if (k > (lite.allow || 0)) return { ok: false, error: why, held: k };
     }
     touched.clear(); noteTouched = !!TRK;

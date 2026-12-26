@@ -60,7 +60,7 @@ PAGES |= {
     "/longpics": "<title>Long</title>" + WORDS * 12 + "<img src=/p.png?long alt='A long boat' width=80 height=60>",
     "/longdata": "<title>Long data</title><ul>" + "".join(f"<li><b>row {i}</b> <i>Some words to make it long</i></li>" for i in range(300)) + "</ul>",
     "/unseen": "<title>Unseen</title><style>.zz{display:none}</style>" + "<p>Shown words</p>" * 60 + "<div id=onetrust-banner-sdk>SECRET cookies</div><p style='visibility:hidden'>SECRET</p><div aria-hidden=true>SECRET</div><template>SECRET</template><noscript>SECRET</noscript><dialog>SECRET</dialog>"
-               "<button aria-expanded=false aria-controls=mm>Menu</button><ul id=mm><li>SECRET</ul><p class=zz>SECRET</p><details><summary>Summary</summary>SECRET</details><script></script>",
+               "<button aria-expanded=false aria-controls=mm>Menu</button><ul id=mm><li>SECRET</ul><p class=zz>SECRET</p><details><summary>Summary</summary>SECRET</details><div class=vector-dropdown-content><ul><li>SECRET</ul></div><div class='gem-c-feedback__form js-feedback-form'><form><h2>SECRET</h2></form></div><script></script>",
     # One line waits for its picture.
     "/part": "<title>Part</title>" + WORDS + "<p id=s>not yet</p><img src=/p.png?tide width=80 height=60 onload=\"s.textContent='High water 04:12'\">",
     # Shows nothing until its picture has come.
@@ -82,8 +82,36 @@ PAGES |= {
 }
 
 
+def sender(name, attrs=""): return f"<button {attrs} onclick=\"fetch('/did?{re.sub('[^a-z]', '', name.lower())}')\">{name}</button> "
+
+
+PAGES |= {
+    # Harmless-sounding names on controls that send, and controls that plainly only open or move.
+    "/names": "<title>Names</title><h1>Feed</h1>" + "".join(map(sender, ("Show my support", "View and pay", "Next", "More", "Like and share", "Close")))
+              + sender("", "id=nameless style='width:20px;height:20px'") + sender("Expand", "aria-expanded=false")
+              + "<button id=late>Load more</button><script>late.addEventListener('click',()=>fetch('/did?late'))</script>"
+              "<form action=/did method=post><input type=hidden name=a value=1><button>See more</button> <button type=button aria-expanded=false>Read more</button></form>"
+              "<form action=/did><input type=hidden name=a value=1><button>View</button></form>"
+              "<a href=/did?viewlink data-method=post>View offer</a> <div role=button tabindex=0 onclick=\"fetch('/did?div')\">Previous</div>"
+              "<p><button onclick=\"m.hidden=false\">Show more</button><span id=m hidden>First rest</span>"
+              "<p><button aria-expanded=false aria-controls=m2 id=b2>Read the rest</button><span id=m2 hidden>Second rest</span><script>b2.addEventListener('click',()=>{m2.hidden=false})</script>"
+              "<details><summary>Details</summary>Third rest</details>"
+              "<div role=tablist><button role=tab id=t2>Second tab</button></div><p id=p2 hidden>Fourth rest</p><script>t2.addEventListener('click',()=>{p2.hidden=false})</script>"
+              "<p><a href='#foot'>To the foot</a> <a href=/count?headline>Law, and order in Leith</a> " + sender("Like") + "<p id=foot>Foot</p><nav class=pagination><a href='/names?page=2'>2</a> <a href='/names?page=2' rel=next>Next page</a></nav>",
+    # Lists that filter, one that is a setting, and a post box with a name.
+    "/filters": "<title>Filters</title><label>Filter by <select onchange=\"fetch('/did?filter='+this.value)\"><option>All<option>Friends</select></label>"
+                "<select aria-label='Sort by' onchange=\"fetch('/did?sort')\"><option>Oldest<option>Newest</select>"
+                "<fieldset><legend>Filter</legend><label><input type=checkbox onchange=\"fetch('/did?tick')\"> Photos</label></fieldset>"
+                "<label>Who can see me <select onchange=\"fetch('/did?setting')\"><option>Everyone<option>Nobody</select></label>"
+                "<label>Your post <input name=t oninput=\"o.textContent='typed: ['+this.value+']'\"></label><p id=o>typed: none</p>",
+    "/quotes": "<title>Quotes</title><p id=o>picked: none</p><button title='Click me' onclick=\"o.textContent='picked: it'\">Pick</button><input name=q aria-label=Query>"
+               "<label>Boat type <select onchange=\"o.textContent='picked: '+this.value\"><option>All<option>Kayak</select></label><div hidden><select aria-label=Rig><option>Sloop rig<option>Ketch rig</select></div>",
+}
+
+
 class H(http.server.BaseHTTPRequestHandler):
     def log_message(self, *a): pass
+    def do_POST(self): SEEN.append((self.headers.get("Host", ""), self.path)); self.send_response(200); self.send_header("Content-Length", "2"); self.end_headers(); self.wfile.write(b"ok")
     def do_GET(self):
         path, _, q = self.path.partition("?"); SEEN.append((self.headers.get("Host", ""), self.path))
         if path == "/slow": time.sleep(1.5)
@@ -276,6 +304,56 @@ def signed():
         open(F, "w").write("{}"); o = l("look", B + "/who"); check("signed: taken off the list, the site is read signed out", "Cookie: none" in o, o)
 
 
+def levels():
+    # A control is judged by what it does, not by a harmless name. What was sent is the server's word.
+    d = tempfile.mkdtemp(prefix="am-list-", dir=T.ROOT + "/tmp"); F = d + "/sites.json"; lv = lambda x: open(F, "w").write(json.dumps({"127.0.0.2": x}))
+    N = B + "/names"
+    with Lite("am-levels", LITE_SIGNED_PROFILE=d + "/store", LITE_SIGNED_SITES=F) as l:
+        for level in ("read", "everyday"):
+            lv(level)
+            for n in ("Show my support", "View and pay", "Next", "More", "Like and share", "Close", "css:#nameless", "Expand", "Load more", "See more", "Read more", "View", "View offer", "Previous"):
+                l("look", N); SEEN.clear(); o = l("click", n, *(["--confirm"] if level == "read" else [])); time.sleep(.15)
+                check(f"levels: at {level}, {n} is refused and nothing is sent", l.code == 1 and f"level {level}" in o and ("--confirm" in o) == (level == "everyday") and not asked("/did"), o + str(SEEN))
+            for n, w in (("Show more", "First rest"), ("Read the rest", "Second rest"), ("Details", "Third rest"), ("Second tab", "Fourth rest"), ("To the foot", "Foot"), ("2", "page=2"), ("Next page", "page=2")):
+                l("look", N); SEEN.clear(); o = l("click", f"name:{n}"); o2 = l("read"); check(f"levels: at {level}, {n} plainly opens or moves: free", l.code == 0 and "signed-in site, level" not in o and (w in o2 or bool(asked(w))) and not asked("/did"), o + o2 + str(SEEN))
+        SEEN.clear(); l("look", N); o = l("click", "Show my support", "--confirm"); time.sleep(.2); check("levels: everyday, and --confirm presses it", l.code == 0 and asked("/did?showmysupport"), o + str(SEEN))
+        for n, w in (("Law, and order in Leith", "headline"), ("Like", "/did?like")):
+            l("look", N); SEEN.clear(); o = l("click", n); time.sleep(.2); check(f"levels: everyday, {n} is still free", l.code == 0 and asked(w), o + str(SEEN))
+        Q = B + "/filters"
+        for a, w in ((["fill", "Filter by", "Friends"], "filter=Friends"), (["fill", "Sort by", "Newest"], "sort"), (["click", "Photos"], "tick")):
+            l("look", Q); SEEN.clear(); o = l(*a); time.sleep(.2); check(f"levels: everyday, {' '.join(a)} outside a search form is free", l.code == 0 and asked("/did?" + w), o + str(SEEN))
+        l("look", Q); SEEN.clear(); o = l("fill", "Who can see me", "Nobody"); time.sleep(.2); check("levels: everyday, a list that is a setting still asks", l.code == 1 and "--confirm" in o and not asked("/did"), o + str(SEEN))
+        o = l("fill", "Who can see me", "Nobody", "--confirm"); time.sleep(.2); check("levels: and by name with --confirm it is set", l.code == 0 and asked("/did?setting"), o + str(SEEN))
+        lv("read"); l("look", Q); SEEN.clear(); o = l("fill", "Filter by", "Friends"); time.sleep(.2); check("levels: at read, a filter is refused", l.code == 1 and "level read" in o and not asked("/did"), o + str(SEEN))
+        # 2: --confirm is never typed, on a listed site or any other.
+        lv("everyday")
+        for host in (B, A):
+            U = host + "/filters"; l("look", U); r = re.search(r'\[(\d+)\][^\n]*"Your post', l("snapshot")); ref = r[1] if r else "0"
+            for a in (["fill", "Your post", "Hello", "--confirm"], ["fill", "Your post", "Hello --confirm"], ["fill", "--confirm", "Your post", "Hello"], ["fill", "css:input[name=t]", "Hello", "--confirm"], ["fill", ref, "Hello", "--confirm"], ["fill", ref, "Hello --confirm"],
+                      ["steps", 'fill "Your post" Hello --confirm'], ["steps", 'fill "Your post" "Hello --confirm"'], ["steps", "fill css:input[name=t] Hello --confirm"], ["steps", f"fill {ref} Hello --confirm"], ["steps", f"try: fill {ref} Hello --confirm --wait typed"], ["look", 'fill "Your post" Hello --confirm']):
+                l("fill", "css:input[name=t]", "x"); o = l(*a); o2 = l("read"); check(f"levels: {'listed' if host == B else 'other'} site, {' '.join(a)[:60]}: types Hello only", "typed: [Hello]" in o2, o + o2)
+
+
+def quotes():
+    # What five AI runs got wrong through no fault of theirs.
+    with Lite("am-quotes") as l:
+        U = A + "/quotes"; op = f"open {U}"
+        for st in ('query "[title=\\"Click me\\"]"', 'query [title=\\"Click me\\"]', "query '[title=\"Click me\"]'"):
+            o = l("steps", op, st); check(f"quotes: {st}", l.code == 0 and "not a valid" not in o and "Pick" in o, o)
+        for st in ('click css:button[title=\\"Click me\\"]', 'click "css:button[title=\\"Click me\\"]"', 'if exists "button[title=\\"Click me\\"]": click Pick'):
+            o = l("steps", op, st, "read"); check(f"quotes: {st}", l.code == 0 and "picked: it" in o, o)
+        o = l("steps", op, 'fill "css:input[name=\\"q\\"]" "two words"'); check("quotes: in a fill", l.code == 0 and '"two words"' in o, o)
+        o = l("look", U, 'click css:button[title=\\"Click me\\"]'); check("quotes: and in look", l.code == 0 and "picked: it" in o, o)
+        o = l("look", U); check("list: a closed drop-down's note is not about a menu", "click its menu" not in o and "fill NAME OPTION" in o, o)
+        o = l("click", "Kayak"); h = (re.search(r"^next: (.*)", o, re.M) or ["", ""])[1]; check("list: clicking an option says how to choose it", l.code == 1 and "fill NAME OPTION" in o and h == "litectl fill \"Boat type\" 'Kayak'", o)
+        o = l(*shlex.split(h)[1:]) if h else ""; o2 = l("read"); check("list: and that command does", l.code == 0 and "picked: Kayak" in o2, o + o2)
+        for t in ("try click Absent", "try: click Absent"):
+            o = l("look", U, t, "click Pick"); check(f"try: {t} in look: reported, and the rest runs", l.code == 0 and "failed (try" in o and "picked: it" in o, o)
+            o = l("steps", op, t, "click Pick", "read"); check(f"try: {t} in steps", l.code == 0 and "failed (try" in o and "picked: it" in o, o)
+        o = l("look", U, "try: click Pick"); check("try: one that works is done", l.code == 0 and "picked: it" in o and "failed" not in o, o)
+        o = l("steps", op, "repeat 2: try: click Absent; click Pick", "read"); check("try: with a colon inside repeat", l.code == 0 and "picked: it" in o, o)
+
+
 def fetch():
     # D: with LITE_FETCH=on a page whose HTML holds its words needs no page process.
     PAGES["/plain"] = "<title>Plain &amp; simple</title><h1>Tides</h1>" + WORDS + "<table><tr><td>2 May<td>High 05:02</table><p hidden>Not shown</p>"
@@ -313,7 +391,7 @@ def crawl():
         o = l2("crawl", B + "/c/"); check("crawl: a site on the signed-in list is never crawled", l2.code == 1 and "signed-in" in o and not SEEN, o + str(SEEN))
 
 
-ALL = ["crawl", "fetch", "signed", "first", "names", "reveal", "hints", "short", "lean", "ads"]
+ALL = ["crawl", "fetch", "levels", "quotes", "signed", "first", "names", "reveal", "hints", "short", "lean", "ads"]
 if __name__ == "__main__":
     for ip in ("127.0.0.1", "127.0.0.2"):
         s = http.server.ThreadingHTTPServer((ip, PORT), H); s.daemon_threads = True

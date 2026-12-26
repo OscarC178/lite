@@ -1,7 +1,8 @@
 # steps: several actions in one command, loops and conditions
 1. `litectl steps 'STEP' 'STEP' ...`: up to 20 steps in order. A step is a page command as
    on its own (`open`, `read`, `click`, `fill`, `wait`, `back`, `tab N`, `hover`, `shot`...).
-2. `try STEP`: a failure is reported (`failed (try ...)`) and the rest still runs.
+2. `try STEP` (or `try: STEP`; in `look` too): a failure is reported (`failed (try ...)`) and
+   the rest still runs.
 3. `repeat N: STEP; STEP` (N up to 20) runs all N rounds. `until COND: STEP; STEP` stops
    when COND is true, after 20 rounds or 60 s, or when nothing more shows (`rounds:` says
    why; COND never true: first line `... stopped unmet`, exit 0).

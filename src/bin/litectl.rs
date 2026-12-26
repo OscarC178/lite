@@ -154,6 +154,12 @@ fn main() {
     }
     // fix4: `litectl fill "Full name" Ada`: a field named by its label (no ref). A
     // quoted name stays one word in args; it is put back in quotes for fill_by_name.
+    // `--confirm` given as a word of its own is the flag, wherever it stands; it never
+    // becomes part of the text.
+    let sure = cmd == "fill" && args.iter().any(|a| a == "--confirm");
+    if sure {
+        args.retain(|a| a != "--confirm");
+    }
     if cmd == "fill" && args.first().map(|a| !is_ref(a) && !a.starts_with("--")).unwrap_or(false) {
         let mut rest = args.clone();
         // Web test 21: a css: selector given as one word with a space in it
@@ -164,7 +170,7 @@ fn main() {
         } else if rest[0].contains(char::is_whitespace) {
             rest[0] = format!("\"{}\"", rest[0]);
         }
-        match fill_field(&sock, &if css_word { format!("{}{}", rest[0], rest[1..].join(" ")) } else { rest.join(" ") }) {
+        match fill_field(&sock, &if css_word { format!("{}{}", rest[0], rest[1..].join(" ")) } else { rest.join(" ") }, sure) {
             Some((o, _)) => {
                 let ok = o.get("ok") == Some(&serde_json::Value::Bool(true));
                 if raw {
@@ -179,6 +185,9 @@ fn main() {
                 std::process::exit(1)
             }
         }
+    }
+    if sure {
+        args.push("--confirm".into());
     }
     // r9u fix5: a whole form of several steps in one command (see run_form).
     if cmd == "form" {
@@ -607,6 +616,37 @@ mod tests {
         assert_eq!(as_step("fill 3 Room # 5"), "fill 3 Room # 5");
         assert_eq!(as_step("click css:#nav a"), "click css:#nav a");
     }
+    #[test]
+    fn escaped_quotes_in_a_step() {
+        let w = |s| words(s);
+        assert_eq!(w(r#"query "[id=\"shlex.join\"] + dd""#), ["query", r#"[id="shlex.join"] + dd"#]);
+        assert_eq!(w(r#"click css:a[title=\"Click me\"] --hover"#), ["click", r#"css:a[title="Click me"]"#, "--hover"]);
+        assert_eq!(w(r#"find \"two words\""#), ["find", "two words"]);
+        assert_eq!(w(r#"click css:a[title="Click me"] x 'a b' I'm"#), ["click", r#"css:a[title="Click me"]"#, "x", "a b", "I'm"]);
+        assert_eq!(split_colon(r#"until exists "a[t=\"b: c\"]": click Next"#), Some((r#"until exists "a[t=\"b: c\"]""#.into(), "click Next".into())));
+        assert_eq!(split_colon(r#"until exists a[t=\"b: c\"]: click Next"#), Some((r#"until exists a[t=\"b: c\"]"#.into(), "click Next".into())));
+        assert!(matches!(parse_cond(r#"exists a[t=\"b\"]"#), Ok((Cond::Count(s, _, 1), false)) if s == r#"a[t="b"]"#));
+        assert_eq!(raw_fill(r#"fill 3 "say \"hi\" now""#).unwrap().1, r#"say "hi" now"#);
+    }
+    #[test]
+    fn confirm_is_a_flag_not_text() {
+        let c = |s: &str| cut_confirm(s);
+        assert_eq!(c(r#"fill "Your post" Hello --confirm"#), (r#"fill "Your post" Hello"#.into(), true));
+        assert_eq!(c("fill 4 Hello --confirm --wait Done"), ("fill 4 Hello --wait Done".into(), true));
+        assert_eq!(c(r#"fill 4 "Hello --confirm""#), (r#"fill 4 "Hello --confirm""#.into(), false));
+        assert_eq!(c("click Send --confirm"), ("click Send --confirm".into(), false));
+        let s = parse_step("fill 4 Hello there --confirm", STEP_CMDS).unwrap();
+        assert_eq!(s.args, ["4", "Hello there", "--confirm"]);
+        let s = parse_step("fill \"Your post\" Hello --confirm", STEP_CMDS).unwrap();
+        assert_eq!((s.fill_name.as_deref(), s.args.len()), (Some("\"Your post\" Hello"), 1));
+    }
+    #[test]
+    fn try_with_or_without_a_colon() {
+        for t in ["try click X", "try: click X", "try:click X", "try : click X"] {
+            assert_eq!(after_try(t), Some("click X"), "{t}");
+        }
+        assert_eq!((after_try("tryst"), after_try("click try")), (None, None));
+    }
     /// r9u fix6: a label copied with its colon is a name; TAB:REF needs two numbers.
     #[test]
     fn colon_label_is_not_a_ref() {
@@ -809,6 +849,42 @@ fn dialog_held(sock: &PathBuf) -> Option<serde_json::Map<String, serde_json::Val
     (o.get("ok") == Some(&serde_json::Value::Bool(false)) && o.contains_key("dialog")).then_some(o)
 }
 
+/// A `fill` step without its `--confirm`, and whether it had one: the last word, or the word
+/// before `--wait`, `--wait-gone` or `--timeout`. Inside quotes it is text, not the flag (and
+/// lite does not type it at the end of a text either).
+fn cut_confirm(step: &str) -> (String, bool) {
+    let t = step.trim_end();
+    if !t.trim_start().starts_with("fill ") {
+        return (step.to_string(), false);
+    }
+    if let Some(r) = t.strip_suffix(" --confirm") {
+        return (cut_confirm(r).0, true);
+    }
+    for f in [" --confirm --wait-gone ", " --confirm --wait ", " --confirm --timeout "] {
+        if let Some(k) = t.find(f) {
+            return (format!("{}{}", &t[..k], &t[k + " --confirm".len()..]), true);
+        }
+    }
+    (step.to_string(), false)
+}
+
+/// Where the quote `q` that opened just before `s` closes: `\"` inside does not close it.
+fn quote_end(s: &str, q: char) -> Option<usize> {
+    let mut esc = false;
+    for (i, c) in s.char_indices() {
+        if c == q && !esc {
+            return Some(i);
+        }
+        esc = c == '\\' && !esc;
+    }
+    None
+}
+
+/// `\"` is `"` (a step's inner quotes, written as a shell or JSON would have them).
+fn plain_quotes(s: &str) -> String {
+    s.replace("\\\"", "\"")
+}
+
 /// Round 7: `fill REF TEXT [--wait ...]` split without touching TEXT. Returns the ref,
 /// the text (one outer pair of matching quotes removed) and the flag part.
 fn raw_fill(step: &str) -> Option<(String, String, String)> {
@@ -822,31 +898,42 @@ fn raw_fill(step: &str) -> Option<(String, String, String)> {
     // Text is everything after the one separating space.
     let all = &tail[tail.chars().next()?.len_utf8()..];
     // The first flag found ends the text.
-    let k = [" --wait-gone ", " --wait ", " --timeout "].iter().filter_map(|f| all.find(f)).chain(all.ends_with(" --confirm").then(|| all.len() - 10)).min().unwrap_or(all.len());
+    let k = [" --wait-gone ", " --wait ", " --timeout "].iter().filter_map(|f| all.find(f)).min().unwrap_or(all.len());
     let (text, flags) = (&all[..k], all[k..].to_string());
     let b = text.as_bytes();
     let t = if b.len() >= 2 && (b[0] == b'"' || b[0] == b'\'') && b[b.len() - 1] == b[0] {
-        text[1..text.len() - 1].to_string()
+        plain_quotes(&text[1..text.len() - 1])
     } else {
         text.to_string()
     };
     Some((r, t, flags))
 }
 
-/// Split one step into words; "double" or 'single' quotes keep spaces.
+/// Split one step into words; "double" or 'single' quotes keep spaces. `\"` inside quotes is a
+/// quote mark; where no quote is open it opens one, which the next `\"` closes.
 fn words(step: &str) -> Vec<String> {
     let (mut out, mut cur, mut q, mut any) = (vec![], String::new(), None::<char>, false);
     let mut raw = None::<char>;
-    for c in step.chars() {
+    let mut by_esc = false; // the open quote was written \"
+    let mut it = step.chars().peekable();
+    while let Some(mut c) = it.next() {
+        let esc = c == '\\' && it.peek() == Some(&'"');
+        if esc {
+            c = '"';
+            it.next();
+        }
         if let Some(x) = raw {
             cur.push(c);
-            if c == x {
+            if c == x && esc == by_esc {
                 raw = None;
             }
             continue;
         }
+        if q.is_none() && (c == '"' || c == '\'') {
+            by_esc = esc;
+        }
         match (q, c) {
-            (Some(x), c) if c == x => q = None,
+            (Some(x), c) if c == x && esc == by_esc => q = None,
             (Some(_), c) => cur.push(c),
             // Web test 3: quotes inside a css: selector are part of it (a[title="Click me"]).
             // Web test 20: ...and so are quotes inside [ ] in any word (the selector had a
@@ -1320,7 +1407,9 @@ fn as_step(st: &str) -> &str {
 }
 
 fn parse_step(st: &str, allowed: &[&str]) -> Result<Step, String> {
-    let st = as_step(st);
+    let (st, sure) = cut_confirm(as_step(st));
+    let st = st.as_str();
+    let sure = |a: &mut Vec<String>| if sure { a.push("--confirm".into()) };
     let mut w = words(st);
     if w.is_empty() || !allowed.contains(&w[0].as_str()) {
         let first = w.first().cloned().unwrap_or_default();
@@ -1365,11 +1454,12 @@ fn parse_step(st: &str, allowed: &[&str]) -> Result<Step, String> {
                 }
             }
             let sel = w[..k].join(" ");
-            if sel.contains(char::is_whitespace) {
+            if sel.contains(char::is_whitespace) || rest.contains("\\\"") {
                 rest = format!("css\u{1}{}\u{1}{}", &sel[4..], w[k..].join(" "));
             }
         }
         s.fill_name = Some(rest);
+        sure(&mut s.args);
         return Ok(s);
     }
     // Round 7 (#158, LITE_STEPS_RAWFILL, default on): the fill text is everything
@@ -1380,6 +1470,7 @@ fn parse_step(st: &str, allowed: &[&str]) -> Result<Step, String> {
         if let Some((r, text, flags)) = raw_fill(st) {
             let mut nw = vec![r, text];
             nw.extend(words(&flags));
+            sure(&mut nw);
             s.args = nw;
             return Ok(s);
         }
@@ -1394,14 +1485,21 @@ fn parse_step(st: &str, allowed: &[&str]) -> Result<Step, String> {
             w = nw;
         }
     }
+    sure(&mut w);
     s.args = w;
     Ok(s)
+}
+
+/// What follows `try ` (or `try:`, as `repeat 3:` is written).
+fn after_try(st: &str) -> Option<&str> {
+    let r = st.trim().strip_prefix("try")?;
+    r.strip_prefix(':').or_else(|| r.starts_with(char::is_whitespace).then_some(r)).map(|r| r.trim_start().trim_start_matches(':').trim_start())
 }
 
 /// A step that may start with `try `.
 fn parse_body_step(st: &str, allowed: &[&str]) -> Result<Step, String> {
     let t = st.trim();
-    if let Some(rest) = t.strip_prefix("try ") {
+    if let Some(rest) = after_try(t) {
         let mut s = parse_step(rest, allowed)?;
         s.try_ = true;
         return Ok(s);
@@ -1411,15 +1509,17 @@ fn parse_body_step(st: &str, allowed: &[&str]) -> Result<Step, String> {
 
 /// Split `s` at every `sep` that is not inside "double" or 'single' quotes.
 fn split_outside(s: &str, sep: &str) -> Vec<String> {
-    let (mut out, mut cur, mut q) = (vec![], String::new(), None::<char>);
+    let (mut out, mut cur, mut q) = (vec![], String::new(), None::<(char, bool)>);
     let mut i = 0;
     let b: Vec<char> = s.chars().collect();
     let sepc: Vec<char> = sep.chars().collect();
     while i < b.len() {
         let c = b[i];
+        // A quote opened by \" is closed by \" (as in `words`).
+        let esc = c == '"' && i > 0 && b[i - 1] == '\\';
         match q {
-            Some(x) if c == x => q = None,
-            None if c == '"' || c == '\'' => q = Some(c),
+            Some((x, e)) if c == x && e == esc => q = None,
+            None if c == '"' || c == '\'' => q = Some((c, esc)),
             None if b[i..].starts_with(&sepc) => {
                 out.push(std::mem::take(&mut cur));
                 i += sepc.len();
@@ -1445,12 +1545,12 @@ fn split_colon(s: &str) -> Option<(String, String)> {
     Some((head, rest))
 }
 
-/// One pair of outer quotes off.
+/// One pair of outer quotes off (and `\"` inside them is `"`).
 fn unquote(s: &str) -> String {
     let t = s.trim();
     let b = t.as_bytes();
     if b.len() >= 2 && (b[0] == b'"' || b[0] == b'\'') && b[b.len() - 1] == b[0] {
-        t[1..t.len() - 1].to_string()
+        plain_quotes(&t[1..t.len() - 1])
     } else {
         t.to_string()
     }
@@ -1474,7 +1574,7 @@ fn parse_cond(c: &str) -> Result<(Cond, bool), String> {
         return Ok((Cond::Text(words), neg));
     }
     if let Some(r) = t.strip_prefix("exists ") {
-        return Ok((Cond::Count(unquote(r), ">=".into(), 1), neg));
+        return Ok((Cond::Count(plain_quotes(&unquote(r)), ">=".into(), 1), neg));
     }
     if let Some(r) = t.strip_prefix("count ") {
         // From the end: the number, then the operator; the selector is what is left.
@@ -1486,7 +1586,7 @@ fn parse_cond(c: &str) -> Result<(Cond, bool), String> {
                     if !sel.is_empty() {
                         // Web test 8: `count --all "#content p" >= 40`: quotes after --all too.
                         let sel = match sel.strip_prefix("--all ") { Some(r) => format!("--all {}", unquote(r.trim())), None => unquote(sel) };
-                        return Ok((Cond::Count(sel, op.to_string(), n), neg));
+                        return Ok((Cond::Count(plain_quotes(&sel), op.to_string(), n), neg));
                     }
                 }
             }
@@ -1612,7 +1712,7 @@ fn run_one(sock: &PathBuf, reads: bool, s: &Step, next_snap: bool, next_reads: b
     } else if scroll {
         query_scroll_reply(sock, &args)
     } else if let Some(rest) = &s.fill_name {
-        fill_field(sock, rest).map(|(o, _)| o)
+        fill_field(sock, rest, args.iter().any(|a| a == "--confirm")).map(|(o, _)| o)
     } else {
         ask_act(sock, wire, &args)
     };
@@ -2071,9 +2171,9 @@ fn fill_by_name(sock: &PathBuf, rest: &str) -> Result<(Vec<String>, String), ser
     // (before, it was looked for as a label).
     let unq: String;
     let rest = match rest.chars().next() {
-        Some(q @ ('"' | '\'')) if rest.len() > 6 && rest[1..5].eq_ignore_ascii_case("css:") => match rest[1..].find(q) {
+        Some(q @ ('"' | '\'')) if rest.len() > 6 && rest[1..5].eq_ignore_ascii_case("css:") => match quote_end(&rest[1..], q) {
             Some(e) => {
-                unq = format!("css\u{1}{}\u{1}{}", rest[5..1 + e].trim(), rest[2 + e..].trim());
+                unq = format!("css\u{1}{}\u{1}{}", plain_quotes(rest[5..1 + e].trim()), rest[2 + e..].trim());
                 unq.as_str()
             }
             None => rest,
@@ -2167,8 +2267,8 @@ fn fill_by_name(sock: &PathBuf, rest: &str) -> Result<(Vec<String>, String), ser
     let mut tries: Vec<(String, String)> = vec![];
     if b.starts_with('"') || b.starts_with('\'') {
         let q = b.chars().next().unwrap();
-        if let Some(e) = b[1..].find(q) {
-            tries.push((b[1..1 + e].to_string(), unquote(b[2 + e..].trim())));
+        if let Some(e) = quote_end(&b[1..], q) {
+            tries.push((plain_quotes(&b[1..1 + e]), unquote(b[2 + e..].trim())));
         }
     } else {
         let w: Vec<&str> = b.split(' ').filter(|x| !x.is_empty()).collect();
@@ -2295,7 +2395,8 @@ fn sel_words(args: &[String]) -> String {
 
 /// `fill NAME TEXT` from start to end: find the field, bring it out if one control does that
 /// (see `reveal`), fill it. The reply and the words sent (the ref first). None: no answer.
-fn fill_field(sock: &PathBuf, rest: &str) -> Option<(serde_json::Map<String, serde_json::Value>, Vec<String>)> {
+/// `sure`: `--confirm` was given; it goes with the fill as a flag, never with `rest`.
+fn fill_field(sock: &PathBuf, rest: &str, sure: bool) -> Option<(serde_json::Map<String, serde_json::Value>, Vec<String>)> {
     let mut first = None;
     let found = match fill_by_name(sock, rest) {
         Err(o) if o.contains_key("reveal") => match reveal(sock, rest, o) {
@@ -2311,12 +2412,15 @@ fn fill_field(sock: &PathBuf, rest: &str) -> Option<(serde_json::Map<String, ser
         Ok(f) => f,
         Err(o) => return Some((o, vec![])),
     };
+    let flag = |a: &mut Vec<String>| if sure { a.push("--confirm".into()) };
+    flag(&mut a);
     let mut o = ask_act(sock, "fill", &a)?;
     // Scorecard: a page that redraws its search field as it wakes (Wikipedia) made the ref a
     // name had just given stale; nothing was done, so the name is looked up again.
     if o.get("error").and_then(|e| e.as_str()).map(|e| e.contains("is stale")).unwrap_or(false) {
         if let Ok(f) = fill_by_name(sock, rest) {
             (a, m) = f;
+            flag(&mut a);
             o = ask_act(sock, "fill", &a)?;
         }
     }
@@ -2970,6 +3074,11 @@ fn run_look(sock: &PathBuf, args: &[String], raw: bool) -> ! {
     // prod9: the last fill (item index, ref, item text), checked before the next step.
     let mut last_fill: Option<(usize, String, String)> = None;
     for (i, it) in items.iter().enumerate() {
+        // `try STEP`: as in steps, a failure is reported and the rest still runs.
+        let step = after_try(it).filter(|r| is_step(r) || words(r).first().map(|w| LOOK_READS.contains(&w.as_str())).unwrap_or(false));
+        let tried = step.is_some();
+        let (it, sure) = cut_confirm(step.unwrap_or(it));
+        let it = &it;
         if !(words(it).first().map(|w| w == "console").unwrap_or(false)) {
             console_last = false;
         }
@@ -2990,6 +3099,9 @@ fn run_look(sock: &PathBuf, args: &[String], raw: bool) -> ! {
                     w = vec![r, t];
                     w.extend(words(&flags));
                 }
+                if sure {
+                    w.push("--confirm".into());
+                }
             }
             if cmd == "snapshot" {
                 if let Some(o) = ask(sock, "snapshot", &w) {
@@ -3006,7 +3118,7 @@ fn run_look(sock: &PathBuf, args: &[String], raw: bool) -> ! {
                 }
             }
             let got = if by_name {
-                fill_field(sock, &fill_rest).map(|(o, a)| {
+                fill_field(sock, &fill_rest, sure).map(|(o, a)| {
                     w = a;
                     o
                 })
@@ -3029,6 +3141,12 @@ fn run_look(sock: &PathBuf, args: &[String], raw: bool) -> ! {
                 let mut take = |k: &str| o.remove(k).and_then(|v| v.as_str().map(no_controls)).unwrap_or_default().replace('\n', " ");
                 let e = take("error");
                 item_next = take("next");
+                if tried {
+                    item_next.clear();
+                    out.push_str(&format!("failed (try, going on): {it}: {e}\n"));
+                    on_page = true;
+                    continue;
+                }
                 if o.len() > 1 {
                     out.push_str(&text_form(&cmd, o));
                 }
@@ -3091,7 +3209,7 @@ fn run_look(sock: &PathBuf, args: &[String], raw: bool) -> ! {
                 println!("{}", serde_json::json!({"ok":false,"error":format!("look item {} is not an address or a step; nothing was opened", i + 1),"next":"litectl help # look takes addresses and steps such as 'click Save'","text":out}));
                 std::process::exit(1)
             }
-            print!("error: look item {} is not an address or a step; nothing was opened\nnext: litectl help # look takes addresses, steps (click, fill, press, wait, snapshot) and reads ({})\n{out}", i + 1, LOOK_READS.join(", "));
+            print!("error: look item {} is not an address or a step; nothing was opened\nnext: litectl help # look takes addresses, steps (click, fill, press, wait, snapshot; `try STEP` may fail) and reads ({})\n{out}", i + 1, LOOK_READS.join(", "));
             std::process::exit(1);
         } else {
             if on_page {

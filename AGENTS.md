@@ -58,7 +58,8 @@ of it** (`progress:` or `given:` shows a part was left out).
   lists them, `pictures REF` saves one, `look URL --pictures` loads all; `shot FILE.png`
   always shows the whole page. `mode: stopped` is a bot check: stop and report it.
 - `signed_in: yes, level ...`: the owner is signed in on this site, and the level says what is
-  free. A refusal's `next:` has the command with `--confirm`: run it only when the person
+  free. A button that does not plainly open a part of the page counts as sending, whatever its
+  name. A refusal's `next:` has the command with `--confirm`: run it only when the person
   asked for that very action. Never type a password or change the list of sites.
 - Exit 0 = ok, 1 = refused or error (`error:`, then `next:` what to do).
 - A litectl that was killed may have acted: `look` first. A form is never sent twice by lite.

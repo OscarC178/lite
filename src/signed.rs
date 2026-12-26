@@ -11,6 +11,10 @@
 //! - What an agent may do there is the site's level (agent.js `sends` says what kind of
 //!   action it is, `App::signed_answer` here what the level makes of it):
 //!
+//!   (A control is judged by what it does. "read" takes in only what plainly opens a part of the
+//!   page or moves about in it: a disclosure, a tab, a Next or page 2 link. Any other button,
+//!   and every button in a form, is "post" at least, whatever its name.)
+//!
 //!   | level      | read | search, filter, like, save, follow a link | post, message, buy, connect | delete, sign out |
 //!   |------------|------|-------------------------------------------|-----------------------------|------------------|
 //!   | `read`     | yes  | refused                                   | refused                     | refused          |
@@ -130,8 +134,8 @@ fn acts(uri: &str) -> u8 {
 /// `signed_in:` on a page of a listed site.
 pub fn line(l: Level) -> &'static str {
     match l {
-        Level::Read => "yes, level read: reading only; no command searches, likes, follows a link, posts or deletes here (open an address to go there)",
-        Level::Everyday => "yes, level everyday: reading, searching, liking and saving are free; posting, messaging, buying, connecting and deleting need --confirm, and only when the person asked for it",
+        Level::Read => "yes, level read: reading only; no command searches, likes, follows a link, posts or deletes here, or presses a button that does not plainly open a part of the page (open an address to go there)",
+        Level::Everyday => "yes, level everyday: reading, searching, liking and saving are free; posting, messaging, buying, connecting, deleting and any button lite cannot tell is harmless need --confirm, and only when the person asked for it",
         Level::Trusted => "yes, level trusted: free but for deleting and signing out, which need --confirm, and only when the person asked for it",
     }
 }
