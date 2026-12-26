@@ -67,7 +67,7 @@ target/release/litectl look https://example.org
 ```
 litectl look URL --for "price"                        # read a page, only the parts that match
 litectl look URL 'click Club' 'click Boathouse'       # act, then read
-litectl form URL 'Full name=Ada Lee' 'Terms=on' --next Next --submit Send
+litectl form URL 'Full name=Ada Lee' 'Terms=on' --next Next --submit Send --confirm
 litectl steps 'open URL' 'if text Accept cookies: click Reject all' 'read --article'
 ```
 

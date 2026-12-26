@@ -3054,91 +3054,63 @@
     try { return actInner(...a); } finally { window.__liteAgentTyping = false; syncFocus(); }
   };
   let lastResized = false;
-  // Signed-in sites (signed.rs): what kind of action is this? [0] reading (moving about,
-  // opening more), [1, why] search, filter, like, save, follow a link, [2, why] post, message,
-  // buy, connect, [3, why] delete, sign out. What is not known counts as the more serious.
-  const ENDS = /\b(delete|remove|discard|erase|deactivate|withdraw|block|leave|log ?out|sign ?out|close (my |your )?account|clear|reset|cancel (my |your )?(order|subscription|membership|plan|booking|account))\b/;
-  const LIKES = /^(\d[\d,.]*[km]? likes?[ .,]*)?(un)?like(d)?\b|^(un)?react\b|^(love|celebrate|favou?rite|star|upvote)$|^(un)?(save|bookmark)(d)?( (this|the))?( (post|job|article|item|video|story|page|for later))?$/;
+  // Names a click by part of a name does not guess at (nameHits).
   const RISKY = /^(send|post|publish|submit|reply|comment|repost|retweet|quote|share|like|unlike|love|react|follow|unfollow|connect|invite|accept|ignore|decline|withdraw|message|buy|pay|order|check ?out|purchase|subscribe|unsubscribe|delete|remove|block|unblock|mute|report|save|apply|easy apply|endorse|vote|join|leave|log ?out|sign ?out|confirm|yes|ok|update|edit|upload|add|book|donate|bookmark|tip|clear|reset|turn|enable|disable|set|allow|cancel .+|close .+|undo)\b/;
-  // "Like and share": what comes after the "and" counts too.
-  const ANDS = (nm) => nm.split(/\b(?:and|then)\b|[&+,;]/).slice(1).some((p) => RISKY.test(p.trim()) && !LIKES.test(p.trim()));
-  // Inline handlers: words that send something, and statements that only show or hide a part.
-  const SENDS = /fetch|submit|xmlhttp|beacon|ajax|axios|websocket|\.post\b|\.send\b/i;
-  const PART = String.raw`(?:document\.(?:getElementById|querySelector)\(\s*['"][^'"]+['"]\s*\)|[\w$.]+)`;
-  const OPENS = new RegExp(String.raw`^(?:return(?: true| false)?|(?:event|e)\.(?:preventDefault|stopPropagation)\(\)|${PART}\.(?:hidden|open)\s*=\s*!?[\w$.]+|${PART}\.style\.display\s*=\s*['"][\w-]*['"]|${PART}\.classList\.(?:toggle|add|remove)\(\s*['"][\w-]+['"]\s*\)|${PART}\.(?:showModal|showPopover|hidePopover|togglePopover)\(\))$`);
-  const opensOnly = (js) => { const p = js.split(';').map((x) => x.trim()).filter(Boolean); return p.length > 0 && p.every((x) => OPENS.test(x)); };
-  const sends = (kind, el, arg) => {
-    if (kind === 'hover' || kind === 'right') return [0];
-    if (kind === 'drag') return [2, 'a drag may change something'];
-    let c = (el && el.closest('a[href],button,summary,select,input,textarea,[contenteditable],[role=button],[role=link],[role=tab],[role=menuitem],[role=option],[role=checkbox],[role=switch],[role=radio],label')) || el;
-    if (c && c.tagName === 'LABEL' && c.control) c = c.control; // a label presses its control
-    const at = (k) => (c && c.getAttribute && c.getAttribute(k)) || '';
-    const role = at('role'), tag = c ? c.tagName : '', type = tag === 'INPUT' || tag === 'BUTTON' ? c.type : '';
-    const nm = c ? norm(nameOf(c) || c.innerText || c.value || '').toLowerCase().replace(/^[^\p{L}\p{N}\u2026.<>\u2039\u203a]+/u, '') : '';
-    const own = c ? shownOther(c, nameOf(c)).toLowerCase() : '';
-    // "Yes" in a box that asks about deleting deletes.
-    const box = c && /^(yes|ok|confirm|continue|done|proceed)\b/.test(nm) && c.closest('[role=dialog],[role=alertdialog],dialog');
-    const ends = ENDS.test(nm) || ENDS.test(own) || (box && ENDS.test(norm(box.innerText).toLowerCase()));
-    const said = ends ? [3, `"${clean(nm, 40)}" may delete something or sign out`] : nm ? [2, `"${clean(nm, 40)}" may send or change something`] : [3, 'a control with no name may do anything'];
-    const light = (w) => [1, w];
-    const form = c ? c.form || c.closest('form') : null;
-    const method = form ? (at('formmethod') || form.getAttribute('method') || '').toLowerCase() : '';
-    const post = method === 'post';
-    const search = !!c && !post && ((form && form.querySelector('input[type=search],[role=searchbox],[role=combobox],input[name=q],input[name=keywords]')) || !!c.closest('[role=search]'));
-    const text = !!c && (isText(c) || c.isContentEditable);
-    // A list that filters or sorts what is shown: it says so (its name, its group's name, its
-    // id), or it belongs to a form that says it only asks for a page (method=get).
-    const filter = () => {
-      if (!c || ends) return false;
-      if (search || method === 'get') return true;
-      const g = c.closest('fieldset,[role=group],[role=radiogroup],[role=listbox]'), lg = g && g.querySelector('legend');
-      return [nm, g ? nameOf(g) : '', lg ? lg.textContent : ''].some((w) => /^(filters?|sort(ed|ing)?|refine|order by)\b|\b(filter|sort|order) by\b/i.test(norm(w || ''))) ||
-        [c.id, at('name'), g ? g.id : ''].some((w) => /^(filter|sort|order[_-]?by)/i.test(w || ''));
-    };
-    // Judged by what the control does. [0] only for what plainly opens a part of the page or
-    // moves about in it; a name such as "Show" or "Next" is no proof of that.
-    const press = () => {
-      if (!c) return [0];
-      const web = tag === 'A' && /^https?:/.test(c.href);
-      if (web && /log-?_?out|sign-?_?out|delete|remove|deactivate/i.test(c.pathname + c.search)) return [3, `"${clean(nm, 40)}" may delete something or sign out`];
-      if (web && /unsubscribe|unfollow|confirm|accept/i.test(c.pathname + c.search)) return [2, `"${clean(nm, 40)}" may change something`];
-      if (tag === 'SELECT' || text) return [0];
-      let sent = [...(c.attributes || [])].some((a) => /^(data-)?hx-(post|put|patch|delete)$/.test(a.name) || (/^data-(turbo-)?method$/.test(a.name) && !/^get$/i.test(a.value)) || a.name === 'data-remote');
-      for (let e = c; e && e.getAttribute && !sent; e = e.parentElement) sent = ['onclick', 'onmousedown', 'onmouseup', 'onpointerdown', 'onpointerup'].some((h) => SENDS.test(e.getAttribute(h) || ''));
-      if (tag === 'SUMMARY') return sent ? said : [0];
-      if (/^(checkbox|radio)$/.test(type) || /^(checkbox|switch|radio|option|menuitemradio|menuitemcheckbox)$/.test(role) || type === 'range' || type === 'file') return type !== 'file' && filter() ? light('choosing a filter') : said;
-      const inputs = form && !search && form.querySelector('input:not([type=hidden]),textarea,select');
-      if (LIKES.test(nm) && !ends && !ANDS(nm) && !(inputs && /^save/.test(nm))) return light(`"${clean(nm, 40)}" likes or saves something`);
-      const button = tag === 'BUTTON' || tag === 'INPUT' || role === 'button';
-      const inForm = button && !!form;
-      if (role === 'tab' && nm && !ends && !sent && !inForm) return [0];
-      const link = web && !role && !c.hasAttribute('onclick') && at('href')[0] !== '#';
-      if (RISKY.test(nm) || (!link && ANDS(nm)) || (own && RISKY.test(own))) return said;
-      // A link whose name does not start with such a word: its address decides.
-      if (link && !sent) {
-        // Next, 2, Page 3: the same site, and an address or a place on the page that says so.
-        const pager = c.origin === location.origin && /^(next|previous|prev|older|newer|first|last|\d{1,4}|page \d{1,4}|(next|previous) page|[<>\u2039\u203a]+)$/.test(nm.replace(/(?<=[\p{L}\p{N}])[^\p{L}\p{N}]+$/u, '')) && !/[?&](action|act|do|cmd|op)=/i.test(c.search) &&
-          (/\b(next|prev)\b/i.test(at('rel')) || /[?&](page|p|pg|start|offset|from|cursor|after|before)=/i.test(c.search) || /\/page[/-]?\d+/i.test(c.pathname) || !!c.closest('.pagination,.pager,[aria-label*=paginat i]'));
-        return pager ? [0] : light(`"${clean(nm, 40)}" is a link to follow`);
+  // Which actions need --confirm (signed.rs): a control whose own name, label or address plainly
+  // says that it pays, buys, deletes, posts, sends, signs out or closes an account. The answer
+  // is why, or null. What says nothing, or has no name, is free.
+  const SAYS = /^(?:(?:yes|ok|permanently|confirm)\s+)*(?:(?:pay|buy|purchase|donate|delete|erase|publish|tweet|repost|send)\b|(?:post|reply|comment)\b(?! (?:by|of|on|code|office|options|menu|settings|details|actions|history|preview|\d))|order(?: now)?$|(?:place|submit|complete|confirm|make) (?:an? |my |your |the )?(?:order|purchase|payment)\b|remove (?:my |your |this |the )?(?:account|post|comment|message|photo|video)\b|(?:close|deactivate|cancel|terminate) (?:my |your |this |the )?account\b|(?:apple|google|shop|amazon) pay\b)/;
+  const OUT = /\b(?:log ?(?:out|off)|sign ?out)\b/;
+  // A plain link only goes somewhere, so only a name that is nothing but the act counts:
+  // "Pay rises stall" and "Delete your account: how to" are links to read.
+  const LINK = /^(?:log ?(?:out|off)|sign ?out|(?:pay|buy|post|send|publish)(?: it)?(?: now)?|(?:post|send) (?:a |the )?(?:comment|reply|message)|(?:delete|remove|close|deactivate) (?:my |your |this |the )?(?:account|post|comment|message)|delete|place (?:my |your )?order)$/;
+  const PLAIN = (nm) => (OUT.test(nm) && nm.length < 60) || nm.split(/\b(?:and|then)\b|[&+,;]/).some((p) => SAYS.test(p.trim()));
+  // Words of a form's address. A form that only asks for a page (get) sends nothing.
+  const formSays = (form, by) => {
+    if (!form || ((by && by.getAttribute('formmethod')) || form.getAttribute('method') || '').toLowerCase() !== 'post') return false;
+    let path = '';
+    try { path = new URL((by && by.getAttribute('formaction')) || form.getAttribute('action') || '', document.baseURI).pathname.toLowerCase(); } catch { return false; }
+    if (!((by && by.hasAttribute('formaction')) || form.hasAttribute('action'))) return false;
+    const seg = path.split('/').filter(Boolean);
+    return seg.some((x) => /^(delete|log-?_?out|sign-?_?out)(\.\w+)?$/.test(x)) || (seg.length > 0 && seg[seg.length - 1].split(/[-_.]/).some((x) => /^(pay|buy|purchase|donate|publish|send|post|reply|comment|delete)$/.test(x)));
+  };
+  const wordsOn = (c) => norm(nameOf(c) || c.innerText || c.value || '').toLowerCase().replace(/^[^\p{L}\p{N}]+/u, '');
+  const says = (kind, el, arg) => {
+    if (!el || kind === 'hover' || kind === 'right' || kind === 'drag' || kind === 'fill') return null;
+    let c = el.closest('a[href],button,summary,select,input,textarea,[contenteditable],[role=button],[role=link],[role=tab],[role=menuitem],[role=option],[role=checkbox],[role=switch],[role=radio],label') || el;
+    if (c.tagName === 'LABEL' && c.control) c = c.control; // a label presses its control
+    const at = (k) => (c.getAttribute && c.getAttribute(k)) || '', tag = c.tagName, role = at('role');
+    const why = (w) => `"${clean(w, 40)}" says it pays, buys, deletes, posts, sends or signs out`;
+    const press = (c) => {
+      const tag = c.tagName, type = tag === 'INPUT' || tag === 'BUTTON' ? c.type : '';
+      if (tag === 'SELECT' || isText(c) || c.isContentEditable || /^(checkbox|radio|range|file)$/.test(type) || /^(checkbox|switch|radio|option)$/.test(role)) return null;
+      const nm = wordsOn(c), own = shownOther(c, nameOf(c)).toLowerCase().replace(/^[^\p{L}\p{N}]+/u, '');
+      if (tag === 'SUMMARY') return LINK.test(nm) ? why(nm) : null;
+      if (tag === 'A' && /^https?:/.test(c.href) && at('href')[0] !== '#' && !role && !c.hasAttribute('onclick') && ![...c.attributes].some((a) => /^data-(turbo-)?method$|^(data-)?hx-/.test(a.name))) {
+        if (LINK.test(nm) || LINK.test(own)) return why(nm);
+        // Its address deletes or signs out: only where somebody is signed in.
+        const word = /^(delete|log-?_?out|logoff|sign-?_?out)$/i;
+        if (lite.signedIn && (c.pathname.split('/').some((x) => word.test(x.split('.')[0])) || [...new URLSearchParams(c.search)].some(([k, v]) => /^(action|act|do|cmd|op)$/i.test(k) && word.test(v)))) return `the address of "${clean(nm, 40)}" deletes something or signs out`;
+        return null;
       }
-      if (sent && !(search && /^(search|find|go)\b/.test(nm))) return said;
-      if (search || (!post && /^(search|filter|sort)\b/.test(nm))) return light('searching or filtering');
-      if (!nm || ends || inForm) return said;
-      if (web && !role && !c.hasAttribute('onclick') && at('href').length > 1 && document.getElementById(at('href').slice(1))) return [0];
-      const pop = at('aria-haspopup');
-      if (c.hasAttribute('aria-expanded') || (pop && pop !== 'false') || c.hasAttribute('popovertarget') || (c.hasAttribute('commandfor') && /^(show-modal|close|request-close|(show|hide|toggle)-popover)$/.test(at('command')))) return [0];
-      return opensOnly(at('onclick')) ? [0] : said;
+      // A long name is a card or a piece of text, not a button's words.
+      const plain = (w) => w && w.split(' ').length <= 10 && PLAIN(w);
+      if (plain(nm) || plain(own)) return why(nm);
+      if (c.form && /^(submit|image)$/.test(type) && formSays(c.form, c)) return `the form "${clean(nm, 40)}" sends has an address that pays, buys, deletes, posts or sends`;
+      return null;
     };
-    if (kind === 'click') return press();
-    if (kind === 'fill') return text ? light('typing in a field') : filter() ? light('choosing a filter') : [2, 'a choice may be saved at once'];
-    const k = arg.split('+'), key = k.pop();
-    if (k.some((m) => /^(control|ctrl|meta|cmd)$/i.test(m)) || (k.length && /^enter$/i.test(key))) return [2, 'that key may send something'];
-    if (/^(tab|escape|pageup|pagedown|home|end)$/i.test(key)) return [0];
-    if (/^arrow/i.test(key)) return tag === 'SELECT' || /^(radio|range)$/.test(type) || role === 'radio' || role === 'slider' ? (filter() ? light('choosing a filter') : [2, 'a choice may be saved at once']) : [0];
-    if (/^enter$/i.test(key)) return !c ? [0] : text ? (search || (!post && (type === 'search' || role === 'searchbox')) ? light('searching') : [2, 'Enter here may send something']) : press();
-    if (text) return light('typing in a field');
-    if (/^space$|^ $/i.test(key)) return press();
-    return [3, 'a single key may be a shortcut that sends or deletes something'];
+    if (kind === 'click') return press(c);
+    const k = arg.split('+'), key = k.pop(), text = isText(c) || c.isContentEditable;
+    if (/^space$|^ $/i.test(key)) return text ? null : press(c);
+    if (!/^enter$/i.test(key) || k.some((m) => /^shift$/i.test(m))) return null;
+    if (!text && tag !== 'INPUT') return press(c);
+    // Enter in a field: what the field says it is for, and the button Enter presses for it.
+    const nm = wordsOn(c) || norm(at('placeholder')).toLowerCase();
+    if (/\b(search|find|filter)\b/.test(nm) || c.type === 'search') return null;
+    if (text && /\b(message|reply|comment|tweet)\b|\bpost\b(?! ?(code|office))|^send\b/.test(nm)) return `Enter in "${clean(nm, 40)}" may post or send it`;
+    if (!c.form || tag !== 'INPUT') return null;
+    const b = [...c.form.elements].find((x) => /^(submit|image)$/.test(x.type || ''));
+    return b ? press(b) : formSays(c.form, null) ? 'Enter here sends a form whose address pays, buys, deletes, posts or sends' : null;
   };
   const actInner = (kind, n, arg, doc, w, fh) => {
     pendingWait = null;
@@ -3317,16 +3289,18 @@
     } else if (el) {
       el.scrollIntoView({ block: 'center', behavior: 'instant' });
     }
-    if (OPTS.signed) {
+    let unasked = false;
+    if (lite.judge) {
       const on = el || (document.activeElement && document.activeElement !== document.body ? document.activeElement : null);
-      if (on && on.tagName === 'INPUT' && on.type === 'password' && kind !== 'click') return { ok: false, error: 'signed-in site: a password is typed by a person, never by a command; nothing was done', next: 'ask the person to run: litectl signin SITE' };
-      // lite.allow: the most serious kind that may go ahead now (drive.rs, from the level).
+      if (lite.signedIn && on && on.tagName === 'INPUT' && on.type === 'password' && kind !== 'click') return { ok: false, error: 'signed-in site: a password is typed by a person, never by a command; nothing was done', next: 'ask the person to run: litectl signin SITE' };
       const sk = lite.dragTo ? 'drag' : lite.hover ? 'hover' : lite.right ? 'right' : kind;
-      let [k, why] = sends(sk, on, String(arg || ''));
+      let why = says(sk, on, String(arg || ''));
       // The click lands on what is at the point: a button inside the element named counts too.
-      const hit = kind === 'click' && pt ? (el.getRootNode().elementFromPoint ? el.getRootNode() : document).elementFromPoint(pt.x, pt.y) : null;
-      if (hit && hit !== el && el.contains(hit)) { const [k2, why2] = sends(sk, hit, ''); if (k2 > k) [k, why] = [k2, why2]; }
-      if (k > (lite.allow || 0)) return { ok: false, error: why, held: k };
+      const hit = !why && kind === 'click' && pt ? (el.getRootNode().elementFromPoint ? el.getRootNode() : document).elementFromPoint(pt.x, pt.y) : null;
+      if (hit && hit !== el && el.contains(hit)) why = says(sk, hit, '');
+      // judge: 1 --confirm was not given, 2 it was, 3 a person has turned the asking off.
+      if (why && lite.judge === 1) return { ok: false, error: why, held: true };
+      unasked = !!why && lite.judge === 3;
     }
     touched.clear(); noteTouched = !!TRK;
     before = state();
@@ -3339,6 +3313,7 @@
     const beforeLines = bl.join('\n');
     memoDrop();
     let r = { ok: true };
+    if (unasked) r.unasked = true;
     // Round 5: tell track.js that what runs now is caused by the action, and note
     // whether the action is about to load a new page (a followed link or a sent form).
     let nav = false;
@@ -3914,7 +3889,7 @@
           // Web test 17: the click's options reach a frame too (hover and drag in a frame
           // were plain clicks: a hovered link was followed).
           const o = q.opts || {};
-          L.at = o.at || null; L.hover = !!o.hover; L.dragTo = o.dragTo || null; L.right = !!o.right; L.dbl = !!o.dbl; L.hold = o.hold || 0;
+          L.at = o.at || null; L.hover = !!o.hover; L.dragTo = o.dragTo || null; L.right = !!o.right; L.dbl = !!o.dbl; L.hold = o.hold || 0; L.judge = o.judge || 0; L.signedIn = !!o.signed;
           const r = L.act(q.kind, q.n, q.arg, null, q.w || null);
           if (!r || r.ok !== true) return r;
           if (q.w) r.waited = await L.waited();

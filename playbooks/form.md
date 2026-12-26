@@ -1,5 +1,5 @@
 # form: a form in several steps
-1. One command: `litectl form URL 'Full name=Ada Lee' 'Country=Norway' 'Plan=Team' 'Terms=on' --next Next --submit "Send"`
+1. One command: `litectl form URL 'Full name=Ada Lee' 'Country=Norway' 'Plan=Team' 'Terms=on' --next Next --submit "Send" --confirm` (`--confirm` only for a button that says it sends, posts, pays or deletes, and only when the person asked for it)
    Each step fills the fields it finds and presses Next; a refused step stops with the
    page's message. Then fix that field and run the command again (it continues from the
    step shown).

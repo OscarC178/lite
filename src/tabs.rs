@@ -2088,10 +2088,7 @@ impl App {
             ucm.add_script(&UserScript::new(&js, UserContentInjectedFrames::AllFrames, UserScriptInjectionTime::Start, &[], &[]));
         }
         // Round 5: settings agent.js reads (in lite's own world, out of the page's reach).
-        let mut opts = agent_opts();
-        if self.with(id, |t| t.owner.is_some()).unwrap_or(false) && crate::signed::listed(&match &load { Load::Uri(u) => u.clone(), _ => self.pending_uri(id) }) {
-            opts["signed"] = true.into();
-        }
+        let opts = agent_opts();
         let opts = format!("window.__liteOpts = {opts};");
         // Speed round, tests only: LITE_AGENT_JS=off leaves agent.js out, to measure its cost.
         // r9t frames: in every frame (LITE_FRAMES=off: top frame only, as before). In a
@@ -4877,7 +4874,7 @@ impl App {
         }
         if matches!(r.cmd.as_str(), "open" | "go") {
             let u = crate::ui::to_url(r.args.first().map(|s| s.as_str()).unwrap_or(""));
-            if let Some(v) = self.signed_address(&r, &u) {
+            if let Some(v) = self.signed_address(&mut r, &u) {
                 let _ = r.reply.send(v);
                 return;
             }
@@ -4888,6 +4885,10 @@ impl App {
         }
         if r.cmd == "signin" {
             let _ = r.reply.send(self.signin(&r));
+            return;
+        }
+        if r.cmd == "confirm" {
+            let _ = r.reply.send(crate::signed::confirm_cmd(&r));
             return;
         }
         let Some(r) = self.session_route(r) else { return };

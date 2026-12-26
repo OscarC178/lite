@@ -1,155 +1,337 @@
-//! The signed-in store: a third set of cookies and site data, apart from the owner's and
-//! from the ordinary agents' one, for the few sites the owner lets agents read signed in.
+//! What an agent may do on a site, and the signed-in store.
 //!
-//! - A person signs in by hand: `litectl signin SITE` opens a window on this store. No
-//!   command reads or acts on that window, so an agent never sees or types a password.
-//! - The list of sites is a JSON file only a person edits (`LITE_SIGNED_SITES`, else
-//!   `~/.config/lite/signed-in-sites.json`), a level for each site. lite writes it once,
-//!   with its first entries, when it is not there; nothing an agent does changes it.
-//! - An agent's tab uses the store only for an https address on the list. Every tab keeps
-//!   one store for life: an address of the other kind opens in a new tab.
-//! - What an agent may do there is the site's level (agent.js `sends` says what kind of
-//!   action it is, `App::signed_answer` here what the level makes of it):
+//! **Free by default.** On any site an agent reads, clicks, types, searches, likes and opens
+//! things freely. Two things hold it back, and neither ever touches a person's own window:
 //!
-//!   (A control is judged by what it does. "read" takes in only what plainly opens a part of the
-//!   page or moves about in it: a disclosure, a tab, a Next or page 2 link. Any other button,
-//!   and every button in a form, is "post" at least, whatever its name.)
+//! 1. `--confirm` is asked for a control whose own name, label or address plainly says that it
+//!    pays, buys, deletes, posts, sends a message, signs out or closes an account (agent.js
+//!    `says`: a short list of words). Nothing is held back for being unknown or nameless.
+//! 2. The block list: a JSON file only a person edits (`LITE_BLOCKED_SITES`, else
+//!    `~/.config/lite/blocked-sites.json`; `blocked.json` beside this file is how it comes).
+//!    There an agent may read, as a signed-out visitor, and nothing else; `--confirm` does not
+//!    pass it. An entry covers a site and its subdomains, or one part of it (`github.com/settings`).
+//!    lite writes the file once, when it first has to name it; no command changes it.
 //!
-//!   | level      | read | search, filter, like, save, follow a link | post, message, buy, connect | delete, sign out |
-//!   |------------|------|-------------------------------------------|-----------------------------|------------------|
-//!   | `read`     | yes  | refused                                   | refused                     | refused          |
-//!   | `everyday` | yes  | yes                                       | `--confirm`                 | `--confirm`      |
-//!   | `trusted`  | yes  | yes                                       | yes                         | `--confirm`      |
+//! A person can switch the first one off, for a site or for a time, with `litectl confirm`
+//! (see "The confirm switched off" below). It never opens a site on the block list.
 //!
-//!   What cannot be told apart counts as the more serious kind. A person's own window is
-//!   never held back by any of this.
+//! The signed-in store is a third set of cookies and site data, apart from the person's own and
+//! from the ordinary agents' one (`LITE_SIGNED_PROFILE`, else `~/.local/share/lite-signed-in`):
 //!
-//! The data is in `LITE_SIGNED_PROFILE`, else `~/.local/share/lite-signed-in`.
+//! - A person signs in by hand: `litectl signin SITE` opens a window on this store. No command
+//!   reads or acts on that window, so an agent never sees or types a password. Signing in there
+//!   is the consent: the site's name is kept in the store (`sites.json`), and from then on
+//!   agents' tabs use the store for it. An agent's session cannot give the command.
+//! - Never for a site on the block list, and only over https. Every tab keeps one store for
+//!   life: an address of the other kind opens in a new tab.
 
 use crate::control::Request;
 use crate::tabs::App;
+use serde_json::{json, Value};
 use std::path::PathBuf;
+use gtk4::glib;
 use webkit6::{prelude::*, NetworkSession};
 
-/// The file as it comes (x.com's sign-in passes through its old name).
-const FIRST: &str = "{\n  \"linkedin.com\": \"everyday\",\n  \"x.com\": \"everyday\",\n  \"twitter.com\": \"everyday\"\n}\n";
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Level {
-    Read,
-    Everyday,
-    Trusted,
-}
-
-impl Level {
-    pub fn name(self) -> &'static str {
-        match self {
-            Level::Read => "read",
-            Level::Everyday => "everyday",
-            Level::Trusted => "trusted",
-        }
-    }
-}
-
-/// Kinds of action (agent.js `sends`): 1 search, filter, like, save, follow a link; 2 post,
-/// message, buy, connect; 3 delete, sign out.
-#[derive(PartialEq, Eq, Debug)]
-pub enum Answer {
-    Go,
-    Confirm,
-    No,
-}
-
-pub fn answer(l: Level, kind: u8) -> Answer {
-    match (l, kind) {
-        (_, 0) => Answer::Go,
-        (Level::Read, _) => Answer::No,
-        (Level::Everyday, 1) | (Level::Trusted, 1 | 2) => Answer::Go,
-        _ => Answer::Confirm,
-    }
-}
+/// The block list as it comes.
+const FIRST: &str = include_str!("blocked.json");
 
 fn home(p: &str) -> PathBuf {
     PathBuf::from(std::env::var("HOME").unwrap_or_default()).join(p)
 }
 
-fn sites_file() -> PathBuf {
-    std::env::var("LITE_SIGNED_SITES").map(PathBuf::from).unwrap_or_else(|_| home(".config/lite/signed-in-sites.json"))
+fn blocked_file() -> PathBuf {
+    std::env::var("LITE_BLOCKED_SITES").map(PathBuf::from).unwrap_or_else(|_| home(".config/lite/blocked-sites.json"))
 }
 
-fn host_of(uri: &str) -> Option<String> {
+/// The file's name for a reply; written first if it is not there, so a person can find it.
+fn blocked_name() -> String {
+    let f = blocked_file();
+    if !f.exists() {
+        let _ = crate::modes::write_private(&f, FIRST);
+    }
+    f.display().to_string().replace(&std::env::var("HOME").unwrap_or("\0".into()), "~")
+}
+
+fn store_dir() -> PathBuf {
+    std::env::var("LITE_SIGNED_PROFILE").map(PathBuf::from).unwrap_or_else(|_| home(".local/share/lite-signed-in"))
+}
+
+/// (scheme, host, path) of a web address, the host as the browser would take it.
+fn parts(uri: &str) -> Option<(String, String, String)> {
     let (scheme, rest) = uri.split_once("://")?;
-    let hp = rest.split(['/', '?', '#', '\\']).next()?;
-    if hp.contains('@') {
-        return None;
+    let end = rest.find(['/', '?', '#', '\\']).unwrap_or(rest.len());
+    let host = rest[..end].rsplit('@').next()?.split(':').next()?.trim_end_matches('.').to_ascii_lowercase();
+    let path = rest[end..].split(['?', '#']).next().unwrap_or("").replace('\\', "/");
+    let path = glib::Uri::unescape_string(&path, None::<&str>).map(|s| s.to_string()).unwrap_or(path).to_lowercase();
+    let path = path.split('/').filter(|s| !s.is_empty()).collect::<Vec<_>>().join("/");
+    (!host.is_empty()).then(|| (scheme.to_ascii_lowercase(), host, path))
+}
+
+fn covers(site: &str, host: &str) -> bool {
+    host == site || host.strip_suffix(site).map(|r| r.ends_with('.')).unwrap_or(false)
+}
+
+/// Every site named in the list: strings in arrays at any depth, whatever the group is called;
+/// what a `_note` says is not one. None: not JSON.
+fn entries(list: &str) -> Option<Vec<String>> {
+    fn walk(v: &Value, out: &mut Vec<String>) {
+        match v {
+            Value::String(s) => out.push(s.clone()),
+            Value::Array(a) => a.iter().for_each(|v| walk(v, out)),
+            Value::Object(o) => o.iter().filter(|(k, _)| !k.starts_with('_')).for_each(|(k, v)| {
+                // {"example.org": true} is understood too.
+                if k.contains('.') { out.push(k.clone()) } else { walk(v, out) }
+            }),
+            _ => {}
+        }
     }
-    let h = hp.split(':').next()?.trim_end_matches('.').to_ascii_lowercase();
-    // Cookies must not travel in the clear; this machine itself is let through for checks.
-    (scheme.eq_ignore_ascii_case("https") || (scheme.eq_ignore_ascii_case("http") && h.starts_with("127."))).then_some(h)
+    let mut out = vec![];
+    walk(&serde_json::from_str(list).ok()?, &mut out);
+    Some(out)
 }
 
-/// The level of the listed site `uri` is on: the longest site name that covers it. A level
-/// that is not one of the three words counts as `read`. A file that is not JSON lists nothing.
-fn level_in(list: &str, uri: &str) -> Option<Level> {
-    let h = host_of(uri)?;
-    let v: serde_json::Value = serde_json::from_str(list).ok()?;
-    v.as_object()?.iter()
-        .map(|(k, l)| (k.trim().trim_start_matches("www.").to_ascii_lowercase(), l))
-        .filter(|(k, _)| k.contains('.') && (h == *k || h.ends_with(&format!(".{k}"))))
-        .max_by_key(|(k, _)| k.len())
-        .map(|(_, l)| match l.as_str().map(|s| s.trim().to_ascii_lowercase()).as_deref() {
-            Some("trusted") => Level::Trusted,
-            Some("everyday") => Level::Everyday,
-            _ => Level::Read,
-        })
+/// The entry of `list` that covers `uri`.
+fn blocked_in(list: &[String], uri: &str) -> Option<String> {
+    let (_, host, path) = parts(uri)?;
+    list.iter().map(|e| e.trim()).find(|e| {
+        let e = e.split_once("://").map(|x| x.1).unwrap_or(e).to_lowercase();
+        let (site, part) = e.split_once('/').unwrap_or((&e, ""));
+        let (site, part) = (site.trim_start_matches("www.").trim_start_matches("*."), part.trim_matches('/'));
+        site.len() > 1 && covers(site, &host) && (part.is_empty() || path == part || path.starts_with(&format!("{part}/")))
+    }).map(String::from)
 }
 
-/// The level of `uri`, or None: not a site agents may open signed in. The file is read each
-/// time, so an edit counts at once; one that is there but cannot be read allows nothing.
-pub fn level(uri: &str) -> Option<Level> {
-    match std::fs::read_to_string(sites_file()) {
-        Ok(s) => level_in(&s, uri),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => level_in(FIRST, uri),
-        Err(_) => None,
-    }
-}
-
-pub fn listed(uri: &str) -> bool {
-    level(uri).is_some()
-}
-
-/// An address that by itself may confirm (2), or delete or sign out (3), something.
-fn acts(uri: &str) -> u8 {
-    let p = uri.splitn(4, '/').nth(3).unwrap_or("").to_ascii_lowercase();
-    let has = |l: &[&str]| l.iter().any(|w| p.contains(w));
-    if has(&["logout", "log-out", "log_out", "signout", "sign-out", "sign_out", "delete", "remove", "deactivate"]) {
-        3
-    } else if has(&["unsubscribe", "unfollow", "confirm", "accept"]) {
-        2
-    } else {
-        0
-    }
-}
-
-/// `signed_in:` on a page of a listed site.
-pub fn line(l: Level) -> &'static str {
-    match l {
-        Level::Read => "yes, level read: reading only; no command searches, likes, follows a link, posts or deletes here, or presses a button that does not plainly open a part of the page (open an address to go there)",
-        Level::Everyday => "yes, level everyday: reading, searching, liking and saving are free; posting, messaging, buying, connecting, deleting and any button lite cannot tell is harmless need --confirm, and only when the person asked for it",
-        Level::Trusted => "yes, level trusted: free but for deleting and signing out, which need --confirm, and only when the person asked for it",
+/// The list as it stands (read each time, so an edit counts at once), and whether the file is
+/// there but cannot be used: then the list lite comes with holds.
+fn list() -> (Vec<String>, bool) {
+    let own = || entries(FIRST).unwrap_or_default();
+    match std::fs::read_to_string(blocked_file()) {
+        Ok(s) => entries(&s).map(|l| (l, false)).unwrap_or_else(|| (own(), true)),
+        Err(e) => (own(), e.kind() != std::io::ErrorKind::NotFound),
     }
 }
 
-/// The refusal of an action of `kind` at level `l`; `cmd` and `args` as they were given.
-pub fn refusal(l: Level, site: &str, what: &str, cmd: &str, args: &[String]) -> serde_json::Value {
+/// The block-list entry `uri` falls under.
+pub fn blocked(uri: &str) -> Option<String> {
+    blocked_in(&list().0, uri)
+}
+
+/// The site a sign-in counts for: the name one owner registers (a.example.co.uk: example.co.uk;
+/// me.github.io: itself).
+fn owner_site(uri: &str) -> Option<String> {
+    let (_, host, _) = parts(uri)?;
+    if crate::tabs::ip_or_local_host(uri).is_some() {
+        return Some(host);
+    }
+    #[cfg(target_os = "linux")]
+    {
+        // The shortest ending that is not one many owners share (co.uk, github.io). Not soup's
+        // tld_get_base_domain: its Rust binding gives back memory already freed.
+        let cuts = host.rmatch_indices('.').map(|(i, _)| &host[i + 1..]).find(|s| !webkit6::soup::tld_domain_is_public_suffix(s));
+        return Some(cuts.unwrap_or(&host).to_string());
+    }
+    #[cfg(not(target_os = "linux"))]
+    Some(crate::tabs::site(uri))
+}
+
+fn signed_sites() -> Vec<String> {
+    std::fs::read_to_string(store_dir().join("sites.json")).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
+}
+
+/// Do agents' tabs open `uri` in the signed-in store? A site a person signed in to there, not
+/// on the block list. Cookies must not travel in the clear; this machine is let through for checks.
+pub fn in_store(uri: &str) -> bool {
+    let Some((scheme, host, _)) = parts(uri) else { return false };
+    (scheme == "https" || (scheme == "http" && host.starts_with("127.")))
+        && signed_sites().iter().any(|s| covers(s, &host)) && blocked(uri).is_none()
+}
+
+/// An address that by itself deletes something or signs out.
+fn acts(uri: &str) -> bool {
+    let q = uri.split_once('?').map(|x| x.1.to_lowercase()).unwrap_or_default();
+    let word = |w: &str| matches!(w, "logout" | "log-out" | "log_out" | "signout" | "sign-out" | "sign_out" | "logoff" | "delete");
+    parts(uri).map(|p| p.2.split('/').any(|s| word(s.split('.').next().unwrap_or("")))).unwrap_or(false)
+        || q.split(['&', '#']).any(|kv| kv.split_once('=').map(|(k, v)| matches!(k, "action" | "act" | "do" | "cmd" | "op") && word(v)).unwrap_or(false))
+}
+
+/// `signed_in:` on a page read in the signed-in store.
+pub const SIGNED_LINE: &str = "yes, the person signed in here by hand: act freely, but a control that says it pays, buys, deletes, posts, sends or signs out needs --confirm, and only when the person asked for it";
+
+/// `block_list:` on a page an agent may only read, or when the list cannot be used.
+pub fn block_line(uri: &str) -> Option<String> {
+    if list().1 {
+        return Some(format!("{} is not valid JSON, so the list lite comes with is used until a person mends it", blocked_name()));
+    }
+    blocked(uri).map(|e| format!("yes ({e}): an agent may only read here, signed out"))
+}
+
+fn on_the_list(entry: &str) -> Value {
+    json!({"ok":false,"error":format!("this site is on the block list ({entry}): an agent may read it signed out and do nothing else, with or without --confirm; nothing was done"),
+        "next":format!("litectl read # only a person can change the list: {}", blocked_name())})
+}
+
+/// The refusal of an action that wants `--confirm`; `cmd` and `args` as they were given.
+pub fn refusal(what: &str, cmd: &str, args: &[String]) -> Value {
     // A word for the shell, exactly as given.
     let q = |s: &String| if !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || "/:.-_%=,@+".contains(c)) { s.clone() } else { format!("'{}'", s.replace('\'', "'\\''")) };
     let words: Vec<String> = args.iter().filter(|a| *a != "--confirm").map(q).collect();
-    let next = match l {
-        Level::Read => format!("litectl read # only a person can allow more: they set \"{site}\" to \"everyday\" in {}", sites_file().display().to_string().replace(&std::env::var("HOME").unwrap_or("\0".into()), "~")),
-        _ => format!("litectl {cmd} {} --confirm # only if the person asked for this very action", words.join(" ")),
+    json!({"ok":false,"error":format!("needs --confirm: {what}; nothing was done"),
+        "next":format!("litectl {cmd} {} --confirm # only if the person asked for this very action", words.join(" "))})
+}
+
+/// The refusal for an action inside a frame that shows a site on the block list.
+pub fn frame_refusal(url: &str) -> Option<Value> {
+    blocked(url).map(|e| on_the_list(&e))
+}
+
+// ---- The confirm switched off by a person: `LITE_CONFIRM_OFF`, else ~/.config/lite/confirm-off.json,
+// {"linkedin.com": "always", "x.com": "2026-12-27T12:00:00Z", "*": "2026-12-26T23:59:00Z"}.
+// A value that cannot be read, "*" with no end, and a file that is not JSON switch nothing off.
+
+type Off = serde_json::Map<String, Value>;
+
+fn off_file() -> PathBuf {
+    std::env::var("LITE_CONFIRM_OFF").map(PathBuf::from).unwrap_or_else(|_| home(".config/lite/confirm-off.json"))
+}
+
+/// When an entry ends: Some(None) never, None: not understood.
+fn ends(site: &str, v: &Value) -> Option<Option<glib::DateTime>> {
+    let s = v.as_str()?.trim();
+    if s.eq_ignore_ascii_case("always") {
+        return (site != "*").then_some(None);
+    }
+    glib::DateTime::from_iso8601(s, Some(&glib::TimeZone::utc())).ok().map(Some)
+}
+
+/// The entries that still hold or cannot be read, and whether any had expired.
+fn live(m: Off, now: &glib::DateTime) -> (Off, bool) {
+    let n = m.len();
+    let m: Off = m.into_iter().filter(|(k, v)| !matches!(ends(k, v), Some(Some(t)) if t <= *now)).collect();
+    let gone = m.len() < n;
+    (m, gone)
+}
+
+/// The file as it stands, expired entries tidied away. Err: it is there but is not usable.
+fn off_list() -> Result<Off, String> {
+    let f = off_file();
+    let bad = || format!("{} is not a JSON object of sites; the confirm is on everywhere until a person mends it", f.display());
+    let s = match std::fs::read_to_string(&f) {
+        Ok(s) => s,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Off::new()),
+        Err(_) => return Err(bad()),
     };
-    serde_json::json!({"ok":false,"error":format!("signed-in site, level {}: {what}; nothing was done", l.name()),"next":next})
+    let m: Off = serde_json::from_str(&s).map_err(|_| bad())?;
+    let Ok(now) = glib::DateTime::now_utc() else { return Err("the clock cannot be read".into()) };
+    let (m, gone) = live(m, &now);
+    if gone {
+        let _ = off_write(&m);
+    }
+    Ok(m)
+}
+
+fn off_write(m: &Off) -> std::io::Result<()> {
+    crate::modes::write_private(&off_file(), &(serde_json::to_string_pretty(m).unwrap_or_default() + "\n"))
+}
+
+/// "off for x.com until 12:00"; None: an entry that switches nothing off.
+fn off_line(site: &str, v: &Value) -> Option<String> {
+    let who = if site == "*" { "every site" } else { site };
+    Some(match ends(site, v)? {
+        None => format!("off for {who} for good"),
+        Some(t) => {
+            let (t, now) = (t.to_local().ok()?, glib::DateTime::now_local().ok()?);
+            format!("off for {who} until {}", t.format(if t.ymd() == now.ymd() { "%H:%M" } else { "%-d %B %Y %H:%M" }).ok()?)
+        }
+    })
+}
+
+/// The entry of `m` that switches the confirm off for `uri`: the site's own before "*".
+fn off_in(m: &Off, uri: &str) -> Option<String> {
+    let (_, host, _) = parts(uri)?;
+    m.iter().filter(|(k, _)| *k != "*" && covers(&k.to_lowercase(), &host)).chain(m.iter().filter(|(k, _)| *k == "*")).find_map(|(k, v)| off_line(k, v))
+}
+
+/// Has a person switched the confirm off for `uri`? Never for a site on the block list.
+pub fn confirm_off(uri: &str) -> Option<String> {
+    off_in(&off_list().ok()?, uri).filter(|_| blocked(uri).is_none())
+}
+
+/// 30m, 2h, 1d: seconds.
+fn duration(s: &str) -> Option<i64> {
+    let (n, unit) = s.split_at(s.len().checked_sub(1).filter(|i| s.is_char_boundary(*i))?);
+    let n: i64 = n.parse().ok().filter(|n| *n > 0)?;
+    n.checked_mul(match unit { "m" => 60, "h" => 3600, "d" => 86400, _ => return None }).filter(|s| *s <= 366 * 86400)
+}
+
+/// `confirm`, `confirm off SITE|all [--for 2h]`, `confirm on SITE|all`: for a person only.
+pub fn confirm_cmd(r: &Request) -> Value {
+    let no = |e: String, n: &str| json!({"ok":false,"error":e,"next":n});
+    if r.session.is_some() {
+        return no("only a person may see or change where the confirm is off; nothing was changed".into(), "litectl help # --confirm on the action itself, when the person asked for it");
+    }
+    let usage = "litectl confirm off example.org --for 2h # or: confirm off example.org, confirm off all --for 2h, confirm on example.org, confirm on all, confirm";
+    let mut m = match off_list() { Ok(m) => m, Err(e) => return no(e, "litectl help") };
+    let all = |m: &Off| {
+        let l: Vec<String> = m.iter().map(|(k, v)| off_line(k, v).unwrap_or_else(|| format!("on for {k}: its entry is not understood"))).collect();
+        if l.is_empty() { "on for every site".to_string() } else { l.join("; ") }
+    };
+    let a: Vec<&str> = r.args.iter().map(|s| s.as_str()).collect();
+    let (on, site, time) = match a[..] {
+        [] => return json!({"ok":true,"confirm":all(&m)}),
+        ["on", s] => (true, s, None),
+        ["off", s] => (false, s, None),
+        ["off", s, "--for", t] | ["off", "--for", t, s] => (false, s, Some(t)),
+        _ => return no("confirm: that is not how it is written; nothing was changed".into(), usage),
+    };
+    let every = matches!(site, "all" | "*");
+    let uri = if site.contains("://") { site.to_string() } else { format!("https://{site}") };
+    let key = if every { "*".to_string() } else {
+        match parts(&uri).map(|p| p.1.trim_start_matches("www.").to_string()).filter(|h| h.contains('.') && h.chars().all(|c| c.is_alphanumeric() || ".-_".contains(c))) {
+            Some(h) => h,
+            None => return no(format!("\"{site}\" is not a site; nothing was changed"), usage),
+        }
+    };
+    if on {
+        if every { m.clear() } else { m.retain(|k, _| k.to_lowercase() != key) }
+    } else {
+        if let Some(e) = blocked(&uri).filter(|_| !every) {
+            return no(format!("{key} is on the block list ({e}), where switching the confirm off changes nothing; nothing was changed"), usage);
+        }
+        let v = match time {
+            None if every => return no("for every site it can only be off for a time; nothing was changed".into(), "litectl confirm off all --for 2h"),
+            None => "always".to_string(),
+            Some(t) => match duration(t).and_then(|s| glib::DateTime::now_utc().ok()?.add_seconds(s as f64).ok()).and_then(|t| t.format("%Y-%m-%dT%H:%M:%SZ").ok()) {
+                Some(t) => t.to_string(),
+                None => return no(format!("\"{t}\" is not a time such as 30m, 2h or 1d (a year at most); nothing was changed"), usage),
+            },
+        };
+        m.insert(key.clone(), v.into());
+    }
+    if let Err(e) = off_write(&m) {
+        return no(format!("the file could not be written ({e}); nothing was changed"), "litectl confirm");
+    }
+    // Another entry may still hold for the site.
+    let still = if on && !every { off_in(&m, &uri).map(|l| format!("still {l}")) } else { None };
+    json!({"ok":true,"confirm":still.unwrap_or_else(|| all(&m))})
+}
+
+/// `text` without `--confirm` where it stands as a word of its own.
+pub fn no_flag(text: &str) -> String {
+    let (mut s, mut from) = (text.to_string(), 0);
+    while let Some(i) = s[from..].find("--confirm").map(|i| i + from) {
+        let end = i + "--confirm".len();
+        let alone = s[..i].chars().next_back().map(char::is_whitespace).unwrap_or(true) && s[end..].chars().next().map(char::is_whitespace).unwrap_or(true);
+        if !alone {
+            from = end;
+            continue;
+        }
+        // One of the spaces beside it goes too.
+        let a = s[..i].char_indices().next_back().map(|c| c.0).unwrap_or(i);
+        let b = if a == i { end + s[end..].chars().next().map(char::len_utf8).unwrap_or(0) } else { end };
+        s.replace_range(a..b, "");
+        from = a;
+    }
+    s
 }
 
 impl App {
@@ -158,7 +340,7 @@ impl App {
         if let Some(s) = self.signed_ses.borrow().as_ref() {
             return s.clone();
         }
-        let base = std::env::var("LITE_SIGNED_PROFILE").map(PathBuf::from).unwrap_or_else(|_| home(".local/share/lite-signed-in"));
+        let base = store_dir();
         let (data, cache) = (base.join("data"), base.join("cache"));
         for d in [&data, &cache] {
             let _ = std::fs::create_dir_all(d);
@@ -180,7 +362,7 @@ impl App {
     /// Which store tab `id` belongs in for `uri`; remembered on the tab.
     pub fn store_for(&self, id: u32, uri: &str) -> NetworkSession {
         let signed = self.with(id, |t| {
-            t.signed = t.signin || (t.owner.is_some() && listed(uri));
+            t.signed = t.signin || (t.owner.is_some() && in_store(uri));
             t.signed
         }).unwrap_or(false);
         if signed { self.signed_store() } else { self.ses.clone() }
@@ -189,71 +371,102 @@ impl App {
     /// Would `uri` be in the wrong store in tab `id`? (Only an agent's tabs are split.)
     pub fn wrong_store(&self, id: u32, uri: &str) -> bool {
         let web = uri.starts_with("http://") || uri.starts_with("https://");
-        web && self.with(id, |t| t.owner.is_some() && !t.signin && t.view.is_some() && t.signed != listed(uri)).unwrap_or(false)
+        web && self.with(id, |t| t.owner.is_some() && !t.signin && t.view.is_some() && t.signed != in_store(uri)).unwrap_or(false)
     }
 
-    /// `signin [SITE]`: a window on the signed-in store, for a person.
-    pub fn signin(&self, r: &Request) -> serde_json::Value {
-        let f = sites_file();
-        if let Some(d) = f.parent().filter(|_| !f.exists()) {
-            let _ = std::fs::create_dir_all(d);
-            let _ = crate::modes::write_private(&f, FIRST);
+    /// `signin SITE`: a window on the signed-in store, for a person.
+    pub fn signin(&self, r: &Request) -> Value {
+        if r.session.is_some() {
+            return json!({"ok":false,"error":"signing in is for a person, and lets agents use the site signed in: an agent's session cannot start it; nothing was opened",
+                "next":"ask the person to run: litectl signin SITE"});
         }
-        let u = crate::ui::to_url(r.args.first().map(|s| s.as_str()).unwrap_or("linkedin.com"));
-        if crate::tabs::usable_url(&u).is_err() || !listed(&u) {
-            return serde_json::json!({"ok":false,"error":"that site is not on the list of signed-in sites; nothing was opened",
-                "next":format!("a person adds it to {}, as \"example.org\": \"read\" (or \"everyday\", \"trusted\")", f.display())});
+        let Some(a) = r.args.first() else {
+            return json!({"ok":false,"error":"signin needs a site","next":"litectl signin example.org"});
+        };
+        let u = crate::ui::to_url(a);
+        let Some(site) = owner_site(&u).filter(|_| crate::tabs::usable_url(&u).is_ok()) else {
+            return json!({"ok":false,"error":"not a usable address; nothing was opened","next":"litectl signin example.org"});
+        };
+        if let Some(e) = blocked(&u) {
+            return json!({"ok":false,"error":format!("that site is on the block list ({e}), so agents never use it signed in; nothing was opened"),
+                "next":format!("litectl open {site} # your own window; the list is {}", blocked_name())});
+        }
+        let mut l = signed_sites();
+        if !l.contains(&site) {
+            l.push(site.clone());
+            if let Err(e) = crate::modes::write_private(&store_dir().join("sites.json"), &json!(l).to_string()) {
+                return json!({"ok":false,"error":format!("could not note the site in the signed-in store ({e}); nothing was opened"),"next":"litectl help"});
+            }
         }
         self.next_signin.set(true);
         let id = self.open_tab(&u, true);
-        serde_json::json!({"ok":true,"tab":id,"did":"opened a sign-in window on the signed-in store: a person signs in there by hand, then closes the tab. No command can read or use it"})
+        json!({"ok":true,"tab":id,"did":format!("opened a sign-in window on the signed-in store: a person signs in there by hand, then closes the tab. No command can read or use it. From now on agents use {site} signed in")})
     }
 
-    /// Refuse what an agent may not do with the signed-in store. None: go on.
-    pub fn signed_gate(&self, r: &Request) -> Option<serde_json::Value> {
+    fn uri_now(&self, id: u32) -> String {
+        self.view_of(id).and_then(|v| v.uri()).map(|u| u.to_string()).filter(|u| !u.is_empty()).or_else(|| self.with(id, |t| t.uri.clone())).unwrap_or_default()
+    }
+
+    /// A page of a block-listed address held where someone is signed in: a person's own tab, or
+    /// a tab of the signed-in store whose page moved there by itself (or was listed meanwhile).
+    /// An agent may not even read that. None: no such thing.
+    pub fn out_of_bounds(&self, id: u32, session: bool) -> Option<Value> {
+        let (own, signed) = self.with(id, |t| (t.owner.is_none(), t.signed))?;
+        if !session || !(own || signed) {
+            return None;
+        }
+        blocked(&self.uri_now(id)).map(|e| json!({"ok":false,"tab":id,"error":format!("this page is on the block list ({e}) and the tab may be signed in, so an agent may not read or use it"),
+            "next":"litectl tabs # litectl look and its address reads it signed out, in a tab of its own"}))
+    }
+
+    /// Refuse what an agent may not do in the tab its command is for. None: go on.
+    pub fn signed_gate(&self, r: &Request) -> Option<Value> {
         let c = r.cmd.as_str();
-        let no = |e: &str, n: &str| Some(serde_json::json!({"ok":false,"error":format!("{e}; nothing was done"),"next":n}));
+        let no = |e: &str, n: &str| Some(json!({"ok":false,"error":format!("{e}; nothing was done"),"next":n}));
         let named = r.args.iter().find_map(|a| a.trim_start_matches('t').parse::<u32>().ok()).filter(|_| matches!(c, "reload" | "mute"));
         let id = named.or(self.target_of(r))?;
         let (signin, signed) = self.with(id, |t| (t.signin, t.signed))?;
-        if signin && !matches!(c, "open" | "tab" | "tabs" | "close" | "session" | "signin" | "mem" | "log" | "help" | "history" | "downloads" | "quit" | "budget" | "mute") {
+        let about_tabs = matches!(c, "open" | "tab" | "tabs" | "close" | "session" | "signin" | "mem" | "log" | "help" | "history" | "downloads" | "quit" | "budget" | "mute");
+        if signin && !about_tabs {
             return no("this tab is a person's sign-in window; no command reads or uses it", "litectl tabs # or litectl open ADDRESS: another tab");
         }
-        if !signed {
+        // A command with no session is a person's own.
+        if r.session.is_none() || about_tabs {
             return None;
         }
-        match c {
-            "eval" | "login" => no("not on a signed-in site", "litectl read # or litectl find WORDS"),
-            "upload" => self.signed_answer(id, 2, "a file may be sent", r),
-            // What the page asks about is not known: it may be a deletion.
-            "dialog" if r.args.first().map(|a| a == "accept").unwrap_or(false) => self.signed_answer(id, 3, "accepting may send or delete something", r),
-            _ => None,
+        if signed && matches!(c, "eval" | "login") {
+            return no("not on a signed-in site", "litectl read # or litectl find WORDS");
         }
+        if matches!(c, "go" | "back" | "reload") {
+            return None;
+        }
+        if let Some(v) = self.out_of_bounds(id, true) {
+            return Some(v);
+        }
+        let acts = match c {
+            "click" | "fill" | "upload" | "eval" | "login" => true,
+            // Keys that only scroll, with no target, are reading (`look --scroll`).
+            "press" => !(matches!(r.args.first().map(|a| a.to_ascii_lowercase()).as_deref(), Some("end" | "home" | "pageup" | "pagedown")) && r.args.get(1).map(|a| a.starts_with("--")).unwrap_or(true)),
+            "dialog" => r.args.first().map(|a| a == "accept").unwrap_or(false),
+            _ => false,
+        };
+        if acts { blocked(&self.uri_now(id)).map(|e| on_the_list(&e)) } else { None }
     }
 
-    /// What tab `id`'s level makes of an action of `kind`: None, go on; or the refusal. A
-    /// site taken off the list while its page was open counts as `read`.
-    pub fn signed_answer(&self, id: u32, kind: u8, what: &str, r: &Request) -> Option<serde_json::Value> {
-        let uri = self.view_of(id).and_then(|v| v.uri()).map(|u| u.to_string()).unwrap_or_default();
-        let l = level(&uri).unwrap_or(Level::Read);
-        let sure = r.args.iter().any(|a| a == "--confirm");
-        match answer(l, kind) {
-            Answer::Go => None,
-            Answer::Confirm if sure => None,
-            _ => Some(refusal(l, &crate::tabs::site(&uri), what, &r.cmd, &r.args)),
+    /// An address about to be opened by an agent on a site it is signed in to.
+    pub fn signed_address(&self, r: &mut Request, uri: &str) -> Option<Value> {
+        let ask = r.session.is_some() && acts(uri) && in_store(uri) && !r.args.iter().any(|a| a == "--confirm");
+        if let Some(l) = confirm_off(uri).filter(|_| ask) {
+            // It goes ahead, and the reply says why.
+            let (tx, rx) = std::sync::mpsc::channel::<Value>();
+            let out = std::mem::replace(&mut r.reply, tx);
+            std::thread::spawn(move || rx.into_iter().for_each(|mut v| {
+                if v["ok"] == true { v["confirm"] = l.clone().into(); }
+                let _ = out.send(v);
+            }));
+            return None;
         }
-    }
-
-    /// The same for an address about to be opened on a listed site.
-    pub fn signed_address(&self, r: &Request, uri: &str) -> Option<serde_json::Value> {
-        // A person's own command (no session) is theirs to give.
-        let (l, kind) = (level(uri).filter(|_| r.session.is_some())?, acts(uri));
-        let sure = r.args.iter().any(|a| a == "--confirm");
-        match answer(l, kind) {
-            Answer::Go => None,
-            Answer::Confirm if sure => None,
-            _ => Some(refusal(l, &crate::tabs::site(uri), "opening that address may sign out, confirm or delete something", if r.cmd == "go" { "open" } else { &r.cmd }, &r.args)),
-        }
+        ask.then(|| refusal("that address says it deletes something or signs out", if r.cmd == "go" { "open" } else { &r.cmd }, &r.args))
     }
 }
 
@@ -261,29 +474,48 @@ impl App {
 mod tests {
     use super::*;
     #[test]
-    fn list() {
-        for y in ["https://www.linkedin.com/feed/", "https://x.com/", "https://X.com:443/a", "https://api.twitter.com/"] {
-            assert_eq!(level_in(FIRST, y), Some(Level::Everyday), "{y}");
+    fn block_list() {
+        let l = entries(FIRST).expect("the list lite comes with is JSON");
+        let hit = |u: &str| blocked_in(&l, u);
+        for y in ["https://monzo.com/", "https://app.monzo.com/x", "http://MONZO.com.:443/", "https://me@monzo.com/", "https://monzo.com\\@evil.org/", "https://www.tax.service.gov.uk/a", "https://mail.google.com/mail/u/0/",
+                  "https://github.com/settings", "https://github.com/settings/keys?x", "https://github.com//Settings/", "https://github.com/%73ettings", "https://access.login.nhs.uk/"] {
+            assert!(hit(y).is_some(), "{y}");
         }
-        for n in ["http://x.com/", "https://notx.com/", "https://x.com.evil.org/", "https://x.com@evil.org/", "https://evil.org\\@x.com/", "https://evil.org/?x.com", "https://com/", "about:blank"] {
-            assert_eq!(level_in(FIRST, n), None, "{n}");
+        for n in ["https://notmonzo.com/", "https://monzo.com.evil.org/", "https://evil.org/?monzo.com", "https://monzo.com@evil.org/", "https://www.gov.uk/vat-rates", "https://www.nhs.uk/conditions/", "https://docs.google.com/",
+                  "https://github.com/", "https://github.com/settings-app/x", "https://github.com/a/settings", "about:blank"] {
+            assert_eq!(hit(n), None, "{n}");
         }
-        let l = r#"{"a.org":"trusted","b.a.org":"read","c.org":"everything","com":"trusted"}"#;
-        assert_eq!(level_in(l, "https://a.org/"), Some(Level::Trusted));
-        assert_eq!(level_in(l, "https://x.b.a.org/"), Some(Level::Read), "the longest name counts");
-        assert_eq!(level_in(l, "https://c.org/"), Some(Level::Read), "an unknown word is the least");
-        assert_eq!(level_in(l, "https://x.com/"), None);
-        assert_eq!(level_in("linkedin.com\n", "https://linkedin.com/"), None, "not JSON lists nothing");
-        assert_eq!((acts("https://x.com/logout"), acts("https://x.com/confirm?x"), acts("https://x.com/home")), (3, 2, 0));
+        assert!(!l.iter().any(|e| e.contains(' ')), "a note is not a site");
+        assert_eq!(entries("monzo.com\n"), None);
+        assert_eq!(entries(r#"{"a":["x.org"],"b":{"_note":"n.org","sites":["y.org"]},"z.org":true}"#).unwrap(), ["x.org", "y.org", "z.org"]);
     }
     #[test]
-    fn levels() {
-        use Answer::*;
-        let row = |l| (0..4).map(|k| answer(l, k)).collect::<Vec<_>>();
-        assert_eq!(row(Level::Read), [Go, No, No, No]);
-        assert_eq!(row(Level::Everyday), [Go, Go, Confirm, Confirm]);
-        assert_eq!(row(Level::Trusted), [Go, Go, Go, Confirm]);
-        let v = refusal(Level::Everyday, "x.com", "w", "click", &["it's $(x)".into()]);
+    fn addresses() {
+        for y in ["https://x.com/logout", "https://x.com/a/delete", "https://x.com/i?action=delete", "https://x.com/logout.php"] { assert!(acts(y), "{y}"); }
+        for n in ["https://x.com/home", "https://x.com/how-to-delete-a-file", "https://x.com/?q=delete", "https://x.com/deleted"] { assert!(!acts(n), "{n}"); }
+        #[cfg(target_os = "linux")]
+        for (u, s) in [("https://www.linkedin.com/feed", "linkedin.com"), ("https://a.b.example.co.uk/", "example.co.uk"), ("https://me.github.io/", "me.github.io"), ("http://127.0.0.2:80/", "127.0.0.2")] {
+            assert_eq!(owner_site(u).as_deref(), Some(s));
+        }
+        let v = refusal("w", "click", &["it's $(x)".into()]);
         assert!(v["next"].as_str().unwrap().starts_with("litectl click 'it'\\''s $(x)' --confirm # "), "{v}");
+    }
+    #[test]
+    fn switched_off() {
+        let now = glib::DateTime::from_iso8601("2026-12-26T12:00:00Z", None).unwrap();
+        let m: Off = serde_json::from_str(r#"{"a.org":"always","b.org":"2026-12-26T11:59:00Z","c.org":"2999-01-01T00:00:00Z","d.org":"soon","*":"always"}"#).unwrap();
+        let (m, gone) = live(m, &now);
+        assert!(gone && !m.contains_key("b.org") && m.len() == 4);
+        assert_eq!(off_in(&m, "https://www.a.org/x").as_deref(), Some("off for a.org for good"));
+        assert!(off_in(&m, "https://c.org/").unwrap().starts_with("off for c.org until "));
+        for u in ["https://b.org/", "https://d.org/", "https://nota.org/", "https://other.org/"] { assert_eq!(off_in(&m, u), None, "{u}"); }
+        assert_eq!((duration("2h"), duration("30m"), duration("1d")), (Some(7200), Some(1800), Some(86400)));
+        for t in ["", "2", "h", "-1h", "0m", "2 hours", "999d", "2é"] { assert_eq!(duration(t), None, "{t}"); }
+    }
+    #[test]
+    fn the_flag_is_never_text() {
+        for (t, w) in [("Hello --confirm", "Hello"), ("--confirm Hello", "Hello"), ("a --confirm b", "a b"), ("--confirm", ""), ("a --confirmed b", "a --confirmed b"), ("é\n--confirm", "é"), ("--confirm --confirm x", "x")] {
+            assert_eq!(no_flag(t), w, "{t}");
+        }
     }
 }

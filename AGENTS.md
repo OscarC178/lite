@@ -12,7 +12,7 @@ litectl look URL 'click Club' 'click Boathouse'    # act, then read the page
 litectl data 'li.book'                      # records as JSON, every field it finds
 litectl data 'li.book' title=h3 link='a@href'      # or only the fields you name
 litectl crawl URL --follow '/docs/' --max 30 --out docs.jsonl     # many pages, one JSON record each
-litectl form URL 'Full name=Ada Lee' 'Terms=on' --next Next --submit Send
+litectl form URL 'Full name=Ada Lee' 'Terms=on' --next Next --submit Send --confirm
 litectl steps 'open URL' 'if text Accept cookies: click Accept all' 'fill "Search" "kayak"' 'press Enter' 'wait "results"' 'find "kayak"'
 litectl steps 'open URL' 'until text "Page 5": click Next' 'read'
 ```
@@ -57,10 +57,12 @@ of it** (`progress:` or `given:` shows a part was left out).
 - `mode: lean`: pictures, fonts and video were left out (`pictures:` names them). `pictures`
   lists them, `pictures REF` saves one, `look URL --pictures` loads all; `shot FILE.png`
   always shows the whole page. `mode: stopped` is a bot check: stop and report it.
-- `signed_in: yes, level ...`: the owner is signed in on this site, and the level says what is
-  free. A button that does not plainly open a part of the page counts as sending, whatever its
-  name. A refusal's `next:` has the command with `--confirm`: run it only when the person
-  asked for that very action. Never type a password or change the list of sites.
+- `needs --confirm`: you act freely on every site, but a control that plainly says it pays,
+  buys, deletes, posts, sends or signs out wants `--confirm` (on `click`, `press`, a step, or
+  `form`). Add it only when the person asked for that very action.
+- `signed_in: yes`: the person signed in on this site by hand. Never type a password.
+- `block_list: yes`: a bank, mail, tax or password site. You may read it, signed out, and
+  nothing else; `--confirm` does not help. Never change the list, or where the confirm is off.
 - Exit 0 = ok, 1 = refused or error (`error:`, then `next:` what to do).
 - A litectl that was killed may have acted: `look` first. A form is never sent twice by lite.
 - `opened: tab N`: a tab the page opened; `tab N` goes to it.

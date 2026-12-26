@@ -812,6 +812,7 @@ impl App {
         // Round 9 (LITE_DOWNLOADS): an action that started a download says so.
         let dl_before = crate::downloads::count();
         let is_act = matches!(r.cmd.as_str(), "click" | "press" | "fill");
+        let (me_ob, by_agent) = (self.me.clone(), r.session.is_some());
         // fix3: requests started from here on that fail are named in the action's reply.
         let net_before = crate::netlog::seq();
         // prod6 (LITE_NOSCRIPT_GUARD): in a tab whose page scripts are off (mode
@@ -821,6 +822,10 @@ impl App {
         let me_ns = self.me.clone();
         let ns_guard = matches!(r.cmd.as_str(), "click" | "press");
         let send = move |mut v: Value| {
+            // The page may have moved to a block-listed address while the command ran.
+            if let Some(no) = me_ob.upgrade().and_then(|a| a.out_of_bounds(id, by_agent)) {
+                return send(no);
+            }
             // prod6: "this page has no agent script" told an agent nothing it could act on.
             // Say why in plain words and what to do next.
             if v["error"].as_str().map(|e| e.starts_with("this page has no agent script")).unwrap_or(false) {
@@ -906,8 +911,13 @@ impl App {
                             v["mode"] = m.into();
                         }
                         if a.with(id, |t| t.signed).unwrap_or(false) {
+                            v["signed_in"] = crate::signed::SIGNED_LINE.into();
+                        }
+                        if a.with(id, |t| t.owner.is_some()).unwrap_or(false) {
                             let uri = a.view_of(id).and_then(|v| v.uri()).map(|u| u.to_string()).unwrap_or_default();
-                            v["signed_in"] = crate::signed::line(crate::signed::level(&uri).unwrap_or(crate::signed::Level::Read)).into();
+                            if let Some(l) = crate::signed::block_line(&uri) {
+                                v["block_list"] = l.into();
+                            }
                         }
                     }
                 }
@@ -1206,7 +1216,7 @@ impl App {
             // For `litectl crawl`: the shown text and every link of the page, in one reply.
             "crawlpage" => {
                 if self.with(id, |t| t.signed).unwrap_or(false) {
-                    return send(json!({"ok":false,"error":"on the list of signed-in sites, which are not crawled","next":"litectl help"}));
+                    return send(json!({"ok":false,"error":"a signed-in site, which is not crawled","next":"litectl help"}));
                 }
                 self.settle_f(id, Box::new(move |a, _ms, _capped, _f| {
                     let Some(v) = a.view_of(id) else { return send(a.gone(id)) };
@@ -1400,24 +1410,30 @@ impl App {
                 self.touch(id, &kind);
                 // 7: --wait TEXT / --wait-gone TEXT / --timeout S come out first.
                 let (mut args, wait) = take_wait(&args, false);
-                // A signed-in site (signed.rs): `--confirm` lets what may send go ahead.
+                // signed.rs: which controls an agent needs `--confirm` for. A command with no
+                // session is a person's own and is never judged.
                 let signed = self.with(id, |t| t.signed).unwrap_or(false);
-                // The most serious kind of action this command may do here (signed.rs).
-                let allow = (1..4u8).take_while(|k| !signed || self.signed_answer(id, *k, "", &r).is_none()).count();
-                let held = {
-                    let (me, r) = (self.me.clone(), Request { cmd: r.cmd.clone(), args: r.args.clone(), reply: r.reply.clone(), pin: r.pin, client: r.client.clone(), session: r.session.clone(), any: r.any });
-                    Rc::new(move |k: u8, why: &str| me.upgrade().and_then(|a| a.signed_answer(id, k, why, &r)).unwrap_or_else(|| json!({"ok":false,"error":"refused on a signed-in site; nothing was done","next":"litectl read"})))
+                let off = crate::signed::confirm_off(&self.view_of(id).and_then(|v| v.uri()).map(|u| u.to_string()).unwrap_or_default());
+                let judge = if session.is_none() { 0 } else if args.iter().any(|a| a == "--confirm") { 2 } else if off.is_some() { 3 } else { 1 };
+                args.retain(|a| a != "--confirm");
+                let send = {
+                    let (cmd, given) = (r.cmd.clone(), r.args.clone());
+                    move |mut v: Value| {
+                        if v["held"] == true {
+                            return send(crate::signed::refusal(v["error"].as_str().unwrap_or(""), &cmd, &given));
+                        }
+                        if let Some(o) = v.as_object_mut() {
+                            if o.remove("unasked").is_some() {
+                                o.insert("confirm".into(), off.clone().unwrap_or_default().into());
+                            }
+                        }
+                        send(v)
+                    }
                 };
-                if signed || kind == "fill" {
-                    args.retain(|a| a != "--confirm");
-                }
-                // It is never typed into a page, not even as the end of a quoted text; there it
-                // confirms nothing.
+                // It is never typed into a page, wherever it stands in the text.
                 if kind == "fill" {
                     for a in args.iter_mut().skip(1) {
-                        while let Some(t) = a.trim_end().strip_suffix("--confirm").filter(|t| t.is_empty() || t.ends_with(char::is_whitespace)) {
-                            *a = t.trim_end().to_string();
-                        }
+                        *a = crate::signed::no_flag(a);
                     }
                 }
                 // Evals 1: `--at X,Y` (click only) comes out before the name is read.
@@ -1567,10 +1583,7 @@ impl App {
                 if let Some(n) = n.filter(|n| *n >= crate::frames::BASE) {
                     return match crate::frames::by_k(id, n / crate::frames::BASE) {
                         Some((fid, _, _)) => {
-                            let opts = serde_json::from_str::<Value>(&format!("{{\"at\":{at_js},\"hover\":{hover_js},\"dragTo\":{drag_js},\"right\":{right_js},\"dbl\":{dbl_js},\"hold\":{hold_js}}}")).ok();
-                            if signed && allow < 3 {
-                                return send(held(3, "an action inside a frame may send or delete something"));
-                            }
+                            let opts = serde_json::from_str::<Value>(&format!("{{\"at\":{at_js},\"hover\":{hover_js},\"dragTo\":{drag_js},\"right\":{right_js},\"dbl\":{dbl_js},\"hold\":{hold_js},\"judge\":{judge},\"signed\":{signed}}}")).ok();
                             crate::frames::ACT_OPTS.with(|o| *o.borrow_mut() = opts);
                             crate::frames::act(self, id, fid, Some(n), kind, arg, wait, Rc::new(send))
                         }
@@ -1593,9 +1606,9 @@ impl App {
                 let frame_hits = FRAME_HITS.with(|f| std::mem::take(&mut *f.borrow_mut()));
                 let typed_js = typed_ref.as_deref().map(js_str).unwrap_or_else(|| "null".into());
                 // Web test 17: kept for a click by name that turns out to be in a frame.
-                let frame_opts = serde_json::from_str::<Value>(&format!("{{\"at\":{at_js},\"hover\":{hover_js},\"dragTo\":{drag_js},\"right\":{right_js},\"dbl\":{dbl_js},\"hold\":{hold_js}}}")).ok();
+                let frame_opts = serde_json::from_str::<Value>(&format!("{{\"at\":{at_js},\"hover\":{hover_js},\"dragTo\":{drag_js},\"right\":{right_js},\"dbl\":{dbl_js},\"hold\":{hold_js},\"judge\":{judge},\"signed\":{signed}}}")).ok();
                 let body = format!(
-                    "const l = window.__lite; if (!l) return null; if (l.hydWait) await l.hydWait(); l.typedRef = {typed_js}; l.at = {at_js}; l.hover = {hover_js}; l.dragTo = {drag_js}; l.right = {right_js}; l.dbl = {dbl_js}; l.hold = {hold_js}; l.allow = {allow}; let r; try {{ r = l.act({}, {n_js}, {}, {doc_js}, {w_js}, {}); }} finally {{ l.typedRef = null; l.at = null; l.hover = false; l.dragTo = null; l.right = false; l.dbl = false; l.hold = 0; l.allow = 0; }} r.doc = l.doc; return r;",
+                    "const l = window.__lite; if (!l) return null; if (l.hydWait) await l.hydWait(); l.typedRef = {typed_js}; l.at = {at_js}; l.hover = {hover_js}; l.dragTo = {drag_js}; l.right = {right_js}; l.dbl = {dbl_js}; l.hold = {hold_js}; l.judge = {judge}; l.signedIn = {signed}; let r; try {{ r = l.act({}, {n_js}, {}, {doc_js}, {w_js}, {}); }} finally {{ l.typedRef = null; l.at = null; l.hover = false; l.dragTo = null; l.right = false; l.dbl = false; l.hold = 0; l.judge = 0; l.signedIn = false; }} r.doc = l.doc; return r;",
                     js_str(&kind),
                     js_str(&arg),
                     json!(frame_hits)
@@ -1626,14 +1639,13 @@ impl App {
                         Err(e) => return send(json!({"ok":false,"error":format!("{kind} failed: {e}"),"next":"litectl snapshot"})),
                     };
                     let act_doc = first.remove("doc").and_then(|d| d.as_str().map(String::from));
-                    if let Some(k) = first.get("held").and_then(|k| k.as_u64()) {
-                        return send(held(k as u8, first.get("error").and_then(|e| e.as_str()).unwrap_or("")));
-                    }
                     // r9t frames: a key with no ref while the focus is inside a frame.
                     if let Some(j) = first.get("route").and_then(|r| r.as_array()).and_then(|r| r.first()).and_then(|j| j.as_u64()) {
                         return match crate::frames::by_path(id, &j.to_string()) {
-                            Some(_) if signed && allow < 3 => send(held(3, "a key inside a frame may send or delete something")),
-                            Some(fid) => crate::frames::act(&a, id, fid, None, kind, arg, wait, send),
+                            Some(fid) => {
+                                crate::frames::ACT_OPTS.with(|o| *o.borrow_mut() = frame_opts.clone());
+                                crate::frames::act(&a, id, fid, None, kind, arg, wait, send)
+                            }
                             None => send(json!({"ok":false,"tab":id,"error":"the focus is in a frame lite cannot reach; nothing was done","next":"litectl snapshot # then press the key with a ref"})),
                         };
                     }
@@ -1641,9 +1653,6 @@ impl App {
                     // the frames. Exactly one match there is clicked.
                     let no_name = first.get("error").and_then(|e| e.as_str()).map(|e| e.starts_with("no shown control has exactly that name")).unwrap_or(false);
                     if no_name && framed && by_name {
-                        if signed && allow < 3 {
-                            return send(held(3, "the page itself has no such control, and one inside a frame may send or delete something"));
-                        }
                         return name_in_frames(&a, id, arg, wait, first, frame_opts.clone(), send);
                     }
                     if first.get("ok") != Some(&Value::Bool(true)) {

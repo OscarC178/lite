@@ -8,7 +8,7 @@
 //! - robots.txt is obeyed (the rules for every robot, or for `lite`), its Crawl-delay too,
 //!   and a site is asked for at most --rate pages a second (2).
 //! - `--follow` takes links on the same sites as the addresses given, never others.
-//! - Sites on the signed-in list are never crawled.
+//! - Sites a person has signed in to for agents (signed.rs) are never crawled.
 
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -262,7 +262,7 @@ impl Job {
     fn fetcher(&self, tabs_only: bool) {
         while let Some(u) = self.next() {
             let t0 = Instant::now();
-            // Never a site of the signed-in list, not even to ask for its rules.
+            // Never a signed-in site, not even to ask for its rules.
             let c = ask(&self.sock, &self.session, "fetch", &[u.clone(), "--check".into()]);
             if c["ok"] != true {
                 self.record(&u, json!({"error":c["error"]}), t0);

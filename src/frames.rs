@@ -548,13 +548,20 @@ thread_local! {
 
 pub fn act(a: &App, tab: u32, fid: String, n: Option<u32>, kind: String, arg: String, wait: Option<WaitSpec>, send: Rc<dyn Fn(Value)>) {
     let opts = ACT_OPTS.with(|o| o.borrow_mut().take()).unwrap_or(Value::Null);
+    // A frame that shows a site on the block list (a payment form in a shop): signed.rs.
+    if opts["judge"].as_u64().unwrap_or(0) > 0 {
+        let url = REG.with(|r| r.borrow().get(&tab).and_then(|t| t.recs.iter().find(|x| x.fid == fid).map(|x| x.url.clone()))).unwrap_or_default();
+        if let Some(v) = crate::signed::frame_refusal(&url) {
+            return send(v);
+        }
+    }
     let hovering = opts["hover"] == true;
     let dragging = !opts["dragTo"].is_null();
     let urls_before = frame_state(tab);
     // Text that is already in the other frames does not count for a later wait.
     broadcast(a, tab, json!({"op":"mark"}), Some(&fid));
     let w = wait.as_ref().map(|w| json!({"text":w.text,"gone":w.gone,"ms":w.ms,"exact":w.exact}));
-    let req = json!({"op":"act","kind":kind,"n":n,"arg":arg,"w":w,"opts":opts});
+    let req = json!({"op":"act","kind":kind,"n":n,"arg":arg,"w":w,"opts":opts.clone()});
     let t0 = Instant::now();
     let ms = wait.as_ref().map(|w| w.ms).unwrap_or(3000) + 3000;
     let did = match n {
@@ -590,7 +597,10 @@ pub fn act(a: &App, tab: u32, fid: String, n: Option<u32>, kind: String, arg: St
         if let Some(route) = o.get("route").and_then(|r| r.as_array()).and_then(|r| r.first()).and_then(|j| j.as_u64()) {
             // The key goes on to a frame inside this one (it has the focus).
             return match by_path(tab, &format!("{path}.{route}")) {
-                Some(f) => act(a, tab, f, None, kind, arg, wait, send),
+                Some(f) => {
+                    ACT_OPTS.with(|o| *o.borrow_mut() = Some(opts));
+                    act(a, tab, f, None, kind, arg, wait, send)
+                }
                 None => send(json!({"ok":false,"tab":tab,"error":"the focus is in a frame lite cannot reach","next":"litectl snapshot # then press the key with a ref"})),
             };
         }

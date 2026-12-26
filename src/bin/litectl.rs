@@ -353,7 +353,7 @@ const PLAYBOOKS: &[(&str, &str, &str)] = &[
 /// the untrusted marker; every other field (titles, addresses, page text, console lines,
 /// lite's log, which quotes addresses) goes below it (round 2, work item 6).
 const SAFE: &[&str] = &[
-    "error", "next", "signed_in", "did", "busy", "page", "more", "nothing", "note", "closed", "from", "counts", "opened",
+    "error", "next", "signed_in", "block_list", "did", "confirm", "busy", "page", "more", "nothing", "note", "closed", "from", "counts", "opened",
     "waited", "seen_after", "matched", "cut", "tab", "ms", "mb", "figure", "unmapped_shmem_mb", "total", "shown",
     "container_mb", "mode", "lite_mb", "budget_mb", "window", "pss_mb", "refs", "progress", "matches",
     "left_out", "handlers", "scrolled", "scrolled_box", "loaded", "given", "more_pages", "stopped", "matches_for", "reused", "loads", "step", "unowned_mb", "removed_groups_kept",
@@ -634,6 +634,8 @@ mod tests {
         assert_eq!(c(r#"fill "Your post" Hello --confirm"#), (r#"fill "Your post" Hello"#.into(), true));
         assert_eq!(c("fill 4 Hello --confirm --wait Done"), ("fill 4 Hello --wait Done".into(), true));
         assert_eq!(c(r#"fill 4 "Hello --confirm""#), (r#"fill 4 "Hello --confirm""#.into(), false));
+        assert_eq!(c(r#"fill "Your post" --confirm "Hello there""#), (r#"fill "Your post" "Hello there""#.into(), true));
+        assert_eq!(c("fill 4 I'm --confirm here"), ("fill 4 I'm here".into(), true));
         assert_eq!(c("click Send --confirm"), ("click Send --confirm".into(), false));
         let s = parse_step("fill 4 Hello there --confirm", STEP_CMDS).unwrap();
         assert_eq!(s.args, ["4", "Hello there", "--confirm"]);
@@ -849,23 +851,52 @@ fn dialog_held(sock: &PathBuf) -> Option<serde_json::Map<String, serde_json::Val
     (o.get("ok") == Some(&serde_json::Value::Bool(false)) && o.contains_key("dialog")).then_some(o)
 }
 
-/// A `fill` step without its `--confirm`, and whether it had one: the last word, or the word
-/// before `--wait`, `--wait-gone` or `--timeout`. Inside quotes it is text, not the flag (and
-/// lite does not type it at the end of a text either).
+/// A `fill` step without its `--confirm`, and whether it had one: a word of its own, wherever
+/// it stands outside quotes. (Inside quotes lite leaves it out of what it types.)
 fn cut_confirm(step: &str) -> (String, bool) {
-    let t = step.trim_end();
-    if !t.trim_start().starts_with("fill ") {
+    if !step.trim_start().starts_with("fill ") {
         return (step.to_string(), false);
     }
-    if let Some(r) = t.strip_suffix(" --confirm") {
-        return (cut_confirm(r).0, true);
-    }
-    for f in [" --confirm --wait-gone ", " --confirm --wait ", " --confirm --timeout "] {
-        if let Some(k) = t.find(f) {
-            return (format!("{}{}", &t[..k], &t[k + " --confirm".len()..]), true);
+    let (mut out, mut had, mut q, mut last) = (String::new(), false, None::<char>, ' ');
+    let mut rest = step;
+    while let Some(c) = rest.chars().next() {
+        if q.is_none() && last.is_whitespace() {
+            if let Some(r) = rest.strip_prefix("--confirm").filter(|r| r.is_empty() || r.starts_with(char::is_whitespace)) {
+                had = true;
+                rest = r.trim_start();
+                continue;
+            }
         }
+        // A quote opens at the start of a word (not in I'm) and closes at its like.
+        match q {
+            Some(x) if x == c && last != '\\' => q = None,
+            None if matches!(c, '"' | '\'') && (last.is_whitespace() || matches!(last, '=' | '\\')) => q = Some(c),
+            _ => {}
+        }
+        out.push(c);
+        last = c;
+        rest = &rest[c.len_utf8()..];
     }
-    (step.to_string(), false)
+    (if had { out.trim_end().to_string() } else { step.to_string() }, had)
+}
+
+/// `text` without `--confirm` where it stands as a word of its own.
+fn no_flag(text: &str) -> String {
+    let (mut s, mut from) = (text.to_string(), 0);
+    while let Some(i) = s[from..].find("--confirm").map(|i| i + from) {
+        let end = i + "--confirm".len();
+        let alone = s[..i].chars().next_back().map(char::is_whitespace).unwrap_or(true) && s[end..].chars().next().map(char::is_whitespace).unwrap_or(true);
+        if !alone {
+            from = end;
+            continue;
+        }
+        // One of the spaces beside it goes too.
+        let a = s[..i].char_indices().next_back().map(|c| c.0).unwrap_or(i);
+        let b = if a == i { end + s[end..].chars().next().map(char::len_utf8).unwrap_or(0) } else { end };
+        s.replace_range(a..b, "");
+        from = a;
+    }
+    s
 }
 
 /// Where the quote `q` that opened just before `s` closes: `\"` inside does not close it.
@@ -2720,7 +2751,8 @@ Pages and reading: open URL, tabs [--long], tab N, close N, reload, back, snapsh
   data 'ROW CSS' [name=CSS link='CSS@href' ...]  (records as JSON, one a line; no names: every field found)
   crawl URL... [--follow 'PATTERN'] [--max N] [--out FILE.jsonl]  (many pages, one JSON record each; robots.txt obeyed)
   pictures [REF] (list them; or save one to a file), look/open URL --pictures (load them)
-  signin SITE   (for a person: a window to sign in by hand; agents then read that site signed in)
+  signin SITE   (for a person: a window to sign in by hand; agents then use that site signed in)
+  confirm, confirm off SITE|all [--for 2h|30m|1d], confirm on SITE|all   (for a person: where agents need no --confirm)
 Acting: click REF|NAME (a bare number is a ref; name:3 or '\"3\"' is the control named 3),
   fill REF|NAME TEXT, press KEY [REF], wait TEXT [--gone] [--timeout S] (30 s at most), sleep S, upload REF PATH
 Page tools: dialog accept|dismiss, console, net [--failed|--hosts], scripts, mode full|light|noscripts, mute
@@ -3165,7 +3197,10 @@ fn run_look(sock: &PathBuf, args: &[String], raw: bool) -> ! {
                 opened.push(op.to_string());
             }
             match o.get("did").and_then(|d| d.as_str()) {
-                Some(d) if cmd == "click" && d.starts_with("clicked ") => did.push(d.to_string()),
+                Some(d) if cmd == "click" && d.starts_with("clicked ") => did.push(match o.get("confirm").and_then(|c| c.as_str()) {
+                    Some(c) => format!("{d} (confirm: {c})"),
+                    None => d.to_string(),
+                }),
                 _ => match fill_note.take() {
                     // Labels are page text: one line, at most 100 characters (as C6).
                     Some(m) => did.push(format!("{it} (field: {})", m.replace(['\n', '\r'], " ").chars().take(100).collect::<String>())),
@@ -3567,6 +3602,17 @@ fn form_guard() -> bool {
 }
 
 fn run_form(sock: &PathBuf, args: &[String]) -> ! {
+    // `--confirm` is for the buttons this form presses; it is never part of a value.
+    let sure = args.iter().any(|a| a == "--confirm");
+    let args: Vec<String> = args.iter().filter(|a| *a != "--confirm").map(|a| no_flag(a)).collect();
+    let args = &args;
+    let press = |n: &String| if sure { vec![n.clone(), "--confirm".to_string()] } else { vec![n.clone()] };
+    // A button that needs it and did not get it stops the form there, and says so.
+    let asks = |o: &serde_json::Map<String, serde_json::Value>| o.get("error").and_then(|e| e.as_str()).filter(|e| e.starts_with("needs --confirm")).map(|e| format!("{}; the fields above it stay filled", e.trim_end_matches("; nothing was done")));
+    let stop = |m: String, name: &str, log: &str| -> ! {
+        print!("error: {m}\nnext: litectl click '{}' --confirm # only if the person asked for this very action\n{log}", name.replace('\'', "'\\''"));
+        std::process::exit(1)
+    };
     let usage = "litectl playbook form # items are 'LABEL=VALUE' or 'click NAME'; then --next NAME, --submit NAME";
     let (mut items, mut next_names, mut submit, mut url) = (vec![], vec![], None::<String>, None::<String>);
     let mut k = 0;
@@ -3593,7 +3639,7 @@ fn run_form(sock: &PathBuf, args: &[String]) -> ! {
                 if let Some(n) = a.strip_prefix("click ") {
                     items.push((None, unquote(n.trim())));
                 } else if let Some((l, v)) = a.split_once('=') {
-                    items.push((Some(unquote(l.trim())), v.trim().to_string()));
+                    items.push((Some(unquote(l.trim())), no_flag(v.trim())));
                 } else if !a.is_empty() {
                     // r9u fix8: a bare label ('Advanced Open Water') is a click on the radio,
                     // checkbox or button of that name, as 'click Advanced Open Water'.
@@ -3682,7 +3728,7 @@ fn run_form(sock: &PathBuf, args: &[String]) -> ! {
                 }
                 let Some(label) = label else {
                     // A click item: only when that control is shown (else keep it for later).
-                    let o = ask(sock, "click", &[value.clone()]);
+                    let o = ask(sock, "click", &press(value));
                     if let Some(o) = o {
                         if o.get("ok") == Some(&serde_json::Value::Bool(true)) {
                             log.push_str(&format!("page {page}: clicked \"{value}\"\n"));
@@ -3820,9 +3866,12 @@ fn run_form(sock: &PathBuf, args: &[String]) -> ! {
             match &submit {
                 Some(s) => {
                     // Press Submit; if it is not on this page yet, press Next first.
-                    let o = ask_act(sock, "click", &[s.clone()]);
+                    let o = ask_act(sock, "click", &press(s));
+                    if let Some(m) = o.as_ref().and_then(&asks) {
+                        stop(m, s, &log);
+                    }
                     if o.as_ref().map(|o| o.get("ok") == Some(&serde_json::Value::Bool(true))).unwrap_or(false) {
-                        log.push_str(&format!("page {page}: pressed \"{s}\"\n"));
+                        log.push_str(&format!("page {page}: pressed \"{s}\"{}\n", o.as_ref().and_then(|o| o.get("confirm")).and_then(|c| c.as_str()).map(|c| format!(" (confirm: {c})")).unwrap_or_default()));
                         submitted = true;
                         break;
                     }
@@ -3830,7 +3879,10 @@ fn run_form(sock: &PathBuf, args: &[String]) -> ! {
                 None if fix7 && explicit_next => {
                     // r9u fix7: press the asked Next once, then stop (below).
                     for n in &next_names {
-                        if let Some(o) = ask(sock, "click", &[n.clone()]) {
+                        if let Some(o) = ask(sock, "click", &press(n)) {
+                if let Some(m) = asks(&o) {
+                    stop(m, n, &log);
+                }
                             if o.get("ok") == Some(&serde_json::Value::Bool(true)) {
                                 log.push_str(&format!("page {page}: pressed \"{n}\"\n"));
                                 let t = new_text(&o);
@@ -3867,7 +3919,10 @@ fn run_form(sock: &PathBuf, args: &[String]) -> ! {
         let mut moved = false;
         let mut said = String::new();
         for n in &next_names {
-            if let Some(o) = ask(sock, "click", &[n.clone()]) {
+            if let Some(o) = ask(sock, "click", &press(n)) {
+                if let Some(m) = asks(&o) {
+                    stop(m, n, &log);
+                }
                 if o.get("ok") == Some(&serde_json::Value::Bool(true)) {
                     log.push_str(&format!("page {page}: pressed \"{n}\"\n"));
                     said = new_text(&o).chars().take(400).collect();

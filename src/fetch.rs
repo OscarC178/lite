@@ -419,8 +419,8 @@ mod net {
             if !on() && !args.iter().any(|a| matches!(a.as_str(), "--crawl" | "--raw" | "--check")) {
                 return no(&tx, "the fast path is off (LITE_FETCH=on)");
             }
-            if crate::signed::listed(&url) {
-                let _ = tx.send(json!({"ok":false,"end":true,"error":"on the list of signed-in sites, which are not crawled","next":"litectl help"}));
+            if crate::signed::in_store(&url) {
+                let _ = tx.send(json!({"ok":false,"end":true,"error":"a signed-in site, which is not crawled","next":"litectl help"}));
                 return;
             }
             if !url.starts_with("http") || crate::tabs::usable_url(&url).is_err() {
@@ -465,10 +465,10 @@ mod net {
                 if crawl && m.status_code() != 200 {
                     return end_it(format!("HTTP {}", m.status_code()));
                 }
-                if crawl && (!ct.contains("html") || crate::signed::listed(&end)) {
-                    return end_it(if ct.contains("html") { "it leads to a site on the list of signed-in sites".into() } else { format!("not a web page ({})", ct.chars().take(40).collect::<String>()) });
+                if crawl && (!ct.contains("html") || crate::signed::in_store(&end)) {
+                    return end_it(if ct.contains("html") { "it leads to a signed-in site".into() } else { format!("not a web page ({})", ct.chars().take(40).collect::<String>()) });
                 }
-                if m.status() != soup::Status::Ok || !ct.contains("html") || b.len() > 4_000_000 || crate::signed::listed(&end) {
+                if m.status() != soup::Status::Ok || !ct.contains("html") || b.len() > 4_000_000 || crate::signed::in_store(&end) {
                     return no(&tx, "not a plain web page");
                 }
                 let Ok(html) = std::str::from_utf8(&b) else { return no(&tx, "its letters are in an older coding") };
