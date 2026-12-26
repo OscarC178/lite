@@ -1661,6 +1661,14 @@ fn run_loop(sock: &PathBuf, reads: bool, l: &Loop, later_refs: bool) -> Ran {
                 last_text.clear();
                 break;
             }
+            // Guide comparison: the step failed because the condition had already come true
+            // (the last target caught, the button gone): the loop is done, not failed.
+            Stop::Failed(_) if rounds > 1 && l.until.as_ref().map(|c| matches!(cond_now(sock, c), Ok((true, _)))).unwrap_or(false) => {
+                rounds -= 1;
+                why = format!("{} is true", l.until.as_ref().map(cond_text).unwrap_or_default());
+                last_text.clear();
+                break;
+            }
             Stop::Failed(t) => {
                 why = format!("round {rounds} failed");
                 stop = Stop::Failed(format!(" in round {rounds}{t}"));
@@ -1802,6 +1810,19 @@ fn css_ref(sock: &PathBuf, sel: &str) -> Option<String> {
 }
 
 fn fill_by_name(sock: &PathBuf, rest: &str) -> Result<(Vec<String>, String), serde_json::Map<String, serde_json::Value>> {
+    // Guide comparison: `fill "css:.new-todo" "Buy milk"`: a quoted selector is a selector
+    // (before, it was looked for as a label).
+    let unq: String;
+    let rest = match rest.chars().next() {
+        Some(q @ ('"' | '\'')) if rest.len() > 6 && rest[1..5].eq_ignore_ascii_case("css:") => match rest[1..].find(q) {
+            Some(e) => {
+                unq = format!("css\u{1}{}\u{1}{}", rest[5..1 + e].trim(), rest[2 + e..].trim());
+                unq.as_str()
+            }
+            None => rest,
+        },
+        _ => rest,
+    };
     // Evals 4: `fill css:SELECTOR TEXT` (as click takes css:): the first shown match.
     if rest.len() > 4 && (rest[..4].eq_ignore_ascii_case("css:") || rest.starts_with("css\u{1}")) {
         let (sel, text) = if let Some(r) = rest.strip_prefix("css\u{1}") {
@@ -2523,7 +2544,10 @@ fn run_look(sock: &PathBuf, args: &[String], raw: bool) -> ! {
         if !(words(it).first().map(|w| w == "console").unwrap_or(false)) {
             console_last = false;
         }
-        if is_step(it) {
+        // Guide comparison: a read item (query, find, read, outline, ...) prints its result;
+        // before, one that was also a step went the action way and left only a did: line.
+        let read_item = words(it).first().map(|w| w != "snapshot" && LOOK_READS.contains(&w.as_str())).unwrap_or(false);
+        if is_step(it) && !read_item {
             let mut w = words(it);
             let cmd = w.remove(0);
             quoted_number_name(&cmd, it, &mut w);
