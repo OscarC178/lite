@@ -2254,3 +2254,37 @@ mod tests {
         assert_eq!(Value::from_obj(Some(&l)).to_json(0).as_deref(), Some("[1.5,null,2,null,null]"));
     }
 }
+
+/// WebKit's helper processes as last listed (pages, network, graphics), kept for quit:
+/// by the time lite exits its views have gone and can no longer be asked.
+static HELPERS: std::sync::Mutex<Vec<i32>> = std::sync::Mutex::new(Vec::new());
+
+/// At the start of quit, while the views still exist: remember their processes.
+pub fn note_webkit_helpers() {
+    let now = pids_now();
+    if let Ok(mut h) = HELPERS.lock() {
+        h.extend(now);
+    }
+}
+
+/// Before lite exits on macOS: end WebKit's helpers. launchd starts them, so they are not
+/// our children; they normally go by themselves when lite does, but a page and the network
+/// process were seen alive 10 s after quit (Mac runs of 26 December). Only a process that
+/// is still WebKit's is signalled (its number may have been given to another since).
+pub fn end_webkit_helpers() {
+    let mut all = pids_now();
+    if let Ok(h) = HELPERS.lock() {
+        all.extend(h.iter());
+    }
+    all.sort();
+    all.dedup();
+    for p in all {
+        let mut path = [0u8; 4096];
+        // SAFETY: the buffer is ours and its size is given.
+        let k = unsafe { libc::proc_pidpath(p, path.as_mut_ptr().cast(), path.len() as u32) };
+        if p > 1 && k > 0 && String::from_utf8_lossy(&path[..k as usize]).contains("com.apple.WebKit.") {
+            // SAFETY: a signal to a process just seen to be one of WebKit's that we listed.
+            unsafe { libc::kill(p, libc::SIGKILL) };
+        }
+    }
+}

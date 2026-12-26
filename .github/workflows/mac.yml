@@ -31,7 +31,7 @@ jobs:
         with:
           shared-key: mac
       - name: build
-        run: cargo build --release 2>&1 | tail -60; test "${PIPESTATUS[0]}" = 0
+        run: cargo build --release 2>&1 | grep -E '^error|Finished|ld:' -A12 | tail -80; test "${PIPESTATUS[0]}" = 0
       - name: unit tests
         run: cargo test --release 2>&1 | grep -E '^error|test result|FAILED|panicked|ld:' -A3; test "${PIPESTATUS[0]}" = 0
       - name: smoke
@@ -92,7 +92,7 @@ jobs:
         with:
           shared-key: mac
       - name: build
-        run: cargo build --release 2>&1 | tail -60; test "${PIPESTATUS[0]}" = 0
+        run: cargo build --release 2>&1 | grep -E '^error|Finished|ld:' -A12 | tail -80; test "${PIPESTATUS[0]}" = 0
       - name: checks
         run: |
           hostname | sudo tee /etc/hostname
