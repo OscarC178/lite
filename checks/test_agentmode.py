@@ -118,6 +118,10 @@ def short():
         o = l("find", "Section 9"); check("short: find still finds a menu's link", "matches: 1" in o, o)
         o = l("data", "article.p", "name=h3", "price=b", "link=a@href"); got = [json.loads(x) for x in o.splitlines() if x.startswith("{")]
         check("short: data gives one JSON record for each row", got == [{"name": f"Rope of many colours number {i}", "price": f"£{i}", "link": f"{A}/found?{i}"} for i in (1, 2)], o)
+        PAGES["/pages"] = "<title>Boats</title><h1>Boats</h1>" + WORDS + "<p>Red boat</p><div>Previous page</div><span>Page 1 of 14</span><button>Next page</button>"
+        o = l("look", A + "/pages"); check("short: one page of a longer list says so", "more_pages: " in o and "page 1 of 14" in o, o)
+        PAGES["/lastpage"] = PAGES["/pages"].replace("Page 1 of 14", "Page 14 of 14")
+        o = l("look", A + "/lastpage"); check("short: the last page of a list does not", "more_pages" not in o and "Page 14 of 14" in o, o)
         o = l("data", "article.p", "name=h3["); check("short: a bad selector is refused", l.code == 1 and "selector" in o, o)
 
 

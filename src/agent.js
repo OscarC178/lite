@@ -1693,6 +1693,18 @@
     if (M.counts.length === 1 || M.stopped) r.matches_for = M.counts.join(', ');
     if (M.stopped) r.stopped = M.stopped;
     if (!from && !F) { const pb = pbHint(); if (pb) r.playbook = pb; }
+    // `given: whole page` is true of page 1 of a 14-page list, and an agent took it for the
+    // whole list. Only an element of its own counts, and only its numbers are repeated.
+    if (!from) {
+      let pn = null;
+      const tw = document.createTreeWalker(document.body || document.documentElement, NodeFilter.SHOW_TEXT);
+      for (let n; !pn && (n = tw.nextNode());) {
+        if (n.data.length > 40 || !/page/i.test(n.data) || !n.parentElement) continue;
+        const e = n.parentElement;
+        pn = e.checkVisibility && !e.checkVisibility() ? null : [n.data, e.childElementCount < 4 ? e.textContent : ''].map((t) => t.trim().match(/^page\s+(\d{1,5})\s+of\s+(\d{1,5})$/i)).find(Boolean) || null;
+      }
+      if (pn && +pn[1] < +pn[2]) r.more_pages = `this is page ${pn[1]} of ${pn[2]} of a longer list; the other pages are not given here (filter it, or go through them: litectl playbook pages)`;
+    }
     if (!from) { const st = styleText(); if (st.length) r.style_text = 'drawn by the page\'s style, not part of its text below: ' + st.map((t) => `"${t}"`).join(', '); }
     const an = awayNote(I);
     if (an) r.unsearched = an;

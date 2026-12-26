@@ -350,7 +350,7 @@ const SAFE: &[&str] = &[
     "error", "next", "signed_in", "did", "busy", "page", "more", "nothing", "note", "closed", "from", "counts", "opened",
     "waited", "seen_after", "matched", "cut", "tab", "ms", "mb", "figure", "unmapped_shmem_mb", "total", "shown",
     "container_mb", "mode", "lite_mb", "budget_mb", "window", "pss_mb", "refs", "progress", "matches",
-    "left_out", "handlers", "scrolled", "scrolled_box", "loaded", "given", "stopped", "matches_for", "reused", "loads", "step", "unowned_mb", "removed_groups_kept",
+    "left_out", "handlers", "scrolled", "scrolled_box", "loaded", "given", "more_pages", "stopped", "matches_for", "reused", "loads", "step", "unowned_mb", "removed_groups_kept",
     // fix2: query's number of matches (a number lite counts; the page cannot choose it).
     "count",
     // r9u fix6: lite's own fixed sentences (the page text goes in order_now / frame_now).
