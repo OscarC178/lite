@@ -490,7 +490,9 @@ fn submit(a: &App, typed: &str) {
             None => v.load_uri(&u),
         },
         None => {
-            a.open(&u);
+            if !a.current.get().map(|id| a.load_unloaded(id, &u)).unwrap_or(false) {
+                a.open(&u);
+            }
         }
     }
 }

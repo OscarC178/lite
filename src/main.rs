@@ -254,8 +254,14 @@ fn main() {
     app.start_mem_thread(inbox);
 
     app.win.present();
+    let mut unloaded = None;
     if urls.is_empty() {
-        urls.push(home::new_tab_url());
+        let u = home::new_tab_url();
+        if u == "about:blank" && std::env::var("LITE_BLANK_START").as_deref() == Ok("asleep") {
+            unloaded = Some(app.open_asleep(&u, ""));
+        } else {
+            urls.push(u);
+        }
     }
     for u in &urls {
         app.open(&ui::to_url(u));
@@ -284,7 +290,10 @@ fn main() {
     }
     if let Some(first) = app.tabs.borrow().first().map(|t| t.id) {
         let a = app.clone();
-        glib::idle_add_local_once(crate::control::g0("main.rs:259", move || a.show(first, None)));
+        glib::idle_add_local_once(crate::control::g0("main.rs:259", move || {
+            // A tab chosen meanwhile stays; the empty one is shown without a page process.
+            if unloaded == Some(first) { if a.current.get().is_none() { a.show_unloaded(first) } } else { a.show(first, None) }
+        }));
     }
     glib::MainLoop::new(None, false).run();
 }

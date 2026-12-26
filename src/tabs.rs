@@ -473,6 +473,8 @@ pub struct Tab {
     /// prod6: this tab is a session's current tab and that session is active: kept awake
     /// while hidden (like a pinned run's tab), not frozen, slept only at the hard figure.
     pub session_keep: bool,
+    /// The tab whose page opened this one (a pop-up or a link to a new tab).
+    pub opener: Option<u32>,
     /// prod6: who besides its owner navigated this tab since the owner's last command
     /// ("a person", "session X"); said once in the owner's next reply.
     pub foreign_nav: Option<String>,
@@ -693,6 +695,7 @@ pub struct App {
     quiet_done: Cell<bool>,
     /// Dead-page sweep: one is waiting or running.
     sweep_on: Cell<bool>,
+    sweep_fresh: Cell<bool>,
     /// Dead-page sweep: process -> (tab, its nav_gen) found to be using it.
     sweep_used: RefCell<std::collections::HashMap<i32, (u32, u64)>>,
     /// prod6 (sessions): each agent session's state (current tab, last command, modes).
@@ -844,6 +847,7 @@ impl App {
             probe_seq: Cell::new(0),
             quiet_done: Cell::new(false),
             sweep_on: Cell::new(false),
+            sweep_fresh: Cell::new(false),
             sweep_used: Default::default(),
             sessions: Default::default(),
         })
@@ -1014,6 +1018,7 @@ impl App {
             playing: false,
             owner: None,
             session_keep: false,
+            opener: None,
             foreign_nav: None,
             owner_used: Instant::now(),
             wake_due: None,
@@ -1476,6 +1481,34 @@ impl App {
             self.stack.set_visible_child(&page);
         }
         self.show_tail(id, state, start);
+    }
+
+    /// The window's first tab when an agent's session started lite (LITE_BLANK_START=asleep,
+    /// set by litectl): shown, but with no page process until somebody uses it. The agent
+    /// works in its own tab, and the empty one cost about 85 MB for the whole run.
+    pub fn show_unloaded(&self, id: u32) {
+        self.with(id, |t| {
+            t.from_session = false;
+            t.hidden_since = None;
+            t.page.set_child(Some(&gtk4::Label::new(Some("New tab - type an address above"))));
+        });
+        self.current.set(Some(id));
+        if let Some(page) = self.with(id, |t| t.page.clone()) {
+            self.stack.set_visible_child(&page);
+        }
+        self.refresh_chrome();
+        self.refresh_label(id);
+    }
+
+    /// Load `u` in the shown tab `id` if it is still the empty one of `show_unloaded`.
+    pub fn load_unloaded(&self, id: u32, u: &str) -> bool {
+        let empty = self.with(id, |t| t.state == State::Asleep && t.view.is_none() && t.session.is_none() && t.uri == "about:blank").unwrap_or(false);
+        if empty {
+            self.with(id, |t| t.uri = u.to_string());
+            self.wake_shown(id);
+            self.refresh_chrome();
+        }
+        empty
     }
 
     /// Wake asleep tab `id`, the shown one (the old body of `show`'s Asleep case).
@@ -2280,7 +2313,7 @@ impl App {
                         t.committed_uri = u.clone();
                         t.crash_said = false;
                     });
-                    a.sweep_soon(800, 0);
+                    a.sweep_soon(env_u64("LITE_SWEEP_AFTER_MS", 400), 0);
                     let mut lost = false;
                     a.push_console(id, format!("(navigated to {})", u.chars().take(100).collect::<String>()));
                     // r9t: the old page's frames and scripts are gone.
@@ -3672,7 +3705,7 @@ impl App {
                 a.note(format!("tab {id}: popup of tab {from}, belongs to session {o}"));
             }
             // Round 3: opened by a page, not by a plain address, so its marks always count.
-            a.with(id, |t| t.plain_open = false);
+            a.with(id, |t| { t.plain_open = false; t.opener = Some(from); });
             a.opened.borrow_mut().push((from, id));
         }));
     }
@@ -3810,7 +3843,16 @@ impl App {
     /// use), and the process each tab is using (see `sweep_find`).
     /// Nothing is ended while any tab is starting, closing or between two pages.
     fn sweep_soon(&self, ms: u64, tries: u32) {
-        if !setting("LITE_NAV_LEFTOVERS", true) || self.cg.is_none() || self.quitting.get() || self.sweep_on.replace(true) {
+        if !setting("LITE_NAV_LEFTOVERS", true) || self.cg.is_none() || self.quitting.get() {
+            return;
+        }
+        if self.sweep_on.replace(true) {
+            // One is already going round. A page that arrived meanwhile starts its count of
+            // tries again: after 12 tries it looks only every 3 s, so an agent moving from
+            // site to site left three or four old page processes behind.
+            if tries == 0 {
+                self.sweep_fresh.set(true);
+            }
             return;
         }
         let me = self.me.clone();
@@ -3844,8 +3886,10 @@ impl App {
         if !again {
             std::thread::spawn(|| tidy_sandbox(std::process::id(), false));
         }
-        if again && tries < 20 {
-            self.sweep_soon(if tries < 8 { 500 } else { 3000 }, tries + 1);
+        let fresh = self.sweep_fresh.replace(false);
+        let tries = if fresh { 0 } else { tries };
+        if (again || fresh) && tries < 24 {
+            self.sweep_soon(if tries < 12 { 250 } else { 3000 }, tries + 1);
         }
     }
 
@@ -3926,7 +3970,8 @@ impl App {
         // then makes WebKit abort the whole browser. Leave it and look again later.
         {
             cand.retain(|p| {
-                let young = age_ms(*p) < 3000;
+                // The same proof as for ending it (pid_unsettled), so it is asked only once.
+                let young = age_ms(*p) < 3000 && pid_unsettled(*p).is_some();
                 busy |= young;
                 !young
             });
@@ -4276,12 +4321,15 @@ impl App {
         // sleep, the least recently used first, one per pass. Before, every session's
         // last-used tabs stayed awake until the pressure rule caught up.
         {
-            // Web test 9: 2, not 1: an agent that looks at a tab its page opened and comes back
-            // found the first tab asleep and what it had done there gone.
-            let per = env_u64("LITE_SESSION_AWAKE", 2).max(1) as usize;
+            // 1 again. Web test 9 made it 2, because an agent that looked at a tab its page
+            // had opened and came back found the first tab asleep and its work there gone.
+            // That case is now kept by itself: the tab that opened a session's current tab
+            // stays awake for as long as that tab is the current one (`opener`).
+            let per = env_u64("LITE_SESSION_AWAKE", 1).max(1) as usize;
+            let openers: Vec<u32> = self.tabs.borrow().iter().filter(|t| t.session_keep).filter_map(|t| t.opener).collect();
             let mut by: std::collections::HashMap<String, Vec<(Instant, u32)>> = Default::default();
             for t in self.tabs.borrow().iter() {
-                if let (Some(o), true) = (t.owner.clone(), Some(t.id) != cur && t.state == State::Awake && t.view.is_some() && !t.session_keep) {
+                if let (Some(o), true) = (t.owner.clone(), Some(t.id) != cur && t.state == State::Awake && t.view.is_some() && !t.session_keep && !openers.contains(&t.id)) {
                     let ok = hidden.iter().any(|h| h.0 == t.id && !h.2 && !h.3) && !in_use(t) && !t.agent_edit;
                     if ok && t.hidden_since.map(|h| now - h >= self.grace).unwrap_or(true) {
                         by.entry(o).or_default().push((t.owner_used, t.id));
@@ -5847,6 +5895,12 @@ pub(crate) fn pid_unsettled(p: i32) -> Option<String> {
     }
     let min_age = env_u64("LITE_KILL_MIN_AGE_MS", 5000);
     let age = age_ms(p);
+    // A process that has done real work has long finished connecting (the danger is only
+    // the first moments, before it has sent its credentials): LITE_KILL_WORKED_MS of
+    // processor time and 1 s of age are taken as proof, instead of 5 s of age. Age alone
+    // kept every page an agent had left for about 8 s. 0 = age only, as before.
+    let worked = env_u64("LITE_KILL_WORKED_MS", 150);
+    let min_age = if worked > 0 && cpu_ns(p) >= worked * 1_000_000 { min_age.min(1000) } else { min_age };
     if age < min_age {
         return Some(format!("pid {p} is {age} ms old"));
     }

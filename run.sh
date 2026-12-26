@@ -25,9 +25,12 @@ here="$(cd "$(dirname "$0")" && pwd)"
 bin="${LITE_BIN:-$here/target/release/lite}"
 unit="${LITE_UNIT:-lite-$(date +%s%N | cut -c1-13)}"
 envs=()
+# The unit's own name, so lite knows this group is its own even when LITE_UNIT does not
+# start with "lite" (before: tab groups, and the clean-up of old page processes, were off).
+envs+=("--setenv=LITE_CG_UNIT=$unit")
 # Every LITE_* setting is passed through (except the two run.sh itself uses), so new
 # on/off settings need no change here.
-lite_vars=$(compgen -e | grep '^LITE_' | grep -v -e '^LITE_UNIT$' -e '^LITE_BIN$' || true)
+lite_vars=$(compgen -e | grep '^LITE_' | grep -v -e '^LITE_UNIT$' -e '^LITE_BIN$' -e '^LITE_CG_UNIT$' || true)
 # Round 4: WebKit's own JSC_* and WEBKIT_* settings are passed through too, so engine
 # settings (for example JSC_useFTLJIT=false) reach the page processes when set.
 engine_vars=$(compgen -e | grep -e '^JSC_' -e '^WEBKIT_' || true)

@@ -34,6 +34,14 @@ pub fn comm(pid: i32) -> String {
     read(Path::new(&format!("/proc/{pid}/comm")))
 }
 
+/// Is the group called `name` lite's own? A name that starts with `lite` or `run-`, or
+/// exactly the unit run.sh says it started (LITE_CG_UNIT). Before, a unit with any other
+/// name (LITE_UNIT=scorecard-lite) ran with no tab groups at all: old page processes
+/// were never ended and an agent's twelve tasks left nine of them alive.
+fn ours(name: &str, unit: Option<&str>) -> bool {
+    name.starts_with("lite") || name.starts_with("run-") || unit.map(|u| !u.is_empty() && name.trim_end_matches(".service") == u.trim_end_matches(".service")).unwrap_or(false)
+}
+
 /// Lite's cgroup tree. `None` from `setup` means we are not in a delegated cgroup
 /// (started without run.sh); the app then runs with awake and asleep tabs only.
 #[derive(Clone, Debug)]
@@ -61,7 +69,7 @@ impl Cg {
         // Refuse anything that is not clearly a lite service or a test scope: we must
         // never start reshaping some other cgroup (for example the terminal's scope).
         let name = cg.root.file_name().and_then(|n| n.to_str()).unwrap_or("");
-        if !(name.starts_with("lite") || name.starts_with("run-") || std::env::var("LITE_CG_ANY").is_ok()) {
+        if !(ours(name, std::env::var("LITE_CG_UNIT").ok().as_deref()) || std::env::var("LITE_CG_ANY").is_ok()) {
             return Err(io::Error::other(format!("not a lite cgroup: {name}")));
         }
         let main = cg.main();
@@ -289,5 +297,17 @@ impl Cg {
                 (k.to_string(), v)
             })
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn own_group() {
+        assert!(super::ours("lite-123.service", None));
+        assert!(!super::ours("scorecard-lite.service", None));
+        assert!(super::ours("scorecard-lite.service", Some("scorecard-lite")));
+        assert!(!super::ours("app-terminal.scope", Some("scorecard-lite")));
+        assert!(!super::ours("app-terminal.scope", Some("")));
     }
 }

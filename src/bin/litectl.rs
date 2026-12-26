@@ -798,6 +798,12 @@ fn ensure_lite(sock: &PathBuf) -> Result<(), String> {
     let log = std::fs::File::create(dir.join("lite.log")).map_err(|e| e.to_string())?;
     let log2 = log.try_clone().map_err(|e| e.to_string())?;
     let mut c = std::process::Command::new(&run);
+    // Started for an agent's session, which works in a tab of its own: the window's empty
+    // first tab gets no page process until somebody uses it (about 85 MB less).
+    // LITE_BLANK_START=load gives it one at once, as before.
+    if std::env::var("LITE_SESSION").map(|s| !s.trim().is_empty()).unwrap_or(false) && std::env::var("LITE_BLANK_START").is_err() {
+        c.env("LITE_BLANK_START", "asleep");
+    }
     c.env("LITE_RUNTIME_DIR", &dir)
         .stdin(std::process::Stdio::null())
         .stdout(log)
