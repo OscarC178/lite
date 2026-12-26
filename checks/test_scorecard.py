@@ -52,7 +52,8 @@ class Lite:
         d = tempfile.mkdtemp(prefix=name + "-", dir=ROOT + "/tmp"); self.unit = unit or "lite-sc-" + name
         for x in ("rt", "prof", "dl"): os.mkdir(d + "/" + x)
         self.log = d + "/rt/lite.log"
-        self.env = dict(os.environ, LITE_UNIT=self.unit, LITE_RUNTIME_DIR=d + "/rt", LITE_PROFILE=d + "/prof", LITE_DOWNLOAD_DIR=d + "/dl", LITE_SESSION="t")
+        self.env = dict(os.environ, LITE_UNIT=self.unit, LITE_RUNTIME_DIR=d + "/rt", LITE_PROFILE=d + "/prof", LITE_DOWNLOAD_DIR=d + "/dl", LITE_SESSION="t",
+                        LITE_BLOCKED_SITES=d + "/blocked.json", LITE_CONFIRM_OFF=d + "/confirm-off.json", LITE_SIGNED_PROFILE=d + "/signed")  # never the person's own
     def __call__(self, *a):
         t = time.time(); r = sp.run([CTL, *a], env=self.env, capture_output=True, text=True, timeout=60); self.ms = (time.time() - t) * 1000; self.code = r.returncode
         return r.stdout

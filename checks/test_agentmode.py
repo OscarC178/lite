@@ -5,7 +5,7 @@
 
 LITECTL=/path/to/litectl picks the build. Needs a screen (WAYLAND_DISPLAY). Each part
 starts its own lite with a throwaway profile under tmp/ and quits it."""
-import http.server, json, os, re, shlex, struct, sys, tempfile, threading, time, zlib
+import calendar, http.server, json, os, re, shlex, struct, sys, tempfile, threading, time, zlib
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import test_scorecard as T
 from test_scorecard import check, rows
@@ -18,7 +18,7 @@ class Lite(T.Lite):
 
 
 PORT = 18872
-A, B = f"http://127.0.0.1:{PORT}", f"http://127.0.0.2:{PORT}"
+A, B, C = (f"http://127.0.0.{i}:{PORT}" for i in (1, 2, 3))   # C: the block-listed one
 SEEN = []      # (host, path) of every request the local server got
 
 PAGES = {
@@ -86,6 +86,18 @@ def sender(name, attrs=""): return f"<button {attrs} onclick=\"fetch('/did?{re.s
 
 
 PAGES |= {
+    # Ordinary buttons, which are free, and ones that plainly pay, delete, post or send. What was sent is the server's word.
+    "/buttons": "<title>Buttons</title><h1>Feed</h1>" + "".join(map(sender, ("Load more", "Close", "Next", "Like", "Show my support", "Save post", "Post options", "How do I pay?", "Connect", "Delete account", "Pay now", "Post", "Send message", "View and pay", "Yes, delete it")))
+              + sender("", "id=nameless style='width:20px;height:20px'") + sender("Send reply", "aria-expanded=false role=tab")
+              + "<form action=/did/post-comment method=post><input name=a aria-label=Words><button>Go</button></form>"
+              "<form action=/did method=post><input name=b aria-label=Note><button>Done</button></form>"
+              "<label>Filter by <select onchange=\"fetch('/did?filter')\"><option>All<option>Friends</select></label>"
+              "<label><input type=checkbox onchange=\"fetch('/did?box')\"> Send me updates</label>"
+              "<textarea aria-label='Write a message' onkeydown=\"if(event.key=='Enter')fetch('/did?enter')\"></textarea>"
+              "<p><a href=/count?headline>Pay rises stall in Leith</a> <a href=/logout>Log out</a> <a href=/a/delete>Tidy up</a>",
+    "/frame": f"<title>Frame</title><iframe src={B}/buttons width=600 height=300></iframe>",
+    "/frame-listed": f"<title>Frame</title><iframe src={C}/buttons width=600 height=300></iframe>",
+    "/hop": f"<title>Hop</title><button onclick=\"history.pushState(0,'','/part/settings');document.title='x';o.textContent='SECRET part'\">Hop</button><p id=o>start</p>",
     # Lists that filter, one that is a setting, and a post box with a name.
     "/filters": "<title>Filters</title><label>Filter by <select onchange=\"fetch('/did?filter='+this.value)\"><option>All<option>Friends</select></label>"
                 "<select aria-label='Sort by' onchange=\"fetch('/did?sort')\"><option>Oldest<option>Newest</select>"
@@ -253,6 +265,131 @@ def ads():
                 SEEN.clear(); o = l("look", A + "/ads"); check(f"ads: {who}, switch {sw or 'as it comes'}: advert script {'runs' if want else 'blocked'}", ("advert here" in o) == want and bool(asked("ad.js")) == want, o + str(SEEN))
 
 
+FREE = (("Load more", "loadmore"), ("Close", "close"), ("Next", "next"), ("css:#nameless", ""), ("Like", "like"), ("Show my support", "showmysupport"), ("Save post", "savepost"), ("Post options", "postoptions"),
+        ("How do I pay?", "howdoipay"), ("Connect", "connect"), ("Send me updates", "box"), ("Done", None))
+ASKS = (("Delete account", "deleteaccount"), ("Pay now", "paynow"), ("Post", "post"), ("Send message", "sendmessage"), ("View and pay", "viewandpay"), ("Yes, delete it", "yesdeleteit"), ("Send reply", "sendreply"), ("Go", "/did/post-comment"))
+
+
+def did(w):  # did the site get it? w: what follows /did?, or a whole address; None: a post to /did
+    want = "/did" if w is None else w if w.startswith("/") else "/did?" + w
+    for _ in range(20):
+        if want in [p for _, p in SEEN]: return True
+        time.sleep(.03)
+    return False
+
+
+def sent(): time.sleep(.12); return asked("/did")
+
+
+def signed():
+    # A person signs in to B by hand; agents then use it signed in, freely but for what plainly pays, deletes, posts or sends.
+    with Lite("am-signed") as l:
+        person = dict(l.env); person.pop("LITE_SESSION"); agent = l.env; U = B + "/buttons"; F = l.dir + "/signed/sites.json"
+        o = l("look", B + "/who"); check("signed: before the person signs in, the ordinary store", "Cookie: none" in o and "signed_in" not in o, o)
+        o = l("signin", B + "/setc"); check("signed: an agent's session cannot start a sign-in", l.code == 1 and "for a person" in o and not os.path.exists(F), o)
+        l.env = person; o = l("signin", B + "/setc"); time.sleep(1); check("signed: signin opens a window for the person", l.code == 0, o)
+        for a in (["snapshot"], ["read"], ["fill", "x", "y"], ["press", "a"], ["console"]):
+            o = l(*a); check(f"signed: {a[0]} on the sign-in window is refused", l.code == 1 and "sign-in window" in o, o)
+        l.env = agent; o = l("look", B + "/who"); check("signed: an agent then reads the site signed in, and is told the rule", "Cookie: who=owner" in o and "signed_in: yes" in o, o)
+        o = l("look", A + "/who"); check("signed: another site is in the ordinary store", "Cookie: none" in o and "signed_in" not in o, o)
+        l("look", B + "/social"); o = l("click", "Elsewhere"); n = re.search(r"opened: tab (\d+)", o); l("tab", n[1] if n else "0"); o = l("read"); check("signed: a link to another site opens in the ordinary store", bool(n) and "Cookie: none" in o, o)
+        l("look", B + "/social")
+        for x in ([], ["--confirm"]):
+            o = l("fill", "Secret", "abc", *x); check(f"signed: a password is never typed {' '.join(x)}", l.code == 1 and "password" in o, o)
+        for site, host in (("signed-in", B), ("ordinary", A)):
+            U = host + "/buttons"; l("look", U)
+            for n, w in FREE:
+                SEEN.clear(); o = l("click", n); check(f"rules: {site} site, {n} needs no flag", l.code == 0 and did(w), o + str(SEEN))
+                if w is None: l("look", U)
+            SEEN.clear(); o = l("fill", "Filter by", "Friends"); check(f"rules: {site} site, a filter needs no flag", l.code == 0 and did("filter"), o + str(SEEN))
+            for n, w in ASKS:
+                SEEN.clear(); o = l("click", n); check(f"rules: {site} site, {n} is refused without --confirm", l.code == 1 and "needs --confirm" in o and not sent(), o + str(SEEN))
+                o = l("click", n, "--confirm"); check(f"rules: {site} site, {n} works with it", l.code == 0 and did(w), o + str(SEEN))
+                if n == "Go": l("look", U)
+        U = B + "/buttons"; l("look", U)
+        SEEN.clear(); o = l("click", "Post"); n = re.search(r"^next: litectl (.*?) # ", o, re.M); o = l(*shlex.split(n[1])) if n else o; check("rules: the command a refusal gives does it", l.code == 0 and did("post"), o)
+        SEEN.clear(); o = l("steps", "click Post"); check("rules: refused in steps", l.code == 1 and "needs --confirm" in o and not sent(), o)
+        o = l("steps", "click Post --confirm"); check("rules: and done with it in steps", l.code == 0 and did("post"), o)
+        SEEN.clear(); l("click", "Write a message"); o = l("press", "Enter"); check("rules: Enter in a message box is refused", l.code == 1 and "needs --confirm" in o and not sent(), o)
+        o = l("press", "Enter", "--confirm"); check("rules: and sends with it", l.code == 0 and did("enter"), o)
+        SEEN.clear(); l("fill", "Words", "x"); l("click", "Words"); o = l("press", "Enter"); check("rules: Enter that sends a form to post-comment is refused", l.code == 1 and not sent(), o)
+        for a in (["click", "Log out"], ["click", "Tidy up"], ["open", B + "/logout"]):
+            SEEN.clear(); o = l(*a); time.sleep(.1); check(f"rules: {' '.join(a)[:20]} is refused", l.code == 1 and "needs --confirm" in o and not SEEN, o + str(SEEN))
+        SEEN.clear(); o = l("click", "Pay rises stall in Leith"); check("rules: a headline is a link to follow", l.code == 0 and asked("headline"), o)
+        SEEN.clear(); o = l("form", U, "Note=x", "--submit", "Pay now"); check("rules: form stops at a button that pays", l.code == 1 and "needs --confirm" in o and not sent(), o)
+        o = l("form", U, "Note=x --confirm", "--submit", "Pay now", "--confirm"); check("rules: and presses it with --confirm, typing only the value", l.code == 0 and did("paynow") and '= "x"' in o, o)
+        l("look", A + "/frame"); SEEN.clear(); o = l("click", "Next"); check("rules: a plain button in a frame is free", l.code == 0 and did("next"), o)
+        SEEN.clear(); o = l("click", "Pay now"); check("rules: one that pays in a frame asks", l.code == 1 and "needs --confirm" in o and not sent(), o)
+        o = l("click", "Pay now", "--confirm"); check("rules: and works with it", l.code == 0 and did("paynow"), o)
+        l.env = person; l("open", A + "/buttons"); SEEN.clear(); o = l("click", "Pay now"); check("rules: a person's own command is never asked", l.code == 0 and did("paynow"), o)
+
+
+def blocked():
+    with Lite("am-blocked") as l:
+        F = l.dir + "/blocked.json"; put = lambda *x: open(F, "w").write(json.dumps({"tests": {"_note": "a note", "sites": x}}))
+        person = dict(l.env); person.pop("LITE_SESSION"); agent = l.env; U = C + "/buttons"
+        put(); l.env = person; l("signin", C + "/setc"); time.sleep(1); l.env = agent
+        o = l("look", C + "/who"); check("blocked: not listed yet: read signed in", "Cookie: who=owner" in o, o)
+        put("127.0.0.3", "127.0.0.1/part"); o = l("read"); check("blocked: listed meanwhile, the open signed-in page is closed to agents", l.code == 1 and "block list" in o and "owner" not in o, o)
+        o = l("look", C + "/who"); check("blocked: listed: read signed out, and says so", "Cookie: none" in o and "block_list: yes" in o and "signed_in" not in o, o)
+        l("look", U); o = l("read"); check("blocked: reading works", l.code == 0 and "Pay now" in o, o)
+        o = l("press", "End"); check("blocked: so does scrolling", l.code == 0, o)
+        SEEN.clear()
+        for a in (["click", "Load more"], ["click", "Close"], ["click", "Pay now"], ["click", "Pay rises stall in Leith"], ["hover", "Next"], ["click", "css:#nameless"], ["fill", "Words", "x"], ["fill", "Filter by", "Friends"], ["press", "a"], ["press", "Enter"], ["steps", "click Next"], ["upload", "css:input", "/etc/hostname"]):
+            for x in ([], ["--confirm"]):
+                b = a[:-1] + [a[-1] + " --confirm"] if x and a[0] == "steps" else a + x
+                o = l(*b); check(f"blocked: {' '.join(b)} is refused", l.code == 1 and "on the block list" in o and "blocked.json" in o, o)
+        check("blocked: and nothing was sent", not sent() and not SEEN, str(SEEN))
+        l.env = person; o = l("signin", C + "/setc"); check("blocked: signin is refused for it", l.code == 1 and "block list" in o, o)
+        l("open", U); SEEN.clear(); o = l("click", "Pay now"); check("blocked: a person's own window is not held back", l.code == 0 and did("paynow"), o)
+        l.env = agent; l("look", A + "/frame-listed"); SEEN.clear(); o = l("click", "Next", "--confirm"); check("blocked: nor may an agent press in a frame of it", l.code == 1 and "block list" in o and not sent(), o)
+        put("127.0.0.2/part"); l.env = person; l("signin", B + "/setc"); time.sleep(1); l.env = agent; l("look", B + "/hop")
+        o = l("click", "Hop"); check("blocked: a signed-in page that moves to a listed part shows an agent nothing", l.code == 1 and "SECRET" not in o and "block list" in o, o)
+        open(F, "w").write("monzo.com"); o = l("look", A + "/count"); check("blocked: a list that is not JSON is said on every page", "block_list:" in o and "not valid JSON" in o, o)
+
+
+def confirm():
+    with Lite("am-confirm") as l:
+        O = l.dir + "/confirm-off.json"; person = dict(l.env); person.pop("LITE_SESSION"); agent = l.env
+        def p(*a): l.env = person; o = l("confirm", *a); l.env = agent; return o
+        def post(host): l("look", host + "/buttons"); SEEN.clear(); o = l("click", "Post"); return o, l.code == 0 and did("post")
+        for a in ([], ["off", "127.0.0.2"], ["on", "127.0.0.2"], ["off", "all", "--for", "2h"]):
+            o = l("confirm", *a); check(f"confirm: an agent's session is refused: confirm {' '.join(a)}", l.code == 1 and "only a person" in o and not os.path.exists(O), o)
+        check("confirm: on everywhere as it comes", "confirm: on for every site" in p())
+        o = p("off", "127.0.0.2"); check("confirm: off for a site", "off for 127.0.0.2 for good" in o and json.load(open(O)) == {"127.0.0.2": "always"}, o)
+        o, ok = post(B); check("confirm: its Post is free, and the reply says why", ok and "confirm: off for 127.0.0.2 for good" in o, o)
+        o = l("click", "Load more"); check("confirm: a button that never asked says nothing of it", "confirm:" not in o, o)
+        o = l("look", B + "/buttons", "click Post"); check("confirm: said in look too", "confirm: off for" in o, o)
+        o = l("steps", "click Post"); check("confirm: and in steps", "confirm: off for" in o, o)
+        l("look", A + "/frame"); o = l("click", "css:body"); o, ok = post(A); check("confirm: another site still asks", not ok and "needs --confirm" in o, o)
+        o = p("on", "127.0.0.2"); o, ok = post(B); check("confirm: on again", not ok and "needs --confirm" in o and json.load(open(O)) == {}, o)
+        o = p("off", "127.0.0.2", "--for", "2h"); t = json.load(open(O))["127.0.0.2"]; left = calendar.timegm(time.strptime(t, "%Y-%m-%dT%H:%M:%SZ")) - time.time(); check("confirm: off for 2h is written as a time 2 hours on", 7100 < left <= 7201, t + o)
+        o, ok = post(B); check("confirm: free till then, and says when", ok and re.search(r"confirm: off for 127\.0\.0\.2 until .*\d\d:\d\d", o), o)
+        soon = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + 3)); open(O, "w").write(json.dumps({"127.0.0.2": soon, "x.org": "always"}))
+        o, ok = post(B); check("confirm: an entry about to end still counts", ok, o)
+        time.sleep(3.2); o, ok = post(B); check("confirm: past its time it asks again by itself, and the entry is tidied away", not ok and "needs --confirm" in o and json.load(open(O)) == {"x.org": "always"}, o + open(O).read())
+        o = p("off", "all"); check("confirm: all needs a time", l.code == 1 and "only be off for a time" in o, o)
+        p("off", "all", "--for", "30m"); (o, ok), (o2, ok2) = post(A), post(B); check("confirm: all for 30m frees every site", ok and ok2 and "off for every site until" in o, o + o2)
+        l("look", A + "/frame"); SEEN.clear(); o = l("click", "Pay now"); check("confirm: in a frame too, and says so", l.code == 0 and did("paynow") and "confirm: off for" in o, o)
+        open(l.dir + "/blocked.json", "w").write('{"t":["127.0.0.3"]}'); o, ok = post(C); check("confirm: a block-listed site is not freed", not ok and "on the block list" in o, o)
+        o = p("off", "127.0.0.3"); check("confirm: nor can it be named", l.code == 1 and "block list" in o, o)
+        for t in ("2", "soon", "-1h"): o = p("off", "127.0.0.2", "--for", t); check(f"confirm: --for {t} is refused", l.code == 1 and "is not a time" in o, o)
+        p("on", "all"); o, ok = post(A); check("confirm: on all: every site asks again", not ok and json.load(open(O)) == {}, o)
+        open(O, "w").write("off"); o, ok = post(A); check("confirm: a file that is not JSON frees nothing", not ok and "needs --confirm" in o, o)
+
+
+def typed():
+    # --confirm is never typed into a page, wherever it stands.
+    with Lite("am-typed") as l:
+        U = A + "/filters"; l("look", U); r = re.search(r'\[(\d+)\][^\n]*"Your post', l("snapshot")); ref = r[1] if r else "0"
+        for a in (["fill", "Your post", "Hello", "--confirm"], ["fill", "Your post", "Hello --confirm"], ["fill", "--confirm", "Your post", "Hello"], ["fill", "Your post", "--confirm Hello"], ["fill", "css:input[name=t]", "Hello", "--confirm"], ["fill", ref, "Hello", "--confirm"], ["fill", ref, "Hello --confirm"],
+                  ["steps", 'fill "Your post" Hello --confirm'], ["steps", 'fill "Your post" "Hello --confirm"'], ["steps", 'fill "Your post" --confirm "Hello"'], ["steps", 'fill "Your post" --confirm Hello'], ["steps", "fill css:input[name=t] --confirm Hello"], ["steps", f"fill {ref} --confirm Hello"], ["steps", f"try: fill {ref} Hello --confirm --wait typed"],
+                  ["look", 'fill "Your post" Hello --confirm'], ["look", 'fill "Your post" --confirm "Hello"'], ["form", U, "Your post=Hello --confirm"], ["form", U, "Your post=--confirm Hello"]):
+            l("fill", "css:input[name=t]", "x"); o = l(*a); o2 = l("read"); check(f"typed: {' '.join(a)[:60]}: Hello only", "typed: [Hello]" in o2, o + o2)
+            if a[0] == "form": check("typed: and the form's reply says what it typed", '= "Hello"' in o, o)
+        o = l("fill", "Your post", "one --confirm two"); o = l("read"); check("typed: nor from the middle of a text", "typed: [one two]" in o, o)
+
+
 def quotes():
     # What five AI runs got wrong through no fault of theirs.
     with Lite("am-quotes") as l:
@@ -305,11 +442,14 @@ def crawl():
         t = time.time(); o = l("crawl", *[A + f"/c/{i}" for i in ("", 1, 2)], A + "/count", "--max", "3"); d = time.time() - t; check("crawl: two pages a second for one site; --max stops it", 1 <= d < 6 and "3 page(s)" in o and "left: 1" in o, f"{d:.1f} s " + o)
         o = l("crawl", A + "/c/2", "--data", "li", "--field", "tree=b"); check("crawl: --data gives records", '{"tree":"Ash"}' in o and '{"tree":"Oak"}' in o, o)
         l("look", A + "/longdata"); o = l("data", "li", "--limit", "40000"); check("data: a long reply is whole", "row 299" in o and "cut:" not in o, o[:200] + o[-300:])
+    with Lite("am-crawl2") as l2:
+        os.makedirs(l2.dir + "/signed"); open(l2.dir + "/signed/sites.json", "w").write('["127.0.0.2"]'); SEEN.clear()
+        o = l2("crawl", B + "/c/"); check("crawl: a site the person signed in to is never crawled", l2.code == 1 and "signed-in" in o and not SEEN, o + str(SEEN))
 
 
-ALL = ["crawl", "fetch", "quotes", "first", "names", "reveal", "hints", "short", "lean", "ads"]
+ALL = ["crawl", "fetch", "quotes", "signed", "blocked", "confirm", "typed", "first", "names", "reveal", "hints", "short", "lean", "ads"]
 if __name__ == "__main__":
-    for ip in ("127.0.0.1", "127.0.0.2"):
+    for ip in ("127.0.0.1", "127.0.0.2", "127.0.0.3"):
         s = http.server.ThreadingHTTPServer((ip, PORT), H); s.daemon_threads = True
         threading.Thread(target=s.serve_forever, daemon=True).start()
     for n in sys.argv[1:] or ALL: globals()[n]()
