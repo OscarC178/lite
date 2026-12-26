@@ -24,7 +24,7 @@ OUT = sys.argv[1]
 C = Checks('prod5_errors')
 p5srv.serve()
 S = p5srv.A
-l = T.Lite('p5err', ['about:blank'])
+l = T.Lite('p5err', ['about:blank'], env={'LITE_ALLOW_FILE': 'off'})  # the helper turns file: on, which would hide d2
 host = open('/etc/hostname').read().strip()
 
 

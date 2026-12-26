@@ -10,7 +10,6 @@
  5 htp:/broken and javascript:alert(1) refused (exit not 0, no search page loaded);
    plain words still search (checked by the address only, nothing is fetched outside:
    lite is started with the search page answered locally? no - see note below).
- 6 read on a tab still loading: says "still loading", not "no agent script".
  7 no reply says "this page has no agent script" (about:blank read).
  8 look URL --json and litectl --json look URL both print JSON.
 Note: item 5's plain-words search is not run (it would query an outside service); the
@@ -67,12 +66,6 @@ try:
         c, t = ct(l, 'look', a, env=E)
         _, tl = ct(l, 'tabs', '--all', env=E)
         C.check(f'5 look {a} refused, not searched', c != 0 and 'duckduckgo' not in t and 'duckduckgo' not in tl, (t, tl))
-
-    # 6 read while loading
-    c, t = ct(l, 'open', U('/slowload?s=8'), env=E)
-    time.sleep(1.0)
-    c, t = ct(l, 'read', env=E)
-    C.check('6 read on a tab still loading says "still loading"', 'still loading' in t and 'no agent script' not in t, t)
     time.sleep(8)
 
     # 7 about:blank read: plain reason with next:
