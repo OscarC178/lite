@@ -189,6 +189,18 @@ fill 123, 143 (145); big steps x5 628, 810 (658). Over the five runs of the even
 better pass is within 0 to 15% of Linux on every line; the worse pass is up to 45% slower
 (the hosted machine shares its three cores).
 
+**Speed verdict: near enough to Linux.** On the steps an agent repeats most (open, click,
+fill, five steps in one command) the Mac's better pass is within 5% of Linux and its fixed
+tasks take 3 to 4 s longer over a 15 to 17 s run. The worse pass is slower by up to about
+50%, which is the hosted machine's own spread, not a Mac fault that was found.
+
+**Linux end state for this work.** Linux site testing ended on 26 December by the owner's
+side pausing it, not by reaching its target: 36 public sites tested, the last two at full
+page width (bulma.io clean; picocss.com with two faults open: one stale read after a
+side-menu click, seen once and not reproduced; a modal's close reply arriving during its
+closing animation). The "three clean tests in a row" count stands at 0 of 3. The Linux
+check suite is unchanged at 369 to 371 of 382, fixed tasks 16 of 16.
+
 Reviews: a separate QA pass (four defects, fixed in `cb66022`) and a second engineering
 pass by another model (fragment loads, whose event ends a wait, list pruning; fixed in
 `a3e4c75`). Both read the code only.
