@@ -23,6 +23,9 @@ use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::time::Duration;
 
+#[path = "../crawl.rs"]
+mod crawl;
+
 fn sock_path() -> PathBuf {
     if let Ok(d) = std::env::var("LITE_RUNTIME_DIR") {
         return PathBuf::from(d).join("ctl.sock");
@@ -209,6 +212,10 @@ fn main() {
             }
         }
     }
+    // Many pages in one command (src/crawl.rs).
+    if cmd == "crawl" {
+        crawl::run(&sock, &args);
+    }
     // Round 9 (LITE_LOOK, default on): open pages and act, then get the whole answer.
     if cmd == "look" && std::env::var("LITE_LOOK").as_deref() != Ok("off") {
         run_look(&sock, &args, raw);
@@ -320,6 +327,7 @@ const PLAYBOOKS: &[(&str, &str, &str)] = &[
     ("steps", "several actions in one command; loops and conditions", include_str!("../../playbooks/steps.md")),
     ("cookies", "a consent or cookie banner", include_str!("../../playbooks/cookies.md")),
     ("covered", "a click refused as covered; a pop-up in the way; two controls with one name", include_str!("../../playbooks/covered.md")),
+    ("crawl", "reading many pages at once: a site's pages, a list of addresses", include_str!("../../playbooks/crawl.md")),
     ("list", "the same action on every item: questions, rows, cards", include_str!("../../playbooks/list.md")),
     ("late", "text or controls that come after loading; refs going stale", include_str!("../../playbooks/late.md")),
     ("pages", "results over several pages, filters, sorting, cheapest/best that also...", include_str!("../../playbooks/pages.md")),
@@ -421,6 +429,11 @@ fn short_marks(out: &str) -> String {
 fn tidy(cmd: &str, o: &mut serde_json::Map<String, serde_json::Value>) {
     let s = |o: &serde_json::Map<String, serde_json::Value>, k: &str| o.get(k).and_then(|v| v.as_str()).unwrap_or("").to_string();
     let ok = o.get("ok") == Some(&serde_json::Value::Bool(true));
+    if cmd == "look" {
+        if let Some(w) = WHY_TAB.with(|w| w.borrow_mut().take()).filter(|_| o.get("mode").and_then(|m| m.as_str()) == Some("lean")) {
+            o.insert("mode".into(), format!("lean, because {w}").into());
+        }
+    }
     if cmd == "fill" && ok {
         // `did:` names the field and what it holds now, so `new:`, `field:` and `chosen:`
         // need not. The name is page text: one line, 100 characters (as a click's `did:`).
@@ -2601,11 +2614,12 @@ Most jobs are one command:
 Pages and reading: open URL, tabs [--long], tab N, close N, reload, back, snapshot [--from N] [--ids],
   read [REF] [--all] [--from N], read --article [--all], find TEXT [--scroll], outline, query 'CSS'
   data 'ROW CSS' [name=CSS link='CSS@href' ...]  (records as JSON, one a line; no names: every field found)
+  crawl URL... [--follow 'PATTERN'] [--max N] [--out FILE.jsonl]  (many pages, one JSON record each; robots.txt obeyed)
   pictures [REF] (list them; or save one to a file), look/open URL --pictures (load them)
   signin SITE   (for a person: a window to sign in by hand; agents then read that site signed in)
 Acting: click REF|NAME (a bare number is a ref; name:3 or '\"3\"' is the control named 3),
   fill REF|NAME TEXT, press KEY [REF], wait TEXT [--gone] [--timeout S] (30 s at most), sleep S, upload REF PATH
-Page tools: dialog accept|dismiss, console, net [--failed], scripts, mode full|light|noscripts, mute
+Page tools: dialog accept|dismiss, console, net [--failed|--hosts], scripts, mode full|light|noscripts, mute
 lite itself: mem, log, shot FILE.png, history, downloads, login, quit
 Limits: look --limit 500..40000 (default 6000); read --all and read --article --all give the
   whole text in one reply (60,000 characters at most; the reply says when it is cut).
@@ -3086,11 +3100,15 @@ fn run_look(sock: &PathBuf, args: &[String], raw: bool) -> ! {
             }
             // The fast path: an address that is only read (nothing acts on it after).
             let only = items.get(i + 1).map(|n| looks_like_address(n) && !is_step(n)).unwrap_or(true);
-            if only && !pictures && !scroll && limit <= 12000 && sw("LITE_FETCH").map(|v| v == "on").unwrap_or(false) && std::env::var("LITE_SESSION").is_ok() {
+            if only && !pictures && !scroll && limit <= 12000 && fetch_on() && std::env::var("LITE_SESSION").is_ok() {
                 let mut a = vec![it.clone(), "--limit".into(), limit.to_string()];
                 qs.iter().for_each(|q| a.extend(["--for".to_string(), q.clone()]));
-                if let Some(o) = ask(sock, "fetch", &a).filter(|o| o.get("ok") == Some(&serde_json::Value::Bool(true))) {
-                    let mut o = o;
+                let o = ask(sock, "fetch", &a);
+                // Not that way: the tab's `mode:` line says why.
+                if let Some(e) = o.as_ref().and_then(|o| o.get("error")).and_then(|e| e.as_str()).and_then(|e| e.strip_prefix("not taken from its HTML: ")) {
+                    WHY_TAB.with(|w| *w.borrow_mut() = Some(e.to_string()));
+                }
+                if let Some(mut o) = o.filter(|o| o.get("ok") == Some(&serde_json::Value::Bool(true))) {
                     let n = o.remove("parts").and_then(|n| n.as_u64()).unwrap_or(1);
                     let mut t = o.get("text").and_then(|t| t.as_str()).unwrap_or("").to_string();
                     for k in 1..n {
@@ -3201,7 +3219,19 @@ fn run_look(sock: &PathBuf, args: &[String], raw: bool) -> ! {
     }
 }
 
+/// Does `look` try the fast path by itself (LITE_FETCH; as in src/fetch.rs)?
+const FETCH_ON: bool = false;
+fn fetch_on() -> bool {
+    match sw("LITE_FETCH").as_deref() {
+        Ok("on") | Ok("1") | Ok("yes") => true,
+        Ok("off") | Ok("0") | Ok("no") => false,
+        _ => FETCH_ON,
+    }
+}
+
 thread_local! {
+    /// Why the fast path gave a page up to a tab, for the next `mode:` line.
+    static WHY_TAB: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
     /// prod6: this look run answers in JSON (run_look).
     static LOOK_JSON: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }

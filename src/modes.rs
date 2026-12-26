@@ -124,25 +124,47 @@ const SHARED_HOSTING: &[&str] = &[
     "github.io", "appspot.com", "web.app", "firebaseapp.com", "pages.dev", "workers.dev", "r2.dev",
 ];
 
-/// Blocked again in Light even when an exception matched. Written for lite (no
-/// third-party list is shipped). Same entry forms as ALWAYS.
+/// Advert and measuring hosts: blocked in every tab when another site's page calls them, and
+/// again in Light even when an exception matched. lite's own list; no published one was copied.
+///
+/// How it was made, 26 December 2026: 104 public sites (news, shops, reference, blogs, video,
+/// government) were opened in a person's tabs with nothing blocked and no cookie banner
+/// answered, and the outside hosts each page called were written down. A host called from
+/// pages of 4 or more sites was a candidate (sites were told apart by name, so a few share an
+/// owner: zdbb.net was called only by one publisher's), unless it is something a reader needs:
+/// a consent tool, fonts and libraries, video and pictures, comments, sign-in, payment, a
+/// human check, or a name many owners share. All candidates were then blocked together and
+/// 40 of the sites read again beside a reading with nothing blocked; a candidate stayed only
+/// if the words and controls shown were the same but for adverts, news that had moved on, and
+/// (on 5 sites) the cookie question, which a blocked tag manager loads. Most often called first.
 const TRACKERS: &[&str] = &[
-    "*doubleclick.net", "*googlesyndication.com", "*googletagmanager.com", "*googletagservices.com",
-    "*google-analytics.com", "*googleadservices.com", "adservice.google.com", "*amazon-adsystem.com",
-    "*adsafeprotected.com", "*scorecardresearch.com", "*chartbeat.com", "*chartbeat.net", "*taboola.com",
-    "*outbrain.com", "*criteo.com", "*criteo.net", "*quantserve.com", "*quantcount.com", "*hotjar.com",
-    "connect.facebook.net", "*adnxs.com", "*rubiconproject.com", "*pubmatic.com", "*moatads.com",
-    "*nr-data.net", "js-agent.newrelic.com", "cdn.segment.com", "*optimizely.com", "*permutive.com",
-    "*permutive.app", "*imrworldwide.com", "*omtrdc.net", "*demdex.net", "*krxd.net", "*bluekai.com",
-    "*adsrvr.org", "*casalemedia.com", "*openx.net", "*indexww.com", "*teads.tv", "*mathtag.com",
-    "*tiqcdn.com", "*ensighten.com", "*clarity.ms", "bat.bing.com", "static.ads-twitter.com",
-    "snap.licdn.com", "analytics.tiktok.com",
+    "*googletagmanager.com", "*google-analytics.com", "*doubleclick.net", "*googlesyndication.com",
+    "*amazon-adsystem.com", "*scorecardresearch.com", "*doubleverify.com", "*cloudflareinsights.com",
+    "*chartbeat.net", "*dotmetrics.net", "*chartbeat.com", "*parsely.com", "*rapidedge.io", "*dv.tech",
+    "*adobedtm.com", "*permutive.app", "*taboola.com", "*ay.delivery", "*cxense.com", "*nr-data.net",
+    "*html-load.com", "*fastclick.net", "*crwdcntrl.net", "*go-mpulse.net", "*optimizely.com", "*mrf.io",
+    "*amplitude.com", "*webcontentassessor.com", "*demdex.net", "*rubiconproject.com",
+    "*googletagservices.com", "*newrelic.com", "*id5-sync.com", "stats.wp.com", "*2mdn.net",
+    "*analytics.google.com", "*criteo.com", "*confiant-integrations.net", "*casalemedia.com",
+    "*adtrafficquality.google", "*dns-finder.com", "*ad-delivery.net", "*btloader.com", "*adsrvr.org",
+    "*zdbb.net", "*media.net", "*sail-horizon.com", "*sail-personalize.com", "*tiqcdn.com", "*dwin1.com",
+    "*bat.bing.com", "*bat.bing.net",
+];
+
+/// Written by hand before the survey, and called from fewer than 4 of its sites (many wait for
+/// a "yes" to cookies, which the survey never gave).
+const TRACKERS_BEFORE: &[&str] = &[
+    "*googleadservices.com", "adservice.google.com", "*adsafeprotected.com", "*outbrain.com", "*criteo.net",
+    "*quantserve.com", "*quantcount.com", "*hotjar.com", "connect.facebook.net", "*adnxs.com",
+    "*pubmatic.com", "*moatads.com", "cdn.segment.com", "*permutive.com", "*imrworldwide.com", "*omtrdc.net",
+    "*krxd.net", "*bluekai.com", "*openx.net", "*indexww.com", "*teads.tv", "*mathtag.com", "*ensighten.com",
+    "*clarity.ms", "static.ads-twitter.com", "snap.licdn.com", "analytics.tiktok.com",
 ];
 
 /// fix2: the tracker list plus, for tests only, hosts named in LITE_BLOCK_TEST_HOSTS
 /// (comma-separated; a local stand-in for an ad host).
 fn tracker_entries() -> Vec<String> {
-    let mut v: Vec<String> = TRACKERS.iter().map(|s| s.to_string()).collect();
+    let mut v: Vec<String> = TRACKERS.iter().chain(TRACKERS_BEFORE).map(|s| s.to_string()).collect();
     if let Ok(x) = std::env::var("LITE_BLOCK_TEST_HOSTS") {
         v.extend(x.split(',').map(|s| s.trim().to_lowercase()).filter(|s| !s.is_empty()));
     }
@@ -207,7 +229,7 @@ pub fn names_match(a: &str, b: &str) -> bool {
 
 /// Is a script host (given as its site) a tracker? Only whole-site entries count here.
 pub fn is_tracker_site(site: &str) -> bool {
-    TRACKERS.iter().any(|t| t.strip_prefix('*') == Some(site))
+    TRACKERS.iter().chain(TRACKERS_BEFORE).any(|t| t.strip_prefix('*') == Some(site))
 }
 
 /// Owner-only write: to a temporary file in the same folder, then renamed into place.
@@ -394,7 +416,7 @@ impl Modes {
                 }));
             }
         }
-        for t in TRACKERS {
+        for t in TRACKERS.iter().chain(TRACKERS_BEFORE) {
             rules.push(serde_json::json!({
                 "trigger": {"url-filter": host_pattern(t), "resource-type": script, "load-type": ["third-party"]},
                 "action": {"type": "block"}

@@ -21,6 +21,11 @@ use webkit6::{URIRequest, WebResource, WebView};
 
 /// Requests kept per tab (oldest dropped first).
 const KEEP: usize = 300;
+/// KEEP, or LITE_NET_KEEP (a survey of what pages call wants every request).
+fn keep() -> usize {
+    static N: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    *N.get_or_init(|| crate::tabs::env_u64("LITE_NET_KEEP", KEEP as u64) as usize)
+}
 /// Characters of a failed reply's body kept for `net --body N`.
 const BODY: usize = 500;
 /// Most `failed:` lines in an action reply.
@@ -164,7 +169,7 @@ pub fn watch(tab: u32, view: &WebView, res: &WebResource, req: &URIRequest) {
             seq, at: Instant::now(), url, method, kind, status: 0, mime: String::new(), bytes: 0,
             resp_at: None, ms: None, fail: None, res: None, hinted: false,
         });
-        while t.rows.len() > KEEP {
+        while t.rows.len() > keep() {
             t.rows.pop_front();
         }
     });
@@ -227,7 +232,7 @@ pub fn nav_asked(tab: u32, view: &WebView, url: &str) {
             seq, at: Instant::now(), url: url.chars().take(300).collect(), method: "GET".into(), kind: "frame", status: 0, mime: String::new(),
             bytes: 0, resp_at: None, ms: Some(0), fail: Some("blocked".into()), res: None, hinted: false,
         });
-        while t.rows.len() > KEEP {
+        while t.rows.len() > keep() {
             t.rows.pop_front();
         }
     });
@@ -321,7 +326,7 @@ fn body(tab: u32, n: u64, done: Box<dyn FnOnce(Value)>) {
     });
 }
 
-/// The reply to `net [N] [--failed] [--body N]` (`done` is called once).
+/// The reply to `net [N] [--failed] [--hosts] [--body N]` (`done` is called once).
 pub fn cmd(tab: u32, args: &[String], done: Box<dyn FnOnce(Value)>) {
     let failed = args.iter().any(|a| a == "--failed");
     if let Some(i) = args.iter().position(|a| a == "--body") {
@@ -329,6 +334,23 @@ pub fn cmd(tab: u32, args: &[String], done: Box<dyn FnOnce(Value)>) {
             Some(n) => body(tab, n, done),
             None => done(json!({"ok":false,"error":"usage: net --body N (N: the #number net shows)","next":"litectl net --failed"})),
         };
+    }
+    // `net --hosts`: every other site's host this page called, with what for and how often.
+    if args.iter().any(|a| a == "--hosts") {
+        let rows = LOG.with(|l| {
+            let l = l.borrow();
+            let Some(t) = l.get(&tab) else { return vec![] };
+            let own = t.rows.iter().rev().find(|r| r.kind == "page").map(|r| crate::tabs::site(&r.url)).unwrap_or_default();
+            let mut by: std::collections::BTreeMap<String, (usize, std::collections::BTreeSet<&str>)> = Default::default();
+            for r in t.rows.iter().filter(|r| r.seq >= t.page && r.url.starts_with("http") && crate::tabs::site(&r.url) != own) {
+                let h = r.url.split("://").nth(1).unwrap_or("").split(['/', '?', '#', ':']).next().unwrap_or("").to_string();
+                let e = by.entry(h).or_default();
+                e.0 += 1;
+                e.1.insert(r.kind);
+            }
+            by.into_iter().map(|(h, (n, k))| format!("{h} {n} {}", k.into_iter().collect::<Vec<_>>().join(","))).collect::<Vec<_>>()
+        });
+        return done(json!({"ok":true,"untrusted":true,"total":rows.len(),"rows":rows}));
     }
     let n = args.iter().find_map(|a| a.parse::<usize>().ok()).unwrap_or(30).max(1);
     let v = LOG.with(|l| {

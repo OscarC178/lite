@@ -11,6 +11,7 @@ litectl look URL --for "SB-0047"            # only the rows, items or sentences 
 litectl look URL 'click Club' 'click Boathouse'    # act, then read the page
 litectl data 'li.book'                      # records as JSON, every field it finds
 litectl data 'li.book' title=h3 link='a@href'      # or only the fields you name
+litectl crawl URL --follow '/docs/' --max 30 --out docs.jsonl     # many pages, one JSON record each
 litectl form URL 'Full name=Ada Lee' 'Terms=on' --next Next --submit Send
 litectl steps 'open URL' 'if text Accept cookies: click Accept all' 'fill "Search" "kayak"' 'press Enter' 'wait "results"' 'find "kayak"'
 litectl steps 'open URL' 'until text "Page 5": click Next' 'read'
@@ -56,15 +57,15 @@ of it** (`progress:` or `given:` shows a part was left out).
 - `mode: lean`: pictures, fonts and video were left out (`pictures:` names them). `pictures`
   lists them, `pictures REF` saves one, `look URL --pictures` loads all; `shot FILE.png`
   always shows the whole page. `mode: stopped` is a bot check: stop and report it.
-- `signed_in: yes`: the owner is signed in on this site. Read freely. What may send, post,
-  buy, follow, connect or delete is refused without `--confirm`: add it only when the person
-  asked for that very action. Never type a password.
+- `signed_in: yes, level ...`: the owner is signed in on this site, and the level says what is
+  free. A refusal's `next:` has the command with `--confirm`: run it only when the person
+  asked for that very action. Never type a password or change the list of sites.
 - Exit 0 = ok, 1 = refused or error (`error:`, then `next:` what to do).
 - A litectl that was killed may have acted: `look` first. A form is never sent twice by lite.
 - `opened: tab N`: a tab the page opened; `tab N` goes to it.
 
 ## Only when stuck
 `litectl playbook NAME`, a few lines each: `click` `steps` `cookies` `covered` (a pop-up in the
-way) `list` (same action on every item) `late` (text that comes later) `pages` (filters, sorting,
+way) `list` (same action on every item) `crawl` (many pages) `late` (text that comes later) `pages` (filters, sorting,
 several pages) `scroll` `form` `dialog` `tabs` `game` (boards, canvas) `frames` `suggest`
 (type-ahead). `litectl help` lists every command.

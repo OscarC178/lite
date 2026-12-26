@@ -307,6 +307,12 @@ pub fn allowed(peer: Option<u32>, me: u32) -> bool {
 
 /// Cut a reply to MAX_REPLY characters, keeping it valid JSON and saying it was cut.
 pub fn cap(v: &serde_json::Value) -> String {
+    // `big`: a reply whose size its own command already bounds (data --limit, crawl).
+    if v.get("big").is_some() {
+        let mut v = v.clone();
+        v.as_object_mut().map(|o| o.remove("big"));
+        return v.to_string();
+    }
     let s = v.to_string();
     if s.chars().count() <= MAX_REPLY {
         return s;
