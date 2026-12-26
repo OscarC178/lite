@@ -68,7 +68,16 @@ yes $? "download: the file arrived whole" "$(L downloads; ls -l $D/dl)"
 L look $U/shot >/dev/null; rm -f $D/shot.png; L shot $D/shot.png
 out=$(python3 cloud/mac/pngtest.py $D/shot.png 2>&1); yes $? "shot: the picture is the page ($out)" ""
 L look $U/set >/dev/null
-first=$(webkit | grep -vxF "${before:-none}"); echo "--- before quit"; ps -o pid,ppid,lstart,comm -p $(echo $first | tr ' ' ,) 2>&1 | cut -c1-200; L quit >/dev/null
+# Whose is a WebKit process? Run 52010189845: 10 ran before quit with three network
+# processes among them, and lite listed 4: other programs of the machine start WebKit too.
+# macOS names the program answerable for each process; lite's helpers share lite's.
+resp() { python3 -c 'import ctypes,sys
+f=ctypes.CDLL(None).responsibility_get_pid_responsible_for_pid; f.restype=ctypes.c_int
+print(f(ctypes.c_int(int(sys.argv[1]))))' "$1" 2>/dev/null; }
+litepid=$(pgrep -x lite | head -1); mineresp=$(resp "$litepid")
+all=$(webkit | grep -vxF "${before:-none}"); first=""; echo "--- WebKit processes: pid, answerable pid (lite $litepid answers to $mineresp)"
+for p in $all; do r=$(resp $p); echo "$p $r $(ps -o comm= -p "$r" 2>/dev/null | cut -c1-90)"; { [ "$r" = "$mineresp" ] || [ "$r" = "$litepid" ]; } && first="$first $p"; done
+echo "--- before quit"; ps -o pid,ppid,lstart,comm -p $(echo $first | tr ' ' ,) 2>&1 | cut -c1-200; L quit >/dev/null
 # After quit the first lite's WebKit processes must go too (10 s). What stays is named,
 # and is not counted against the kill test below.
 for _ in $(seq 20); do
