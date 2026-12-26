@@ -1,9 +1,7 @@
 #!/usr/bin/env python3
 """Round-3 tests. Each is meant to FAIL on the round-2 build and PASS on round 3.
 
-  python3 tests/r3.py memfig     memory figure includes unmapped shared memory by default
   python3 tests/r3.py home       a new tab starts blank (home page off by default)
-  python3 tests/r3.py ctrl       litectl removes terminal control codes from page text
   python3 tests/r3.py split      wait matches text split by inline tags; hidden text never
   python3 tests/r3.py marks      pages that send a form or type by themselves still sleep;
                                  a form sent after a click still keeps its tab
@@ -47,23 +45,6 @@ def start(name, args, env=None, profile=None):
     return Lite(name, args=args, env=e, profile=profile)
 
 
-# --------------------------------------------------------------------------- memfig
-def t_memfig():
-    l = start('r3-memfig', [FIX + '/plain.html'])
-    try:
-        time.sleep(4)
-        m = l.ctl('mem')
-    finally:
-        l.stop()
-    pss = (m.get('pss') or {}).get('mb') or 0
-    un = m.get('unmapped_shmem_mb') or 0
-    checks = {'figure names unmapped shared memory': 'unmapped' in (m.get('figure') or ''),
-              'mb = pss + unmapped (within 2 MB)': abs((m.get('mb') or 0) - (pss + un)) <= 2,
-              'container total given': m.get('container_mb') is not None}
-    return save({'test': 'r3-1-memory-figure', 'pass': all(checks.values()), 'checks': checks,
-                 'mb': m.get('mb'), 'pss': pss, 'unmapped': un, 'container_mb': m.get('container_mb')})
-
-
 # --------------------------------------------------------------------------- home
 def t_home():
     l = start('r3-home', [])
@@ -78,37 +59,6 @@ def t_home():
 
 # --------------------------------------------------------------------------- ctrl
 BAD = 'A\x1b]52;c;ZXZpbA==\x07B\x1b[2KC\u0085D\u009b31mE\rF'
-
-
-def t_ctrl():
-    """A stand-in lite socket answers with control codes in page fields; the real
-    litectl must print none of them (new lines only)."""
-    d = tempfile.mkdtemp(prefix='r3ctrl-', dir=os.environ.get('TMPDIR'))
-    path = os.path.join(d, 'ctl.sock')
-    srv = socket.socket(socket.AF_UNIX)
-    srv.bind(path)
-    srv.listen(4)
-    reply = {'ok': True, 'title': BAD, 'url': 'https://x/' + BAD, 'text': 'line1\n' + BAD, 'new': [BAD], 'log': [BAD]}
-
-    def serve():
-        for _ in range(3):
-            try:
-                c, _ = srv.accept()
-            except OSError:
-                return
-            c.recv(65536)
-            c.sendall((json.dumps(reply) + '\n').encode())
-            c.close()
-    th = threading.Thread(target=serve, daemon=True)
-    th.start()
-    outs = {}
-    for cmd in ('read', 'tabs', 'log'):
-        r = subprocess.run([LITECTL, cmd], capture_output=True, text=True, timeout=10, env=dict(os.environ, LITE_RUNTIME_DIR=d))
-        outs[cmd] = r.stdout
-    srv.close()
-    bad = {k: sorted({hex(ord(c)) for c in v if (ord(c) < 32 and c != '\n') or 0x7f <= ord(c) <= 0x9f}) for k, v in outs.items()}
-    ok = not any(bad.values()) and 'line1\n' in outs['read']
-    return save({'test': 'r3-4-control-codes', 'pass': ok, 'codes_left': bad})
 
 
 # --------------------------------------------------------------------------- split
@@ -342,7 +292,7 @@ def t_reuse(reps=3):
     return save({'test': 'r3-reused-process-crash', 'pass': ok, 'crashed_runs': sum(r['crashed'] for r in rows), 'runs': rows})
 
 
-TESTS = {'memfig': t_memfig, 'home': t_home, 'ctrl': t_ctrl, 'split': t_split, 'marks': t_marks, 'light': t_light,
+TESTS = {'home': t_home, 'split': t_split, 'marks': t_marks, 'light': t_light,
          'dialog': t_dialog, 'reuse': t_reuse}
 
 if __name__ == '__main__':

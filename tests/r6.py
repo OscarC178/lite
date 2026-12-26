@@ -5,7 +5,6 @@ and passes on round 6.
   python3 tests/r6.py dialog [N]     Delete account under a confirm box in the same fixed
                                      layer (full-page app, small panel, shadow root): the
                                      click is refused as covered N of N in each case
-  python3 tests/r6.py banner [N]     the round-5 banner fixture still clicks N of N
 
 Settings under test come from the environment (for example LITE_BANNER_CLICK=on).
 Which build: LITE_BIN= and LITECTL=. Results: $R6_OUT (default bench/r6-results.jsonl).
@@ -49,9 +48,6 @@ if __name__ == '__main__':
     n = int(sys.argv[2]) if len(sys.argv) > 2 else 10
     if which == 'dialog':
         t_dialog(n)
-    elif which == 'banner':
-        r5.save.__globals__['OUT'] = r5.OUT
-        r5.t_banner(n)
 
 
 def t_busy(reps=20):

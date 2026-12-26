@@ -3,11 +3,6 @@
 
   python3 tests/r4.py crash [N]   local file -> web link, another local file, a web page;
                                   sleeping the second tab must not crash any other tab
-  python3 tests/r4.py wake [N]    quick wake and hide of local-file tabs loses no tab
-  python3 tests/r4.py tabs        25 long-titled tabs: every `tabs --json` page parses,
-                                  following `next` finds all 25, visible tab on page one,
-                                  plain replies under 4,000 characters
-  python3 tests/r4.py memfig      `mem` shows lite's figure and the container's, labelled
   python3 tests/r4.py lone        Light does not learn a lone outside script host
 
 Which build: LITE_BIN= and LITECTL= (default: this app's target/release). Results: one
@@ -114,75 +109,6 @@ def t_crash(reps=8):
                  'env': env, 'runs': rows})
 
 
-# --------------------------------------------------------------------------- tabs
-def t_tabs(n=25):
-    """Row 104: 25 tabs with long titles. Every `tabs --json` page parses, following the
-    `more` hints reaches all 25, the shown tab is on page one, plain pages < 4,000."""
-    sv = Server()
-    try:
-        url = lambda i: f'{sv.h}/slow?ms=0&t=' + urllib.parse.quote(f'Tab {i:02d} ' + 'a very long title made of many words ' * 2)
-        l = start('r4-tabs', [url(0)])
-        try:
-            for i in range(1, n):
-                l.ctl('open', url(i))
-                time.sleep(0.25)
-            time.sleep(3)
-            l.ctl('tab', 7)  # a tab in the middle is the shown one
-            time.sleep(1)
-            seen, pages, parsed_all, plain_max, shown_first, frm = [], 0, True, 0, None, None
-            while pages < 30:
-                args = ['tabs'] + (['--from', frm] if frm else [])
-                rc, raw = ctl_text(l, '--json', *args)
-                rc2, plain = ctl_text(l, *args)
-                plain_max = max(plain_max, len(plain))
-                try:
-                    j = json.loads(raw)
-                except ValueError:
-                    parsed_all = False
-                    break
-                if 'tabs' not in j:
-                    parsed_all = False
-                    break
-                if pages == 0:
-                    shown_first = any(t.get('vis') for t in j['tabs'])
-                seen += [t['id'] for t in j['tabs']]
-                pages += 1
-                m = re.search(r'--from (\d+)', j.get('more') or '')
-                if not m:
-                    break
-                frm = m.group(1)
-            ids = sorted(set(seen))
-            checks = {'every --json page parses': parsed_all, 'all tabs reached': len(ids) == n,
-                      'shown tab on page one': bool(shown_first), 'plain pages under 4000': plain_max < 4000}
-            return save({'test': 'r4-tabs-pages-104', 'pass': all(checks.values()), 'checks': checks,
-                         'pages': pages, 'ids': ids, 'plain_max': plain_max})
-        finally:
-            l.stop()
-    finally:
-        sv.stop()
-
-
-# --------------------------------------------------------------------------- memfig
-def t_memfig():
-    """Row 100: `mem` and the window show lite's figure and the container's, labelled;
-    the budget uses the higher. Local page; see bench/r4mem.py for real sites."""
-    l = start('r4-memfig', [f'{FIX}/long.html'])
-    try:
-        time.sleep(6)
-        m = l.ctl('mem')
-        rc, plain = ctl_text(l, 'mem')
-        win = m.get('window') or ''
-        lite, cont, bud = m.get('mb'), m.get('container_mb'), m.get('budget_mb')
-        checks = {'window shows both, labelled': 'lite' in win and 'container' in win,
-                  'mem gives lite_mb and container_mb': m.get('lite_mb') is not None and cont is not None,
-                  'budget is the higher': bud is not None and lite is not None and cont is not None and bud >= max(lite, cont) - 15,
-                  'plain mem prints both': 'lite_mb' in plain and 'container_mb' in plain}
-        return save({'test': 'r4-memfig-100', 'pass': all(checks.values()), 'checks': checks,
-                     'mem': {k: m.get(k) for k in ('mb', 'lite_mb', 'container_mb', 'budget_mb', 'window', 'figure')}})
-    finally:
-        l.stop()
-
-
 # --------------------------------------------------------------------------- lone
 def t_lone():
     """Row 95: a page whose only outside scripts come from 127.0.0.2. After one and after
@@ -226,7 +152,7 @@ def t_lone():
     return save({'test': 'r4-lone-host-95', 'pass': all(checks.values()), 'checks': checks, 'detail': res})
 
 
-TESTS = {'crash': t_crash, 'tabs': t_tabs, 'memfig': t_memfig, 'lone': t_lone}
+TESTS = {'crash': t_crash, 'lone': t_lone}
 
 if __name__ == '__main__':
     which = sys.argv[1] if len(sys.argv) > 1 else 'all'

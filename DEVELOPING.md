@@ -8,11 +8,11 @@ settle), `src/agent.js` (snapshot, refs, actions, page index; isolated world),
 (socket), `src/bin/litectl.rs` (client and text output).
 Tests: `python3 tests/run.py part-a`, `part-b`, `a-d`..`a-f`, `b-f` (T4, `bench/t4.py`),
 `i23`. Results go to `bench/results.json`. Fixtures: `tests/fixtures/`.
-Safety tests: `python3 tests/r2.py close|post|popup|frames|marker|wait|all`,
-`python3 tests/r3.py memfig|home|ctrl|split|marks|light|dialog|reuse|all` (`R3_OUT=`), and
-`python3 tests/r4.py crash|tabs|memfig|lone` (`R4_OUT=`), and
-`python3 tests/r5.py map|freeze [N] [control]|tabs|mem|banner|renum|smart|read` (`R5_OUT=`), and
-`python3 tests/r6.py dialog|banner|busy|console|article|ioscroll|steps|dialogs|dismiss30 [N]` (`R6_OUT=`;
+Safety tests: `python3 tests/r2.py close|post|popup|marker|wait|all`,
+`python3 tests/r3.py home|split|marks|light|dialog|reuse|all` (`R3_OUT=`), and
+`python3 tests/r4.py crash|lone` (`R4_OUT=`), and
+`python3 tests/r5.py map|freeze [N] [control]|tabs|mem|renum|smart|read` (`R5_OUT=`), and
+`python3 tests/r6.py dialog|busy|console|article|ioscroll|steps|dialogs|dismiss30 [N]` (`R6_OUT=`;
 settings under test from the environment), and
 `python3 tests/r7.py reftab|stepsq|console|dialogtab|closerace|newtab|login [N]` (`R7_OUT=`), and
 `python3 tests/r9.py shield|waits|leftovers|loginport|daily|ai [N]` (`R9_OUT=`; round 9; fixtures

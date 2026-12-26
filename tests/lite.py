@@ -54,7 +54,8 @@ class Lite:
         self.rt = os.path.join(RUN, f'rt-{name}')
         os.makedirs(self.rt, exist_ok=True)
         self.profile = profile or os.path.join(RUN, f'profile-{name}-{int(time.time())}')
-        e = dict(os.environ, LITE_UNIT=self.unit, LITE_RUNTIME_DIR=self.rt, LITE_PROFILE=self.profile)
+        # The fixtures are local files, which lite refuses unless told otherwise.
+        e = dict(os.environ, LITE_ALLOW_FILE='on', LITE_UNIT=self.unit, LITE_RUNTIME_DIR=self.rt, LITE_PROFILE=self.profile)
         if gpu == 'off':
             e['LITE_GPU'] = 'off'
         e.update(env or {})
@@ -80,6 +81,8 @@ class Lite:
             capture_output=True, text=True).stdout.strip()
 
     def ctl(self, cmd, *args, timeout=70):
+        if cmd == 'tabs' and '--long' not in args:
+            args += ('--long',)  # the tests read each tab's address and marks
         s = socket.socket(socket.AF_UNIX)
         s.settimeout(timeout)
         s.connect(self.sock)

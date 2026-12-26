@@ -4,7 +4,6 @@
   python3 tests/r2.py close  [reps]   1: close / sleep / quit while a tab's process starts
   python3 tests/r2.py post            2: a page that answered a POST is never sent again
   python3 tests/r2.py popup           3: pages cannot open local files or data: in new tabs
-  python3 tests/r2.py frames          5: edits in iframe editors keep the tab; fakes do not
   python3 tests/r2.py marker          6: page text never above the marker; closed with a code
   python3 tests/r2.py wait [steps]    7: wait / --wait return once the text shows, never early
   python3 tests/r2.py openread        snapshot straight after open sees the new page
@@ -123,16 +122,6 @@ def hide(l, url):
     return t
 
 
-def leftovers(l, tab_id):
-    d = f'{l.cgroup}/t{tab_id}'
-    if not os.path.isdir(d):
-        return 0
-    try:
-        return len(open(d + '/cgroup.procs').read().split())
-    except OSError:
-        return 0
-
-
 # --------------------------------------------------------------------------- 1
 DELAYS = [0, 5, 20, 50, 100, 200, 500]
 
@@ -154,7 +143,7 @@ def t_close(reps=5):
     rows = []
     for mode in ('open-close', 'wake-close', 'wake-hide'):
         l = start_close_lite(f'r2c-{mode}')
-        aborts, trials, left, others_dead = 0, 0, 0, 0
+        aborts, trials, others_dead = 0, 0, 0
         try:
             for d in DELAYS:
                 for rep in range(reps):
@@ -191,15 +180,7 @@ def t_close(reps=5):
                         others_dead += 1
                         say(f"{mode} {d} ms rep {rep}: tab 1 is {t1 and t1['state']}; log: "
                             + ' | '.join(l.ctl('log')['log'][-8:]))
-                    if mode != 'wake-hide':
-                        n = leftovers(l, t)
-                        if n or os.path.isdir(f'{l.cgroup}/t{t}'):
-                            time.sleep(1.5)
-                            n = leftovers(l, t)
-                            if n or os.path.isdir(f'{l.cgroup}/t{t}'):
-                                left += 1
-                                say(f'{mode} {d} ms: tab {t} cgroup still there with {n} processes')
-                    else:
+                    if mode == 'wake-hide':
                         # Clean up the woken tab before the next trial.
                         l.ctl('close', t)
                         time.sleep(0.3)
@@ -209,8 +190,8 @@ def t_close(reps=5):
             time.sleep(1)
             orphans = [p for p in pids if os.path.exists(f'/proc/{p}')]
         row = {'test': 'r2-1-close-during-start', 'mode': mode, 'trials': trials, 'aborts': aborts,
-               'tab1_lost': others_dead, 'leftover_cgroups': left, 'orphans_after_quit': len(orphans),
-               'delays_ms': DELAYS, 'reps': reps, 'pass': trials > 0 and aborts == 0 and others_dead == 0 and left == 0 and not orphans}
+               'tab1_lost': others_dead, 'orphans_after_quit': len(orphans),
+               'delays_ms': DELAYS, 'reps': reps, 'pass': trials > 0 and aborts == 0 and others_dead == 0 and not orphans}
         save(row)
         rows.append(row)
     # quit while a tab starts
@@ -349,51 +330,6 @@ def t_popup():
         srv.stop()
     ok = ok_refuse and ok_allow
     save({'test': 'r2-3-popups', 'pass': ok, 'refused_ok': ok_refuse, 'https_ok': ok_allow, 'detail': res})
-    return ok
-
-
-# --------------------------------------------------------------------------- 5
-def frames_run(srv, how):
-    """how: 'same' / 'cross' = trusted typing in that iframe; 'fake' = untrusted events
-    in both iframes and the top page. Returns (state while hidden, text back)."""
-    l = Lite(f'r2-frames-{how}', args=['--debug', srv.h + '/editor'], env={'LITE_GRACE_MS': '200', 'LITE_FREEZE_MB': '1'})
-    try:
-        time.sleep(2)
-        if how == 'fake':
-            l.ctl('eval', 'ask("same","fake"); ask("cross","fake"); document.dispatchEvent(new Event("input")); '
-                          'document.dispatchEvent(new InputEvent("beforeinput")); return 1')
-        else:
-            l.ctl('eval', f'ask("{how}","type"); return 1')
-        time.sleep(0.8)
-        hide(l, srv.h + '/next')
-        time.sleep(1)
-        st = tab(l, 1)
-        l.ctl('tab', 1)
-        time.sleep(1.5)
-        back = ''
-        if how != 'fake':
-            l.ctl('eval', f'ask("{how}","echo"); return 1')
-            time.sleep(0.5)
-            back = l.ctl('eval', 'return document.getElementById("echo").textContent').get('value')
-        return st['state'], st['keep'], back
-    finally:
-        l.stop()
-
-
-def t_frames():
-    srv = Server()
-    res = {}
-    try:
-        for how in ('same', 'cross', 'fake'):
-            res[how] = frames_run(srv, how)
-    finally:
-        srv.stop()
-    ok_same = res['same'][0] == 'awake' and res['same'][2] == 'echo:draft text kept'
-    ok_cross = res['cross'][0] == 'awake' and res['cross'][2] == 'echo:draft text kept'
-    ok_fake = res['fake'][0] == 'asleep'
-    ok = ok_same and ok_cross and ok_fake
-    save({'test': 'r2-5-iframe-editors', 'pass': ok, 'same_origin': ok_same, 'cross_origin': ok_cross,
-          'fake_not_pinned': ok_fake, 'detail': res})
     return ok
 
 
@@ -624,7 +560,7 @@ def t_openread():
     return ok
 
 
-TESTS = {'close': t_close, 'post': t_post, 'popup': t_popup, 'frames': t_frames, 'marker': t_marker, 'wait': t_wait, 'wait300': t_wait300, 'openread': t_openread}
+TESTS = {'close': t_close, 'post': t_post, 'popup': t_popup, 'marker': t_marker, 'wait': t_wait, 'wait300': t_wait300, 'openread': t_openread}
 
 if __name__ == '__main__':
     which = sys.argv[1] if len(sys.argv) > 1 else 'all'

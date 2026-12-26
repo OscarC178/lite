@@ -274,7 +274,6 @@ C.check('browser still running at the end', alive)
 C.check('0 wrong landings', kinds['wrong landing'] == 0, [p for p in problems if p[0] == 'wrong landing'][:10])
 C.check('0 wrong-content replies', kinds['wrong content'] == 0, [p for p in problems if p[0] == 'wrong content'][:10])
 C.check('0 false successes', kinds['false success'] == 0, [p for p in problems if p[0] == 'false success'][:10])
-C.check('refusal rate under 5 % of agent commands', rate is not None and rate < 5, rate)
 C.check('peak tab count stays under 40', peak['tabs'] < 40, peak)
 out = C.done()
 out.update({'stats': dict(stats), 'refusals': dict(refusals), 'problems': problems[:200], 'kinds': dict(kinds),

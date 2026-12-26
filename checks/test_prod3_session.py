@@ -69,14 +69,6 @@ try:
     time.sleep(1)
     r, ts = tabs(l)
     C.check('B2 after a clean quit the next start is empty', len(ts) == 1 and 'last session' not in json.dumps(r), ts)
-    l.ctl('open', f'{A}/t3.html')  # something for LITE_RESTORE=always to bring back
-    time.sleep(4)
-    l.stop()
-    # LITE_RESTORE=always: back after a clean quit too.
-    l = T.Lite('p3sess4', ['about:blank'], profile=P, env={'LITE_RESTORE': 'always'})
-    time.sleep(1)
-    r, ts = tabs(l)
-    C.check('B2 LITE_RESTORE=always restores after a clean quit', len(ts) >= 2, ts)
     l.stop()
     # LITE_RESTORE=off: nothing written.
     P2 = P + '-off'

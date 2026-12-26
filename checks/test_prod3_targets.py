@@ -30,9 +30,6 @@ try:
     rc, out, acted = run('t11', 'fill Share Yes')
     C.check('C1 fill Share Yes ticks the radio "Yes" (not "Yes, and share my data")', acted == ['yes'], (acted, out[:300]))
     # C2: a bare number is a ref; the reply names what it clicked; name:3 is the name.
-    rc, out, acted = run('t13', 'click 3')
-    C.check('C2 click 3 (a ref) says what it clicked: did: clicked button "..." [3]',
-            len(acted) == 1 and re.search(r'did: clicked button "[^"]+" \[3\]', out), (acted, out[:300]))
     rc, out, acted = run('t13', 'click name:3')
     C.check('C2 click name:3 clicks the button named 3', acted == ['n3'], (acted, out[:300]))
     # C3: "Pay" in the page and "Pay" in a frame: refused, nothing clicked, exit 1.

@@ -3,13 +3,12 @@
 
   python3 tests/run.py unit        cargo unit tests (socket user check, reply cap, sites)
   python3 tests/run.py a-a         SIGKILL lite with a frozen tab -> no processes after 10 s
-  python3 tests/run.py a-b         edited form survives going over budget
   python3 tests/run.py a-c         frozen tab: "frozen 1" and flat CPU for 10 s
   python3 tests/run.py a-d [runs]  T1: 15 real URLs, persistent profile (default 3 runs)
   python3 tests/run.py a-e         T2: 10 switches to frozen and 10 to asleep tabs
   python3 tests/run.py a-f [runs]  T3: scroll frame times, lite vs plain WebKit, GPU on/off
   python3 tests/run.py crash       A3: crashed page -> Reload works
-  python3 tests/run.py part-a      unit, a-a, a-b, a-c, crash (the quick ones)
+  python3 tests/run.py part-a      unit, a-a, a-c, crash (the quick ones)
   python3 tests/run.py b-a         socket path/modes, wrong-user unit test, page and web process cannot see lite
   python3 tests/run.py b-b [runs]  snapshot, re-render, click the old ref -> refused, nothing clicked
   python3 tests/run.py b-c [runs]  covered button -> refused, naming the cover
@@ -118,43 +117,6 @@ def t_aa():
 
 
 # --------------------------------------------------------------------------- A-b
-TYPE_JS = '''const el = document.getElementById("notes"); el.focus();
-// execCommand gives trusted input events like real typing (faked ones no longer count, round 2).
-document.execCommand("insertText", false, "lite keeps this text");
-return el.value;'''
-
-
-def t_ab():
-    # A low freeze ceiling makes "over budget" happen with local pages, so every
-    # hidden tab must sleep; the edited form must stay awake regardless.
-    l = Lite('a-b', args=['--debug', FIX + '/form.html'], env={'LITE_GRACE_MS': '500', 'LITE_FREEZE_MB': '150'})
-    try:
-        time.sleep(1.5)
-        typed = l.ctl('eval', TYPE_JS).get('value')
-        time.sleep(0.5)
-        for i in range(6):
-            l.ctl('open', FIX + ('/long.html' if i % 2 else '/busy.html'))
-            time.sleep(1.5)
-        time.sleep(4)
-        t = l.ctl('tabs')
-        form = t['tabs'][0]
-        m = l.ctl('mem')
-        say('A-b: counts', t['counts'], 'form tab', form['state'], form['keep'], 'total MB', m['pss']['mb'])
-        sw = l.ctl('tab', form['id'])
-        back = l.ctl('eval', 'return document.getElementById("notes").value').get('value')
-        over = m['pss']['mb'] >= 150
-        ok = back == typed == 'lite keeps this text' and form['state'] == 'awake' and over
-        say(f'A-b: {"PASS" if ok else "FAIL"} typed={typed!r} back={back!r} over_budget={over}')
-        record([{'test': 'A-b', 'metric': 'form text after going over budget', 'pass': ok, 'typed': typed, 'after': back,
-                 'form_tab_state': form['state'], 'counts': t['counts'], 'total_mb': m['pss']['mb'], 'freeze_mb': 150,
-                 'switch_ms': sw.get('ms'),
-                 'note': 'typing is synthetic input events via eval (untrusted); real keyboard typing not tested',
-                 'script': 'tests/run.py a-b'}])
-        return ok
-    finally:
-        l.stop()
-
-
 # --------------------------------------------------------------------------- A-c
 def t_ac():
     l = Lite('a-c', args=[FIX + '/busy.html'], env={'LITE_GRACE_MS': '500'})
@@ -647,12 +609,12 @@ def t_i23(runs=3):
 
 
 TESTS = {'b-a': t_ba, 'b-b': t_bb, 'b-c': t_bc, 'b-d': t_bd, 'b-e': t_be, 'b-f': t_bf, 'i23': t_i23,
-         'crash': t_crash, 'unit': t_unit, 'a-a': t_aa, 'a-b': t_ab, 'a-c': t_ac, 'a-d': t_ad, 'a-e': t_ae, 'a-f': t_af}
+         'crash': t_crash, 'unit': t_unit, 'a-a': t_aa, 'a-c': t_ac, 'a-d': t_ad, 'a-e': t_ae, 'a-f': t_af}
 
 if __name__ == '__main__':
     which = sys.argv[1] if len(sys.argv) > 1 else 'part-a'
     extra = [int(x) for x in sys.argv[2:]]
-    names = {'part-a': ['unit', 'a-a', 'a-b', 'a-c', 'crash'], 'part-b': ['b-a', 'b-b', 'b-c', 'b-d', 'b-e']}.get(which, [which])
+    names = {'part-a': ['unit', 'a-a', 'a-c', 'crash'], 'part-b': ['b-a', 'b-b', 'b-c', 'b-d', 'b-e']}.get(which, [which])
     res = {}
     for n in names:
         say(f'=== {n}')

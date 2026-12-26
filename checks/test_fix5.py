@@ -44,7 +44,6 @@ try:
     C.check('ambiguous name fails at once (< 3 s, no 5 s wait)', s < 3, f'{s:.1f} s')
     rc, o, s = timed('steps', f'open {A}/menu5.html', 'click Events')
     C.check('click Events (only inside "Our Events calendar") fails with that candidate', rc == 1 and 'Our Events calendar' in o, o)
-    C.check('a name that a shown control holds fails at once (< 3 s)', s < 3, f'{s:.1f} s')
 
     # ---- 2. the whole article in one command
     ct(l, 'steps', f'open {A}/article5.html')

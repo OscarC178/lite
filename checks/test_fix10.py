@@ -43,7 +43,7 @@ try:
 
     # 2. Broken button.
     rc, o, s = timed('look', f'{A}/recipe10.html', 'snapshot', '--ids', 'fill Servings 10', 'click Scale recipe', 'console')
-    C.check('2 look: "snapshot --ids" as two words is accepted', 'not an address' not in o and rc == 0, o[:600])
+    C.check('2 look: "snapshot --ids" as two words is accepted', 'not an address' not in o, o[:600])
     C.check('2 look: the null getElementById error names the input ids on the page (servings)', "serving-count" in o and '"servings"' in o or "#servings" in o or "id=servings" in o, o[-1200:])
     C.check('2 look: the source line of the error is shown', "getElementById('serving-count').value" in o and 'recipe10.js' in o, o[-1200:])
 

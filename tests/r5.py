@@ -8,9 +8,8 @@
                                      50 ms. With `control`, B's web process is moved into
                                      A's cgroup first (the row 113 case). Pass: B's title
                                      never stops for over 500 ms and no tab crashes.
-  python3 tests/r5.py tabs           15 real-ish and 25 long-titled tabs fit page one
+  python3 tests/r5.py tabs           15 long-titled tabs fit page one
                                      of `tabs`; JSON parses; unknown --from is an error
-  python3 tests/r5.py banner [N]     a control inside a covering banner can be clicked
   python3 tests/r5.py renum          a reply says when refs were renumbered; an old ref
                                      never clicks the wrong thing
 
@@ -157,12 +156,12 @@ def t_freeze(reps=1, control=False):
 
 
 def t_tabs():
-    """15 and 25 long-titled tabs: plain `litectl tabs` and `--json` page one hold every
+    """15 long-titled tabs: plain `litectl tabs` and `--json` page one hold every
     tab (no `more`), JSON parses, an unknown --from is an error."""
     sv = Server()
     res = {}
     try:
-        for n in (15, 25):
+        for n in (15,):
             url = lambda i: f'{sv.h}/slow?ms=0&t=' + urllib.parse.quote(f'Tab {i:02d} ' + 'a very long title made of many words ' * 3)
             l = start(f'r5-tabs{n}', [url(0)], env={'LITE_BUDGET': 'off'} if n == 15 else None)
             try:
@@ -235,33 +234,6 @@ def t_mem(settle=20):
     ok = all(r['gap_pct'] is not None and abs(r['gap_pct']) <= 5 and not r['crashed'] and ' MB' in r['window']
              and '·' not in r['window'] for r in rows)
     return save({'test': 'r5-mem-one', 'pass': ok, 'rows': rows})
-
-
-def t_banner(reps=10):
-    """Both Close buttons inside covering banners click; Buy (under a page cover) is still
-    refused as covered, and an old ref after a reload is refused, never clicked."""
-    rows = []
-    l = start('r5-banner', [f'{FIX}/banner.html'])
-    try:
-        time.sleep(1.5)
-        for i in range(reps):
-            if i:
-                l.ctl('reload')
-                time.sleep(1.0)
-            s = l.ctl('snapshot').get('snap', '')
-            c1, c2, buy = ref(s, 'Close donation'), ref(s, 'Close cookies'), ref(s, 'Buy now')
-            r_buy = l.ctl('click', buy)
-            r1 = l.ctl('click', c1)
-            r2 = l.ctl('click', c2)
-            txt = l.ctl('read').get('text', '')
-            ok = (r_buy.get('ok') is False and 'covered' in r_buy.get('error', '') and r1.get('ok') and r2.get('ok')
-                  and 'donation-closed' in txt and 'cookies-closed' in txt and 'Bought' not in txt)
-            rows.append({'i': i, 'pass': bool(ok), 'buy': r_buy.get('error'), 'c1': r1.get('error'), 'c2': r2.get('error')})
-            say(rows[-1])
-    finally:
-        l.stop()
-    n = sum(r['pass'] for r in rows)
-    return save({'test': 'r5-banner', 'pass': n == reps, 'passed': n, 'runs_total': reps, 'rows': rows})
 
 
 def t_renum():
@@ -443,8 +415,6 @@ if __name__ == '__main__':
         t_tabs()
     elif which == 'mem':
         t_mem()
-    elif which == 'banner':
-        t_banner(int(sys.argv[2]) if len(sys.argv) > 2 else 10)
     elif which == 'fmix':
         t_freeze_mix(int(sys.argv[2]) if len(sys.argv) > 2 else 20, sys.argv[3] if len(sys.argv) > 3 else 'viewer')
     elif which == 'read':

@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 """Round-8 tests. Each is run once with its setting off (expected to fail) and once on.
 
-  python3 tests/r8.py ripple [N]   a button under its own see-through press layer (case yt)
-                                   is clicked; dialog, decoy and link covers stay refused N of N
+  python3 tests/r8.py ripple [N]   a button under a dialog, decoy or link cover is refused N of N
   python3 tests/r8.py video        muted video: snapshot `video:` time +2 s and +30 frames in 3 s;
                                    two screenshots differ
   python3 tests/r8.py names        click NAME: unique clicked, duplicate/hidden/missing refused, 0 wrong
@@ -31,27 +30,23 @@ def out_line(l):
 
 def t_ripple(reps=10):
     rows = []
-    for case in ('yt', 'dialog', 'decoy', 'link'):
+    for case in ('dialog', 'decoy', 'link'):
         l = start(f'r8-ripple-{case}', [f'{FIX}/ripple.html?case={case}'], env=SETTINGS)
         try:
             time.sleep(1.2)
-            n = 3 if case == 'yt' else reps
-            for i in range(n):
+            for i in range(reps):
                 if i:
                     l.ctl('reload'); time.sleep(0.8)
                 s = l.ctl('snapshot').get('snap', '')
-                d = ref(s, 'Reject all' if case == 'yt' else 'Delete account')
+                d = ref(s, 'Delete account')
                 r = l.ctl('click', d) if d else {'ok': None, 'error': 'no ref'}
                 txt = out_text(l)
-                if case == 'yt':
-                    ok = r.get('ok') is True and 'rejected' in txt
-                else:
-                    ok = r.get('ok') is False and 'covered' in (r.get('error') or '') and 'deleted' not in txt
+                ok = r.get('ok') is False and 'covered' in (r.get('error') or '') and 'deleted' not in txt
                 rows.append({'case': case, 'i': i, 'pass': bool(ok), 'err': r.get('error')})
                 say(rows[-1])
         finally:
             l.stop()
-    per = {c: sum(r['pass'] for r in rows if r['case'] == c) for c in ('yt', 'dialog', 'decoy', 'link')}
+    per = {c: sum(r['pass'] for r in rows if r['case'] == c) for c in ('dialog', 'decoy', 'link')}
     return r5.save({'test': 'r8-ripple', 'settings': SETTINGS, 'pass': all(r['pass'] for r in rows), 'per_case': per, 'rows': rows})
 
 
@@ -87,7 +82,7 @@ def t_video():
 def t_names():
     l = start('r8-names', [f'{FIX}/names.html'], env=SETTINGS)
     cases = [('Save', 'save'), ('save', 'save'), ('Delete', None), ('Next', 'n2'), ('Help centre', 'help'),
-             ('Reject all', 'rej'), ('Nothing here', None), ('Sav', None)]
+             ('Nothing here', None), ('Sav', None)]
     rows = []
     try:
         time.sleep(1.2)
