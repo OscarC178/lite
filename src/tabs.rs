@@ -2240,6 +2240,16 @@ impl App {
                 }
                 LoadEvent::Committed => {
                     let u = v.uri().map(|s| s.to_string()).unwrap_or_default();
+                    // Mac checks (QA of 26 December): the start tab's own about:blank can
+                    // commit after `go` has asked this tab for a web address (a cold web
+                    // process). Taken as the asked-for page arriving, it cleared go_wait and
+                    // the tab's address, and the first read was answered with a blank page.
+                    // A blank commit while a web address is awaited, with no failure
+                    // recorded, is the old load: not this one.
+                    if cfg!(target_os = "macos") && (u.is_empty() || u.starts_with("about:"))
+                        && a.with(id, |t| t.go_fail.is_none() && t.go_wait.as_ref().map(|(_, w)| !w.starts_with("about:")).unwrap_or(false)).unwrap_or(false) {
+                        return;
+                    }
                     // prod6: a person's click or key in an agent session's tab led here.
                     a.with(id, |t| if t.owner.is_some() && t.person_input.map(|i| i.elapsed() < Duration::from_secs(3)).unwrap_or(false) {
                         t.foreign_nav = Some("a person (in the page)".into());

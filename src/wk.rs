@@ -2299,7 +2299,7 @@ pub fn end_webkit_helpers() {
     if !later.is_empty() {
         // Checked again by name before the signal: the number may belong to another by then.
         let sh = format!(
-            "sleep 5; for p in {}; do case \"$(ps -o comm= -p $p 2>/dev/null)\" in *com.apple.WebKit.*) kill -9 $p;; esac; done",
+            "sleep 5; for p in {}; do case \"$(ps -o comm= -p $p 2>/dev/null)\" in *com.apple.WebKit*) kill -9 $p;; esac; done",
             later.join(" ")
         );
         let _ = std::process::Command::new("/bin/sh")
