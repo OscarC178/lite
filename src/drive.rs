@@ -1014,6 +1014,15 @@ impl App {
                     _ => send(json!({"ok":false,"error":"no field info"})),
                 });
             }
+            // Which control brings out a field that is on the page but not shown (litectl
+            // asks when a fill finds no shown field).
+            "hiddenfield" => {
+                let Some(v) = self.view_of(id) else { return send(self.gone(id)) };
+                self.js(&v, format!("return window.__lite && window.__lite.hiddenField ? window.__lite.hiddenField({}) : null", js_str(&args.join(" "))), move |res| match res {
+                    Ok(Value::Object(o)) => send(Value::Object(o)),
+                    _ => send(json!({"ok":false,"error":"no hidden field"})),
+                });
+            }
             "snapshot" => {
                 let from = flag_num(&args, "--from").unwrap_or(1);
                 // fix2 (gap A): --ids adds each control's id to its line.

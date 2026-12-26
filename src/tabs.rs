@@ -4812,7 +4812,7 @@ impl App {
             if !free {
                 let st = self.with(n, |t| (t.state == State::Awake && t.view.is_some(), held_by_other(t, r.client.as_deref())));
                 let shown = self.current.get() == Some(n);
-                let hidden_ok = matches!(r.cmd.as_str(), "snapshot" | "read" | "click" | "fill" | "press" | "console" | "net" | "wait" | "find" | "outline" | "look" | "upload" | "scripts" | "query" | "fieldinfo" | "go" | "settle")
+                let hidden_ok = matches!(r.cmd.as_str(), "snapshot" | "read" | "click" | "fill" | "press" | "console" | "net" | "wait" | "find" | "outline" | "look" | "upload" | "scripts" | "query" | "fieldinfo" | "hiddenfield" | "go" | "settle")
                     // prod6: a session's commands all act on its own tab, shown or not.
                     || (r.session.is_some());
                 // prod6 finishing (LITE_MODE_PINNED): `mode` acts on the tab its client
@@ -5300,7 +5300,7 @@ impl App {
             "back" => self.back_cmd(self.target_of(&r), r.reply.clone()),
             "press" if r.args.len() == 1 && r.args[0].eq_ignore_ascii_case("Alt+ArrowLeft") => self.back_cmd(self.target_of(&r), r.reply.clone()),
             // Part B: agent commands, in src/drive.rs.
-            "snapshot" | "read" | "click" | "fill" | "press" | "console" | "net" | "wait" | "find" | "outline" | "look" | "upload" | "scripts" | "query" | "fieldinfo" => {
+            "snapshot" | "read" | "click" | "fill" | "press" | "console" | "net" | "wait" | "find" | "outline" | "look" | "upload" | "scripts" | "query" | "fieldinfo" | "hiddenfield" => {
                 // prod8 (LITE_RELOAD_NOTE): a read of a page that loaded again after the
                 // last action replied (the page reloaded itself after `click Save`) says
                 // so, once; any other page command forgets the mark.

@@ -2632,6 +2632,55 @@
     }
     return { hits, near, hidden, loose, holds, risky, how, clash };
   };
+  // Several shown controls with one name that do the same thing: links to one address, or
+  // submit buttons that send the same form (or the same form drawn twice, as the search
+  // box on docs.python.org). Returns the one to press, or null when they differ or when
+  // what they do cannot be told (a plain script button). Of two copies of a form, the one
+  // that has been filled in is meant; if both have been, null.
+  const formKey = (f, b) => JSON.stringify([f.action, f.method, f.target, b.name, b.value, b.getAttribute('formaction'),
+    [...f.elements].filter((e) => e.name && !/^(submit|button|image|reset)$/.test(e.type)).map((e) => [e.name, e.type, e.type === 'hidden' ? e.value : ''])]);
+  const filledIn = (f) => [...f.elements].some((e) => (e.type === 'checkbox' || e.type === 'radio') ? e.checked !== e.defaultChecked
+    : e.tagName === 'SELECT' ? [...e.options].some((o) => o.selected !== o.defaultSelected && [...e.options].some((x) => x.defaultSelected))
+      : 'defaultValue' in e && e.type !== 'hidden' && e.value !== e.defaultValue);
+  const sameDeed = (hits) => {
+    const els = hits.map((h) => byRef(h.ref));
+    if (els.some((e) => !e || e.disabled || e.getAttribute('aria-disabled') === 'true')) return null;
+    const scripted = (e) => [...e.attributes].some((a) => a.name.startsWith('on'));
+    if (els.some(scripted)) return null;
+    if (els.every((e) => e.tagName === 'A' && /^https?:/.test(e.href || '') && !/^\s*#/.test(e.getAttribute('href')) && !e.getAttribute('role'))) {
+      return els.every((e) => e.href === els[0].href && e.target === els[0].target && e.download === els[0].download) ? { ref: hits[0].ref, nth: 'the first' } : null;
+    }
+    if (els.every((e) => /^(submit|image)$/.test(e.type || '') && e.form)) {
+      if (els.some((e) => formKey(e.form, e) !== formKey(els[0].form, els[0]))) return null;
+      const forms = [...new Set(els.map((e) => e.form))], used = forms.filter(filledIn);
+      if (used.length > 1) return null;
+      const i = used.length ? els.findIndex((e) => e.form === used[0]) : 0;
+      return { ref: hits[i].ref, nth: i ? `number ${i + 1}` : 'the first' };
+    }
+    return null;
+  };
+  // A field asked for by name or selector that the page has but does not show: its line,
+  // and the shown control that brings it out (openChain, else the nearest shown button or
+  // link before it, going outwards, whose name shares a word with the field's or that says
+  // it opens something). null when there is no such field.
+  lite.hiddenField = (q) => {
+    const css = /^css:/i.test(q) ? q.slice(4).trim() : null;
+    let list = [];
+    try { list = css ? [...document.querySelectorAll(css)] : [...document.querySelectorAll('input:not([type=hidden]),textarea,select,[contenteditable=true],[role=textbox],[role=searchbox],[role=combobox]')]; } catch (e) { return null; }
+    const label = (e) => clean(nameOf(e) || e.placeholder || e.title || e.name || '', 60);
+    const holds = (t, w) => (' ' + nameWords(t).join(' ') + ' ').includes(' ' + nameWords(w).join(' ') + ' ');
+    list = list.filter((e) => !shown(e) && (css || (nameWords(q).length && holds(label(e), q))));
+    for (const f of list.slice(0, 5)) {
+      const words = new Set(nameWords(label(f)).filter((w) => w.length > 2));
+      let op = openChain(f).find((o) => shown(o));
+      for (let h = f.parentElement, d = 0; !op && h && h !== document.body && d < 8; h = h.parentElement, d++) {
+        const near = [...h.querySelectorAll('button,a[href],summary,[role=button],[aria-expanded]')].slice(0, 60).filter((o) => shown(o) && !o.disabled);
+        op = near.find((o) => nameWords(nameOf(o) || '').some((w) => words.has(w))) || near.find((o) => o.hasAttribute('aria-expanded') || o.hasAttribute('aria-haspopup'));
+      }
+      if (op) return { ok: true, field: `${safeRole(f)} "${label(f)}"`, open: refOf(op), opener: `${safeRole(op)} "${clean(nameOf(op), 40)}"`, name: clean(nameOf(op), 40) };
+    }
+    return list.length ? { ok: true, field: `${safeRole(list[0])} "${label(list[0])}"` } : null;
+  };
   // fix2 (gap C): how alike two names are, 0..1: the better of letter-pair overlap
   // (typos, run-together words) and the share of the asked words found in the name.
   const nameWords = (s) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim().split(' ').filter(Boolean);
@@ -2869,15 +2918,17 @@
         return { ok: false, holds: true, error: `${hits.length + fh.length} controls have that name (${hits.length} on the page, ${fh.length} in frames); nothing was done`,
           next: 'litectl click REF (one of the refs below)', candidates: hits.slice(0, 4).map((x) => x.line).concat(fh.slice(0, 4)) };
       }
-      if (hits.length !== 1) {
+      const one = hits.length > 1 ? sameDeed(hits) : null;
+      if (hits.length !== 1 && !one) {
         // fix2 (gap C): `hidden:` lines name controls in a closed menu and what opens it.
         // r9u fix5: `holds` = a shown control holds the words, so litectl replies at once.
         return { ok: false, holds: holds || undefined, error: hits.length ? `${hits.length} controls ${loose ? 'match that name (symbols and case ignored)' : 'have that name'}; nothing was done` : 'no shown control has exactly that name; nothing was done',
           next: near.length ? 'litectl click REF (one of the refs below)' : hidden.length ? 'open the menu named below first (click its ref), then click the name' : 'litectl snapshot or litectl find TEXT',
           candidates: near.slice(0, 8).map((x) => x.line).concat(hidden) };
       }
-      n = hits[0].ref; doc = null; byName = true;
-      if (P3 && loose) asked = `(asked: ${clean(arg, 40)}; not an exact match, ${how})`;
+      n = one ? one.ref : hits[0].ref; doc = null; byName = true;
+      if (one) asked = `(${one.nth} of ${hits.length} with that name; they do the same thing)`;
+      else if (P3 && loose) asked = `(asked: ${clean(arg, 40)}; not an exact match, ${how})`;
     }
     if (n) {
       // prod4: a control found by its name now is not checked against old listings.

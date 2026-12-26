@@ -267,14 +267,6 @@ fn main() {
     } else {
         (cmd, args)
     };
-    let mut s = match UnixStream::connect(&sock) {
-        Ok(s) => s,
-        Err(e) => {
-            println!("{}", serde_json::json!({"ok":false,"error":format!("cannot reach lite at {}: {e}", sock.display()),"next":"start it with ./run.sh"}));
-            std::process::exit(1);
-        }
-    };
-    let _ = s.set_read_timeout(Some(Duration::from_secs(70)));
     let mut line = serde_json::json!({"cmd": cmd, "args": args});
     // prod6: single requests carry the session too (see ask).
     if let Some(sname) = std::env::var("LITE_SESSION").ok().map(|v| v.trim().to_string()).filter(|v| !v.is_empty()) {
@@ -283,11 +275,30 @@ fn main() {
     if ANY.with(|a| a.get()) {
         line["any"] = true.into();
     }
-    if writeln!(s, "{line}").is_err() {
-        std::process::exit(1);
-    }
-    let mut reply = String::new();
-    let _ = BufReader::new(&s).read_line(&mut reply);
+    // A command sent straight after the first `open` of a cold start meets a page that has
+    // not arrived: it waits up to 10 s, as a step does (`ask`). Nothing was done, so
+    // sending it again is safe.
+    let t_load = std::time::Instant::now();
+    let reply = loop {
+        let mut s = match UnixStream::connect(&sock) {
+            Ok(s) => s,
+            Err(e) => {
+                println!("{}", serde_json::json!({"ok":false,"error":format!("cannot reach lite at {}: {e}", sock.display()),"next":"start it with ./run.sh"}));
+                std::process::exit(1);
+            }
+        };
+        let _ = s.set_read_timeout(Some(Duration::from_secs(70)));
+        if writeln!(s, "{line}").is_err() {
+            std::process::exit(1);
+        }
+        let mut reply = String::new();
+        let _ = BufReader::new(&s).read_line(&mut reply);
+        let waiting = serde_json::from_str::<serde_json::Value>(reply.trim()).ok().map(|v| v["error"].as_str().map(|e| e.contains("is still loading its page")).unwrap_or(false)).unwrap_or(false);
+        if !waiting || t_load.elapsed() > Duration::from_secs(10) {
+            break reply;
+        }
+        std::thread::sleep(Duration::from_millis(150));
+    };
     let reply = reply.trim();
     let parsed = serde_json::from_str::<serde_json::Value>(reply);
     let ok = parsed.as_ref().map(|v| v["ok"] == true).unwrap_or(false);
@@ -1979,6 +1990,7 @@ fn fill_by_name(sock: &PathBuf, rest: &str) -> Result<(Vec<String>, String), ser
                 o.insert("ok".into(), false.into());
                 o.insert("error".into(), "no shown element matches that selector; nothing was done".into());
                 o.insert("next".into(), "litectl query 'SELECTOR' (to see what it matches)".into());
+                hidden_field(sock, &format!("css:{sel}"), &mut o);
                 Err(o)
             }
         };
@@ -2102,7 +2114,33 @@ fn fill_by_name(sock: &PathBuf, rest: &str) -> Result<(Vec<String>, String), ser
     if fields.len() > 20 {
         shown.push(format!("... and {} more fields: litectl snapshot", fields.len() - 20));
     }
-    Err(refuse(format!("no shown field is labelled \"{}\"; nothing was done", if tries.len() == 1 { tries[0].0.clone() } else { name }), shown))
+    let asked = if tries.len() == 1 { tries[0].0.clone() } else { name };
+    let mut o = refuse(format!("no shown field is labelled \"{asked}\"; nothing was done"), shown);
+    // The words may be split either way (`fill Search Wikipedia Skerryvore`): longest first.
+    for (n, _) in &tries {
+        if hidden_field(sock, n, &mut o) {
+            break;
+        }
+    }
+    Err(o)
+}
+
+/// A fill found no shown field. If the page has it but hides it until a control is pressed
+/// (Wikipedia's search box), the reply's `error:` says it is hidden and `next:` names that
+/// control; the list of other fields is dropped. True when it was found.
+fn hidden_field(sock: &PathBuf, asked: &str, o: &mut serde_json::Map<String, serde_json::Value>) -> bool {
+    let Some(h) = ask(sock, "hiddenfield", &[asked.to_string()]).filter(|h| h.get("ok") == Some(&serde_json::Value::Bool(true))) else { return false };
+    let Some(r) = h.get("open").and_then(|r| r.as_u64()) else { return false };
+    o.insert("error".into(), "that field is on the page but hidden until a control is clicked; nothing was done".into());
+    // The control's name is page text: it goes in the page block, its ref on `next:`.
+    o.insert("next".into(), format!("litectl click {r} (named below), then the same fill again").into());
+    o.remove("fields");
+    for k in ["field", "opener"] {
+        if let Some(v) = h.get(k) {
+            o.insert(if k == "field" { "hidden_field".into() } else { "click_first".to_string() }, v.clone());
+        }
+    }
+    true
 }
 
 /// Do these fields all belong to forms that send the same name to the same address?
