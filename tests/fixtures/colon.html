@@ -1,0 +1,6 @@
+<!doctype html><meta charset=utf-8><title>Colon names</title><h1>Colon names</h1>
+<ul><li><label><input type=checkbox aria-label="Done: Buy rope" onchange="say('done '+this.checked)"> Buy rope</label></li></ul>
+<button onclick="say('clicked 10')">Slot: 10</button> <button onclick="say('clicked time')">10:30</button>
+<button onmouseover="say('hovered')">Menu: tools</button>
+<label>Region: <input id=r onkeydown="say('key '+event.key)"></label><p id=o></p>
+<script>function say(t){document.getElementById('o').textContent+=' | '+t}</script>

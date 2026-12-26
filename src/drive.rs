@@ -145,6 +145,13 @@ pub fn parse_ref(s: &str) -> Option<u32> {
     s.trim().trim_start_matches(['[', '@', 'e']).trim_end_matches(']').parse().ok()
 }
 
+/// Is this word a tab-qualified ref (`2:7`, `t2:[7]`)? Only when both sides are numbers:
+/// a control's name with a colon in it (`Done: Buy rope`, `Region:`) is a name. The same
+/// rule as `is_ref` in litectl. Before, any colon made `click NAME` ask for a ref.
+pub fn is_tab_ref(s: &str) -> bool {
+    s.split_once(':').map(|(t, r)| t.trim_start_matches('t').parse::<u32>().is_ok() && parse_ref(r).is_some()).unwrap_or(false)
+}
+
 thread_local! {
     // prod3 (fault C3): the lines of frame controls that have the name of the `click NAME`
     // about to run (set just before it runs, taken by it).
@@ -724,7 +731,7 @@ impl App {
         let mut r = r;
         if r.cmd == "click" && crate::frames::has_frames(id) {
             let marked = r.args.iter().any(|a| a == "--frames-asked");
-            let by_name = r.args.first().map(|a| parse_ref(a).is_none() && !a.starts_with("--") && (!a.contains(':') || a.starts_with("name:"))).unwrap_or(false);
+            let by_name = r.args.first().map(|a| parse_ref(a).is_none() && !a.starts_with("--") && (!is_tab_ref(a) || a.starts_with("name:"))).unwrap_or(false);
             if by_name && !marked {
                 let name: String = r.args.iter().take_while(|a| !a.starts_with("--")).cloned().collect::<Vec<_>>().join(" ");
                 let name = name.strip_prefix("name:").unwrap_or(&name).trim().trim_matches('"').trim_matches('\'').to_string();
@@ -1315,7 +1322,7 @@ impl App {
                     }
                 }
                 let by_name = kind == "click"
-                    && args.first().map(|a| parse_ref(a).is_none() && !a.starts_with("--") && (!a.contains(':') || is_css(a) || (a.starts_with('"')))).unwrap_or(false);
+                    && args.first().map(|a| parse_ref(a).is_none() && !a.starts_with("--") && (!is_tab_ref(a) || is_css(a) || (a.starts_with('"')))).unwrap_or(false);
                 let name_arg = if by_name {
                     let t = args.iter().filter(|a| !a.starts_with("--")).cloned().collect::<Vec<_>>().join(" ");
                     let t = t.trim();
@@ -1795,6 +1802,13 @@ mod tests {
             assert_eq!(parse_ref(s), Some(12), "{s}");
         }
         assert_eq!(parse_ref("Enter"), None);
+        // a name with a colon is a name; only NUMBER:REF is a tab-qualified ref
+        for s in ["Done:", "Done: Buy rope", "Region:", "10:30", "name:Save", "a:b"] {
+            assert_eq!(is_tab_ref(s), s == "10:30", "{s}");
+        }
+        for s in ["2:7", "t2:[7]", "3:@e9"] {
+            assert!(is_tab_ref(s), "{s}");
+        }
         assert_eq!(parse_ref("--all"), None);
     }
     #[test]
