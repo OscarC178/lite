@@ -37,6 +37,13 @@ fn load_work_ms() -> u64 {
     std::env::var("LITE_LOAD_WORK_MS").ok().and_then(|v| v.parse().ok()).unwrap_or(700)
 }
 
+/// LITE_LOAD_CLOCK (on): a read's waits count from the page's load event. `off`: from the
+/// start of each wait, as before.
+fn load_clock() -> bool {
+    static Q: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *Q.get_or_init(|| crate::tabs::setting("LITE_LOAD_CLOCK", true))
+}
+
 fn read_cap_ms() -> u64 {
     static Q: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
     *Q.get_or_init(|| std::env::var("LITE_READ_CAP_MS").ok().and_then(|v| v.parse().ok()).unwrap_or(1000).clamp(300, 5000))
@@ -352,6 +359,11 @@ impl App {
             if on_blank && (not_started || late_start || want_web) && t0.elapsed() < Duration::from_secs(3) {
                 return again();
             }
+            let since_load = r.as_ref().ok().and_then(|x| x["sl"].as_i64()).filter(|s| *s >= 0 && load_clock()).map(|s| s as u64);
+            // An action's wait (min above 0) that ended on a page loaded since the action: that
+            // page is read like any newly opened one, not held to the action's longer rules.
+            let new_page = since_load.map(|s| (s as u128) < t0.elapsed().as_millis()).unwrap_or(false);
+            let free = min.is_zero() || new_page;
             let quiet = match &r {
                 Ok(Value::Null) => u64::MAX,
                 Ok(x) => x["ms"].as_u64().unwrap_or(0),
@@ -370,14 +382,14 @@ impl App {
             // Idea 1: after a settled smart action on this same document, a snapshot or
             // read needs only 50 ms of quiet (the action's causes are already followed).
             let quiet_want = match &r {
-                Ok(x) if quiet_want == quiet_ms() && min.is_zero()
+                Ok(x) if quiet_want == quiet_ms() && free
                     && x["doc"].as_str().is_some()
                     && a.with(id, |t| t.smart_doc.as_deref() == x["doc"].as_str()).unwrap_or(false)
                     && x["pt"].as_u64().unwrap_or(0) == 0 && x["pn"].as_u64().unwrap_or(0) == 0 => quiet_want.min(still_ms()),
                 // Speed round (LITE_LOAD_TRACK): a loaded page with nothing left running
                 // needs 150 ms of quiet, not 300 (50 ms missed controls on GitHub and the Met
                 // Office in 2 of 54 opens). With work left, the old rule holds.
-                Ok(x) if quiet_want == quiet_ms() && min.is_zero() && x["ready"] == "complete"
+                Ok(x) if quiet_want == quiet_ms() && free && x["ready"] == "complete"
                     && x["pt"].as_u64().unwrap_or(0) == 0 && x["pn"].as_u64().unwrap_or(0) == 0 => quiet_want.min(150),
                 _ => quiet_want,
             };
@@ -385,20 +397,31 @@ impl App {
             // still changes all the time (adverts, a ticking clock) will not go quiet: a
             // read waited out the whole 5 s cap, every time (BuzzFeed: outline 5.1 s).
             // Such a page gets 1 s, then the reply (marked busy, as at the 5 s cap).
-            let steady = min.is_zero() && (loading || r.as_ref().ok().map(|x| x["ready"] == "complete").unwrap_or(false))
-                && t0.elapsed() >= Duration::from_millis(read_cap_ms());
+            // The time counts from the page's own load event when there is one (`sl`), 700 ms:
+            // `look` waits twice (after loading, then before reading), and each wait used to
+            // give such a page a new second (BBC News Scotland: loaded at 0.7 s, read at 1.6 s).
+            let steady = free
+                && (since_load.map(|s| s >= load_work_ms().min(read_cap_ms())).unwrap_or(false)
+                    || ((loading || r.as_ref().ok().map(|x| x["ready"] == "complete").unwrap_or(false)) && t0.elapsed() >= Duration::from_millis(read_cap_ms())));
             // Evals 3 (LITE_LOAD_WORK_MS, default 700): a page whose list arrives by a
             // request and a short timer after loading was read while still empty (quiet for
             // 300 ms between the two). While work the page started is still counted as
             // pending, a read waits, up to 0.7 s in all.
-            let work = r.as_ref().ok().map(|x| x["pt"].as_u64().unwrap_or(0) + x["pn"].as_u64().unwrap_or(0) > 0).unwrap_or(false);
+            let (pt, pn) = r.as_ref().ok().map(|x| (x["pt"].as_u64().unwrap_or(0), x["pn"].as_u64().unwrap_or(0))).unwrap_or((0, 0));
+            // Dozens of timers at once are adverts and tracking (BBC News: over 300), not a
+            // list on its way: they do not hold a read. Requests still do.
+            let work = pn > 0 || (pt > 0 && (pt <= 40 || !load_clock()));
             // Only before the first action on this document (after one, the action's own
             // wait has followed its work, and stale counts made every read slow).
             let fresh = r.as_ref().ok().map(|x| x["ready"] == "complete" && a.with(id, |t| t.smart_doc.as_deref() != x["doc"].as_str()).unwrap_or(false)).unwrap_or(false);
-            if work && fresh && min.is_zero() && t0.elapsed() < Duration::from_millis(load_work_ms()) {
+            // At most 0.7 s of this wait, and no longer than 0.7 s after the load event (1.2 s
+            // while a request is open).
+            let work_left = t0.elapsed() < Duration::from_millis(load_work_ms())
+                && since_load.map(|s| s < load_work_ms() + if pn > 0 { 500 } else { 0 }).unwrap_or(true);
+            if work && fresh && free && work_left {
                 return again();
             }
-            if quiet >= quiet_want && t0.elapsed() >= min {
+            if quiet >= quiet_want && (new_page || t0.elapsed() >= min) {
                 if let Some(d) = slot2.borrow_mut().take() {
                     d(&a, t0.elapsed().as_millis() as u64, false)
                 }

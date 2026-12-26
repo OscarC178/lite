@@ -113,9 +113,16 @@
   // modal closing) kept the closed modal over the page. There, each one that has an end
   // is taken to it and its end event is sent, once it is 120 ms old.
   (() => {
-    const S0 = W.setInterval, done = new WeakSet(), seen = new WeakMap();
+    const S0 = W.setTimeout, done = new WeakSet(), seen = new WeakMap();
+    // Looked at every 60 ms only while there is something to end: in a page's first 5
+    // seconds, for 3 seconds after an action, and while an animation is running. Otherwise
+    // twice a second. This runs in every frame, and used to run at 60 ms for good.
+    let busyTill = 5000, some = false;
+    W.addEventListener(P + 'arm', () => { busyTill = performance.now() + 3000; if (slow) { slow = false; S0.call(W, tick, 60); } });
+    let slow = false;
     if (typeof document.getAnimations !== 'function' || 'CSSEND' === 'off') return;
-    S0.call(W, () => {
+    const look = () => {
+      some = false;
       if (document.visibilityState === 'visible') return;
       let list;
       try { list = document.getAnimations(); } catch (_) { return; }
@@ -127,6 +134,7 @@
         let end;
         try { end = a.effect && a.effect.getComputedTiming().endTime; } catch (_) { continue; }
         if (!isFinite(end)) continue;
+        some = true;
         // Not before it is 120 ms old: a page that steps its own states by frames (start,
         // then active) must be listening by the time the end comes.
         const t0 = seen.get(a), nowT = performance.now();
@@ -141,7 +149,16 @@
           else el.dispatchEvent(new AnimationEvent('animationend', { animationName: a.animationName, elapsedTime: (+end || 0) / 1000, bubbles: true }));
         } catch (_) {}
       }
-    }, 60);
+    };
+    // `turn` drops the slow timer an action has overtaken.
+    let turn = 0;
+    const tick = () => {
+      const me = ++turn;
+      look();
+      slow = !some && performance.now() > busyTill;
+      S0.call(W, () => { if (me === turn) tick(); }, slow ? 500 : 60);
+    };
+    S0.call(W, tick, 60);
   })();
   // Web test 29: a page the server drew whole (Nuxt, Next, a React or Vue root) shows its
   // buttons before its script has taken them over; a click made then does nothing and

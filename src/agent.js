@@ -157,7 +157,12 @@
       await new Promise((r) => setTimeout(r, 100));
     }
   };
-  lite.idle = () => ({ doc: lite.doc, href: location.href.split('#')[0], ms: Math.round(performance.now() - lastMut), ready: document.readyState, fade: fadeNow(), moving: movingNow(),
+  // Milliseconds since the page finished loading (-1: not yet). A read's waits count from
+  // here, so the second wait of one command does not start its time again from nothing.
+  const sinceLoad = () => {
+    try { const n = performance.getEntriesByType('navigation')[0]; const e = n && n.loadEventStart; return e > 0 ? Math.round(performance.now() - e) : -1; } catch (_) { return -1; }
+  };
+  lite.idle = () => ({ doc: lite.doc, href: location.href.split('#')[0], ms: Math.round(performance.now() - lastMut), ready: document.readyState, sl: sinceLoad(), fade: fadeNow(), moving: movingNow(),
     pt: Math.max(pendT, 0), pn: Math.max(pendN, 0), pf: Math.max(pendF, 0),
     blank: /^http/.test(location.protocol) && !!document.body && !document.querySelector('a[href],button,input,img,canvas,video,svg,iframe')
       && !document.body.innerText.trim() });
@@ -375,7 +380,10 @@
     if (t === 'INPUT') return el.type !== 'hidden';
     const r = el.getAttribute('role');
     if (r && ROLES.has(r)) return true;
-    if (el.isContentEditable && !(el.parentElement && el.parentElement.isContentEditable)) return true;
+    // The outermost editable element carries the attribute itself (or is the body of a page
+    // in design mode), so WebKit is asked only about those: asking it about every element
+    // took 470 of the 490 ms of a snapshot of Wikipedia's front page.
+    if ((el.hasAttribute('contenteditable') || (t === 'BODY' && document.designMode === 'on')) && el.isContentEditable && !(el.parentElement && el.parentElement.isContentEditable)) return true;
     if (el.hasAttribute('onclick')) return true;
     // Web test 10: a thing the page marks as one to drag is listed (litectl drag).
     if (t !== 'A' && (el.getAttribute('draggable') === 'true' || (el.classList && el.classList.contains('ui-draggable')))) return true;
@@ -447,9 +455,13 @@
   // undefined: not such an element. Else the drawn box of its contents, or null.
   const contentsBox = (el) => {
     try {
-      if (getComputedStyle(el).display !== 'contents') return undefined;
+      // The box first: asking for the style of an element inside a hidden part makes WebKit
+      // work it out from the top each time (half a second on Wikipedia's front page), and
+      // one that draws nothing and has no shadow root is hidden whatever its display is.
       const g = document.createRange(); g.selectNodeContents(el);
       const q = g.getBoundingClientRect();
+      if (!q.width && !q.height && !el.shadowRoot) return undefined;
+      if (getComputedStyle(el).display !== 'contents') return undefined;
       if (q.width >= 1 && q.height >= 1) return q;
       if (el.shadowRoot) for (const c of el.shadowRoot.children) { const z = c.getBoundingClientRect(); if (z.width >= 1 && z.height >= 1 && (!c.checkVisibility || c.checkVisibility({ visibilityProperty: true }))) return z; }
       return null;
@@ -2256,6 +2268,9 @@
       if (all.length > 3000) return outl;
       for (let i = 0; i < all.length && outl.length < 30; i++) {
         const e = all[i];
+        // Hidden elements first and cheaply (they are left out below anyway): their style
+        // is the slow part (see contentsBox), twice for every action.
+        if (!e.getClientRects().length) continue;
         for (const ps of ['::before', '::after']) {
           const c = getComputedStyle(e, ps).content;
           if (!c || c === 'none' || c === 'normal' || c[0] !== '"') continue;
