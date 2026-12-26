@@ -38,6 +38,7 @@ jobs:
         id: smoke
         run: cloud/mac/smoke.sh
       - name: window
+        if: ${{ !cancelled() }}
         run: brew install --quiet cliclick 2>&1 | tail -1; cloud/mac/window.sh
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
@@ -54,7 +55,7 @@ jobs:
           for n in recipes recipes2; do echo "--- $n lite.log"; tail -25 /tmp/evals/$n/lite-rt/lite.log || true; done
           exit $bad
       - name: bench
-        if: ${{ !cancelled() && steps.smoke.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.smoke.outcome != 'skipped' }}
         run: |
           # The median times of this commit; only printed here, not kept anywhere else.
           for n in 1 2; do

@@ -67,20 +67,28 @@ python3 -c 'import sys; sys.exit(open(sys.argv[1], "rb").read() != bytes(range(2
 yes $? "download: the file arrived whole" "$(L downloads; ls -l $D/dl)"
 L look $U/shot >/dev/null; rm -f $D/shot.png; L shot $D/shot.png
 out=$(python3 cloud/mac/pngtest.py $D/shot.png 2>&1); yes $? "shot: the picture is the page ($out)" ""
-L look $U/set >/dev/null; L quit >/dev/null
+L look $U/set >/dev/null
+first=$(webkit | grep -vxF "${before:-none}"); L quit >/dev/null
+# After quit the first lite's WebKit processes must go too (10 s). What stays is named,
+# and is not counted against the kill test below.
+for _ in $(seq 20); do
+  stale=""; for p in $first; do kill -0 "$p" 2>/dev/null && stale="$stale $p"; done
+  [ -z "$stale" ] && break; sleep 0.5
+done
+[ -z "$stale" ]; yes $? "nothing of WebKit's is left 10 s after quit ($(echo $first | wc -w | tr -d ' ') were running)" "$(ps -o pid,ppid,lstart,command -p $(echo $stale | tr ' ' ,) 2>&1 | cut -c1-220)"
 out=$(L look $U/get)
 case "$out" in *"kept=yes"*) yes 0 "a cookie outlives quit" ;; *) yes 1 "a cookie outlives quit" "$out" ;; esac
 # Killed: lite, its page, network and graphics processes must all go. The ones that were
 # there before this script started lite are not lite's.
 lite=$(cat "$LITE_RUNTIME_DIR/ui.pid" 2>/dev/null); kill -0 "$lite" 2>/dev/null; yes $? "lite runs before it is killed" "no process '$lite'"
-mine=$(webkit | grep -vxF "${before:-none}")
+mine=$(webkit | grep -vxF "${before:-none}" | grep -vxF "$(echo $stale | tr ' ' '\n')")
 [ -n "$lite" ] && kill -9 "$lite"
 for _ in $(seq 20); do
   left=""; for p in $lite $mine; do kill -0 "$p" 2>/dev/null && left="$left $p"; done
   [ -z "$left" ] && break; sleep 0.5
 done
 [ -n "$mine" ]; yes $? "WebKit's processes were found ($(echo $mine | wc -w | tr -d ' '))" "none"
-[ -z "$left" ]; yes $? "nothing is left running 10 s after kill -9 of lite" "$(ps -o pid,ppid,stat,command -p $(echo $left | tr ' ' ,) 2>&1 | cut -c1-200)"
+[ -z "$left" ]; yes $? "nothing is left running 10 s after kill -9 of lite" "$(ps -o pid,ppid,lstart,command -p $(echo $left | tr ' ' ,) 2>&1 | cut -c1-220); now $(date)"
 kill $srv
 L look about:blank >/dev/null; L quit
 sleep 1

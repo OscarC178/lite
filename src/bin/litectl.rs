@@ -1129,6 +1129,15 @@ fn parse_step(st: &str, allowed: &[&str]) -> Result<Step, String> {
             w.splice(..n, [joined]);
         }
     }
+    // Head-to-head: `press KEY css:.a .b` too (the selector was cut at its first space and
+    // the key went to the page, with no error).
+    if cmd == "press" && w.len() > 2 && w[1].len() > 4 && w[1][..4].eq_ignore_ascii_case("css:") {
+        let n = w.iter().position(|x| x.starts_with("--")).unwrap_or(w.len());
+        if n > 2 {
+            let joined = w[1..n].join(" ");
+            w.splice(1..n, [joined]);
+        }
+    }
     // prod5 (fault 7a, LITE_QUOTED_NAME): in a step list `click "7"` (a quoted number)
     // means the control named 7, as `litectl click '"7"'` does on its own; the quotes
     // were lost when the step was split into words, so it became the ref [7].
@@ -1817,6 +1826,22 @@ fn fill_by_name(sock: &PathBuf, rest: &str) -> Result<(Vec<String>, String), ser
             }
             (&body[..cut], body[cut..].trim_start())
         };
+        // Head-to-head: an unquoted selector with spaces (css:.list li.editing .edit Buy oat
+        // milk) ends where the page says it does: the longest run of words that is a
+        // selector with a shown match is the selector, and the rest is the text.
+        let (mut sel, mut text) = (sel.to_string(), text.to_string());
+        if !rest.starts_with("css\u{1}") {
+            let ws: Vec<&str> = text.split_whitespace().collect();
+            for k in (1..ws.len().min(8)).rev() {
+                let cand = format!("{sel} {}", ws[..k].join(" "));
+                if css_ref(sock, &cand).is_some() {
+                    text = ws[k..].join(" ");
+                    sel = cand;
+                    break;
+                }
+            }
+        }
+        let (sel, text) = (sel.as_str(), text.as_str());
         return match css_ref(sock, sel) {
             Some(r) => Ok((vec![r, text.trim().trim_matches('"').to_string()], format!("the first shown match of {sel}"))),
             None => {

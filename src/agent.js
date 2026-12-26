@@ -1399,30 +1399,57 @@
   // apply. hover sends the pointer events a mouse would, and makes the page's own :hover
   // rules apply to the element and what holds it: each readable rule with :hover is
   // copied once with [data-lite-hover] in its place, and that mark is set on them.
-  let hovered = [], hoverSheet = null;
+  let hovered = [];
   const unhover = () => { for (const e of hovered) { try { e.removeAttribute('data-lite-hover'); e.dispatchEvent(new MouseEvent('mouseleave', { view: window })); } catch (x) { /* gone */ } } hovered = []; };
-  const hoverRules = () => {
-    if (hoverSheet && hoverSheet.isConnected) return;
-    const out = [];
-    const walk = (rules, wrap) => {
+  // Web test 31: the page's rules are changed in place, so that the mark counts as the
+  // pointer (and, in a tab that is not drawn, as focus) wherever the rule stands: inside
+  // @layer, @media, a nested rule, or :not(). Copies in a sheet of lite's own missed rules
+  // in layers and could not undo :not(:hover). Sheets of another site cannot be read.
+  const pseudoSeen = new WeakMap();
+  const pseudoRules = () => {
+    let n = 0;
+    const walk = (rules) => {
       for (const r of rules) {
-        if (out.length > 2000) return;
-        if (r.cssRules && r.conditionText !== undefined) walk(r.cssRules, (t) => wrap(`@${r.constructor.name === 'CSSSupportsRule' ? 'supports' : 'media'} ${r.conditionText}{${t}}`));
-        else if (r.selectorText && r.selectorText.includes(':hover')) {
-          // Web test 30: a rule that holds while the pointer is NOT there (:not(:hover),
-          // which hides a slideshow's arrows) cannot be undone by a copy: the rule itself
-          // is made to take the mark as the pointer.
-          if (/:not\([^)]*:hover/.test(r.selectorText)) { try { r.selectorText = r.selectorText.replace(/:hover/g, ':is(:hover, [data-lite-hover])'); } catch (e) { /* kept as it is */ } }
-          else out.push(wrap(`${r.selectorText.replace(/:hover/g, '[data-lite-hover]')}{${r.style.cssText}}`));
+        if (++n > 30000) return;
+        const t = r.selectorText;
+        if (t && (t.includes(':hover') || t.includes(':focus')) && !t.includes('data-lite-')) {
+          try {
+            r.selectorText = t.replace(/:hover/g, ':is(:hover, [data-lite-hover])').replace(/:focus-within/g, ':is(:focus-within, [data-lite-fw])')
+              .replace(/:focus-visible/g, ':is(:focus-visible, [data-lite-focus])').replace(/:focus(?![-\w])/g, ':is(:focus, [data-lite-focus])');
+          } catch (e) { /* kept as it is */ }
         }
+        if (r.cssRules && r.cssRules.length) walk(r.cssRules);
       }
     };
-    for (const sh of document.styleSheets) { try { walk(sh.cssRules, (t) => t); } catch (e) { /* another site's sheet: not readable */ } }
-    hoverSheet = document.createElement('style');
-    hoverSheet.setAttribute('data-lite', 'hover');
-    hoverSheet.textContent = out.join('\n');
-    (document.head || document.documentElement).appendChild(hoverSheet);
+    for (const sh of document.styleSheets) {
+      let rules;
+      try { rules = sh.cssRules; } catch (e) { continue; }
+      if (pseudoSeen.get(sh) === rules.length) continue;
+      walk(rules);
+      pseudoSeen.set(sh, rules.length);
+    }
   };
+  const hoverRules = pseudoRules;
+  // ...and focus: in a tab that is not drawn :focus matches nothing, so a part that opens
+  // while it has focus (a collapse, a menu) stayed shut. The focused element carries
+  // the mark there, and what holds it the mark for :focus-within.
+  let focusMarked = [];
+  const syncFocus = () => {
+    try {
+      if (document.visibilityState === 'visible' && document.hasFocus()) { if (!focusMarked.length) return; }
+      let a = document.activeElement;
+      if (a === document.body || a === document.documentElement) a = null;
+      if (a && focusMarked[0] === a) return;
+      for (const e of focusMarked) { e.removeAttribute('data-lite-focus'); e.removeAttribute('data-lite-fw'); }
+      focusMarked = [];
+      if (!a || (document.visibilityState === 'visible' && document.hasFocus())) return;
+      pseudoRules();
+      a.setAttribute('data-lite-focus', '');
+      for (let e = a; e && e.nodeType === 1; e = e.parentElement) { e.setAttribute('data-lite-fw', ''); focusMarked.push(e); }
+    } catch (e) { /* no document */ }
+  };
+  addEventListener('focusin', syncFocus, true);
+  addEventListener('focusout', () => setTimeout(syncFocus, 0), true);
   const hoverAt = (el, x, y) => {
     unhover();
     hoverRules();
@@ -2003,6 +2030,20 @@
         const x = q.left + q.width / 2, y = q.top + q.height / 2;
         const h = at(x, y);
         if (h && (box.contains(h) || el.contains(h))) return { x, y };
+      }
+    }
+    // Web test 32: a button cut off by the edge of a row that cannot scroll, with a strip
+    // still in view, was refused as off screen. A person clicks the strip.
+    {
+      const vw = document.documentElement.clientWidth, vh = document.documentElement.clientHeight;
+      const l = Math.max(r.left, 0), t = Math.max(r.top, 0), rt = Math.min(r.right, vw), b = Math.min(r.bottom, vh);
+      if (rt - l >= 4 && b - t >= 4 && (rt - l < r.width || b - t < r.height)) {
+        for (const fx of [0.5, 0.25, 0.75]) {
+          const x = l + (rt - l) * fx, y = t + (b - t) / 2;
+          const h = at(x, y);
+          if (h && (box.contains(h) || el.contains(h))) return { x, y };
+          hit = hit || h;
+        }
       }
     }
     if (!hit) return { ok: false, error: `[${n}] is off screen and could not be scrolled into view`, next: 'litectl snapshot' };
@@ -2659,7 +2700,7 @@
   // same isolated world) does not take the page's trusted input events for the owner's.
   lite.act = (...a) => {
     if (P3) window.__liteAgentTyping = true;
-    try { return actInner(...a); } finally { window.__liteAgentTyping = false; }
+    try { return actInner(...a); } finally { window.__liteAgentTyping = false; syncFocus(); }
   };
   let lastResized = false;
   const actInner = (kind, n, arg, doc, w, fh) => {
@@ -2900,7 +2941,25 @@
           dark.push(e);
         }
       } catch (x) { /* none */ }
+      // Web test 31: a tooltip drawn by style alone (content on ::before or ::after, shown
+      // on hover) is not text of the page, so the reply saw no change. What those hold
+      // and show is read before and after the pointer arrives.
+      const pseudoShown = () => {
+        const out = [];
+        for (let e = el, k = 0; e && e.nodeType === 1 && k < 4; e = e.parentElement, k++) {
+          for (const ps of ['::before', '::after']) {
+            try {
+              const c = getComputedStyle(e, ps);
+              const m = /^"((?:[^"\\]|\\.)*)"$/.exec(c.content || '');
+              if (m && m[1].trim().length > 1 && c.display !== 'none' && c.visibility !== 'hidden' && +c.opacity > 0.05) out.push(m[1].replace(/\\(.)/g, '$1'));
+            } catch (x) { /* not styled */ }
+          }
+        }
+        return out;
+      };
+      const psBefore = pseudoShown();
       hoverAt(el, pt.x, pt.y);
+      lite._psNew = pseudoShown().filter((t) => !psBefore.includes(t));
       clipAt = 0;
       const lit = dark.filter((e) => shown(e)).map((e) => clean(e.textContent, 120)).filter(Boolean);
       if (lit.length) { r.shown_now = lit.slice(0, 10); lastResized = true; }
@@ -2910,6 +2969,8 @@
       lastResized = lastResized || !!r.resized;
       r.did = `pointer moved over ${safeRole(el)} "${pq(unhide(nameOf(el) || el.innerText || ''), 40)}" [${n}] (it stays there until the next hover or a click elsewhere)`;
       // Web test 19: a title= is the browser's own tooltip, which a tab that is not drawn never shows.
+      if (lite._psNew && lite._psNew.length) r.did += `; a tip drawn by the page's style now shows: "${pq(lite._psNew.join(' | '), 120)}"`;
+      lite._psNew = null;
       { const tt = el.closest && el.closest('[title]'); const tv = tt && tt.getAttribute('title'); if (tv && tv.trim()) r.did += `; its title, which a browser shows as a tooltip: "${pq(tv, 80)}"`; }
     } else if (kind === 'click') {
       if (hovered.length && !hovered.includes(el) && !(el.closest && el.closest('[data-lite-hover]'))) unhover();

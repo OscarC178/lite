@@ -24,8 +24,11 @@ srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H); port = srv.server_ad
 threading.Thread(target=srv.serve_forever, daemon=True).start()
 env = dict(os.environ, LITE_SESSION="bench", LITE_RUNTIME_DIR=f"{d}/rt", LITE_PROFILE=f"{d}/prof")
 os.makedirs(f"{d}/rt", exist_ok=True)
+failed = []
 def run(*a):
     t = time.time(); p = subprocess.run([L, *a], env=env, capture_output=True, text=True, timeout=90)
+    # A command that fails is quick, so its time would pass for a good one.
+    if p.returncode != 0 and a[0] != "quit": failed.append(" ".join(a)[:60] + ": " + (p.stdout + p.stderr).strip().split("\n")[0][:120])
     return (time.time() - t) * 1000, p.stdout
 def med(n, *a):
     xs = []
@@ -46,3 +49,5 @@ for page in ("small", "big"):
     res[f"{page} steps x5"] = med(3, "steps", "click css:#say", "click css:#say", "click css:#say", "click css:#say", "click css:#say")
 run("quit")
 print(json.dumps({"label": LABEL, "ms": res}))
+if failed:
+    print(f"bench: {len(failed)} commands failed, so the times above are not to be used:"); print("\n".join(sorted(set(failed))[:10])); sys.exit(1)

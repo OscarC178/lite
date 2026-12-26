@@ -2,8 +2,22 @@
 
 lite builds and runs on macOS with the same commands as on Linux. The GTK window and all of
 lite's own code are the same; `src/wk.rs` stands in for the `webkit6` crate and drives
-Apple's WKWebView. Tested only on GitHub's Mac runner (macOS 15.8.3, Apple M2 Pro virtual
-machine, 5 cores, no graphics chip, GTK 4.24.2), never on a Mac someone sits at.
+Apple's WKWebView. Tested only on GitHub's Mac runners (macOS 15.8.3, virtual Apple M1 with 3
+cores or M2 Pro with 5, no graphics chip, GTK 4.24.2), never on a Mac someone sits at.
+
+**Runs on this repository, 26 December.**
+- Run 51950861026 (the build before web tests 29 and 30): passed. Build; 35 and 4 unit tests;
+  smoke, with upload, download, `shot`, a cookie kept over quit, and nothing left after
+  `kill -9`; window; 16 of 16 fixed tasks (22 s and 19 s); timing twice. In 3 s a hidden page
+  got "275 ticks 90 frames". This is the first Mac run of the fixes listed under "Changed
+  after QA"; of those it exercised `upload`, the `mem` wording and the unit tests only.
+- Run 51952461809 (the next build): smoke failed on one line. Two WebKit processes (a page
+  one and a network one) were still there 10 s after `kill -9` of lite; 8 were counted as
+  lite's, against 3 in the run before, so some may have been left by the earlier `quit`.
+  The smoke test now reports the two cases apart. Every other smoke line passed, and the
+  fixed tasks passed. The longer checks were cancelled with the failure.
+- Still not shown on a Mac: `login`, the form-resend guard, a parent of litectl dying, the
+  crash-report stand-in finding a real report, and the 39 check files on the newest build.
 
 **State.** The last commit seen passing on a Mac is `350d832` (run 51881742804). The commit
 after it, `e8543f3`, has **not run on a Mac**: GitHub refused to start its jobs ("recent
@@ -27,7 +41,7 @@ Run 51881742804, commit `350d832`, unless said otherwise.
 
 | Test | Result |
 |---|---|
-| 1. `cargo build --release`, `cargo test --release` | Both succeed; 34 of 34 and 4 of 4 unit tests |
+| 1. `cargo build --release`, `cargo test --release` | Both succeed; 34 of 34 and 4 of 4 unit tests (35 and 4 since) |
 | 2. `recipes.py`, `recipes2.py` | 8 of 8 (18 s) and 8 of 8 (17 s) |
 | 3. `bench.py`, twice | Both print their line (table below) |
 | 4. `checks/test_*.py` | 376 of 385 in 39 files; 3 more files left out as Linux only |
