@@ -27,6 +27,7 @@ The same clip as a video: [docs/lite-demo.mp4](docs/lite-demo.mp4).
 | Browsing by hand | Tabs, address bar (search or address), history page, downloads, zoom, mute, keyboard shortcuts |
 | Driving by agent | `look`, `click`, `fill`, `form`, `steps`, `find`, `read`, `shot`, `tabs`, `mem`, `net` and more: see [AGENTS.md](AGENTS.md) |
 | Several agents at once | Each agent gets its own session and sees only its own tabs (`LITE_SESSION=name`) |
+| 1Password sign-in | `litectl login` fills a sign-in form from a 1Password item through the 1Password command-line tool. Off unless you point `LITE_OP_BIN` at it; https pages whose address matches the item only; the form is never sent and the password never appears in a reply or log. So far tested with a stand-in program, not a real vault |
 | Honest replies | A click on a hidden, covered or ambiguous target is refused and says why; nothing is reported as done unless it was |
 | Recipes for agents | 14 short playbooks for cookie banners, many-step forms, long lists, frames and so on: [playbooks/](playbooks) |
 | Memory control | Tab freezing and sleeping, 2 GB limit, 512 MB swap limit, per-tab memory figures (Linux) |
@@ -101,5 +102,8 @@ The full guide is [AGENTS.md](AGENTS.md). It is written to be handed to the agen
 ## Status
 
 A personal project, built almost entirely by AI agents under one person's direction. It is
-used daily on one laptop. Expect rough edges. No licence has been chosen yet, so for now the
-code is here to read, not to reuse.
+used daily on one laptop. Expect rough edges.
+
+## Licence
+
+[MIT](LICENSE).
