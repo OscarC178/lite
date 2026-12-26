@@ -337,7 +337,7 @@ impl App {
                 // Reuse the session's current tab when it is free to load in.
                 let usable = cur.and_then(|c| self.with(c, |t| (t.state, t.edited, t.post, t.view.is_some(), crate::tabs::held_by_other(t, r.client.as_deref()))).map(|x| (c, x)));
                 match usable {
-                    Some((c, (State::Awake, false, false, true, false))) => {
+                    Some((c, (State::Awake, false, false, true, false))) if !self.wrong_store(c, &u) => {
                         r.pin = Some(c);
                         self.with(c, |t| t.owner_used = Instant::now());
                         Some(r)
@@ -491,6 +491,11 @@ impl App {
             return Some(r);
         }
         if cmd == "go" {
+            if self.target_of(&r).and_then(|c| self.with(c, |t| t.signin)).unwrap_or(false) {
+                r.pin = None;
+                r.args.push("--new-tab".into());
+                return Some(r);
+            }
             // Load over the shown tab only if no session owns it; else open a new tab.
             if !r.any && self.target_of(&r).and_then(|c| self.owner_of(c)).is_some() {
                 r.args.push("--new-tab".into());

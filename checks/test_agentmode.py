@@ -5,7 +5,7 @@
 
 LITECTL=/path/to/litectl picks the build. Needs a screen (WAYLAND_DISPLAY). Each part
 starts its own lite with a throwaway profile under tmp/ and quits it."""
-import http.server, json, os, re, struct, sys, threading, time, zlib
+import http.server, json, os, re, struct, sys, tempfile, threading, time, zlib
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import test_scorecard as T
 from test_scorecard import check, rows
@@ -56,11 +56,27 @@ PAGES |= {
 }
 
 
+PAGES |= {
+    # A stand-in for a social site: things to read, and things that send.
+    "/social": f"""<title>Social</title><h1>Feed</h1><div role=search><form action=/found><input type=search name=q aria-label=Search></form></div>
+      <article><p>Ada said hello</p><button onclick="fetch('/did?like')">Like</button> <button aria-expanded=false onclick="m.hidden=false">Show more</button><p id=m hidden>The rest of it</p>
+      <a href=/who>Ada's page</a> <a href=# onclick="fetch('/did?connect');return false">Connect</a> <a href=/logout>Leave quietly</a> <a href={A}/who>Elsewhere</a></article>
+      <button onclick="fetch('/did?icon')">Star</button> <label><input type=checkbox onchange="fetch('/did?box')"> Alerts</label>
+      <form action=/did method=post><textarea name=t aria-label=Message onkeydown="if(event.key=='Enter')fetch('/did?enter')"></textarea><input type=password name=p aria-label=Secret><button>Send</button></form>
+      <script>addEventListener('keydown',e=>{{if(e.key=='l')fetch('/did?key')}})</script>""",
+}
+
+
 class H(http.server.BaseHTTPRequestHandler):
     def log_message(self, *a): pass
     def do_GET(self):
         path, _, q = self.path.partition("?"); SEEN.append((self.headers.get("Host", ""), self.path))
         if path == "/slow": time.sleep(1.5)
+        if path in ("/who", "/setc"):
+            b = f"<title>Who</title><p>Cookie: {self.headers.get('Cookie', 'none')}</p>".encode()
+            self.send_response(200); self.send_header("Content-Type", "text/html"); self.send_header("Content-Length", str(len(b)))
+            if path == "/setc": self.send_header("Set-Cookie", "who=owner; Max-Age=9999; Path=/")
+            self.end_headers(); return self.wfile.write(b)
         if path in ("/p.png", "/ad.js"):
             b, t = (png(), "image/png") if path == "/p.png" else (b"b.textContent='advert here'", "text/javascript")
             self.send_response(200); self.send_header("Content-Type", t); self.send_header("Content-Length", str(len(b))); self.end_headers()
@@ -136,7 +152,35 @@ def ads():
                 SEEN.clear(); o = l("look", A + "/ads"); check(f"ads: {who}, switch {sw or 'as it comes'}: advert script {'runs' if want else 'blocked'}", ("advert here" in o) == want and bool(asked("ad.js")) == want, o + str(SEEN))
 
 
-ALL = ["first", "names", "short", "lean", "ads"]
+def signed():
+    # E: a stand-in site on the list (127.0.0.2); 127.0.0.1 is every other site.
+    d = tempfile.mkdtemp(prefix="am-list-", dir=T.ROOT + "/tmp"); F = d + "/sites.txt"; open(F, "w").write("# mine\n127.0.0.2\n")
+    with Lite("am-signed", LITE_SIGNED_PROFILE=d + "/store", LITE_SIGNED_SITES=F) as l:
+        S = B + "/social"; person = dict(l.env); person.pop("LITE_SESSION"); agent = l.env
+        l.env = person; o = l("signin", A + "/who"); check("signed: signin refuses a site that is not on the list", l.code == 1 and "not on the list" in o, o)
+        o = l("signin", B + "/setc"); time.sleep(1); check("signed: signin opens a window for the person", l.code == 0, o)
+        for a in (["snapshot"], ["read"], ["shot", d + "/a.png"], ["fill", "x", "y"], ["press", "a"], ["console"]):
+            o = l(*a); check(f"signed: {a[0]} on the sign-in window is refused", l.code == 1 and "sign-in window" in o, o)
+        l.env = agent; o = l("look", B + "/who"); check("signed: an agent reads a listed site signed in, and is told the rule", "Cookie: who=owner" in o and "signed_in: yes" in o, o)
+        o = l("look", A + "/who"); check("signed: another site is in the ordinary store", "Cookie: none" in o and "signed_in" not in o, o)
+        l("look", S); SEEN.clear(); o = l("click", "Elsewhere"); o2 = l("tabs"); check("signed: a link to another site opens in its own tab", "opened: tab" in o, o + o2)
+        n = re.search(r"opened: tab (\d+)", o); l("tab", n[1] if n else "0"); o = l("read"); check("signed: and that tab is in the ordinary store", "Cookie: none" in o and len(asked("/who")) == 1, o + str(SEEN))
+        SEEN.clear(); o = l("look", S, "click 'Show more'"); check("signed: opening more text is free", l.code == 0 and "The rest of it" in o, o)
+        for a in (["click", "Like"], ["click", "Connect"], ["click", "Leave quietly"], ["click", "Star"], ["click", "Alerts"], ["click", "Send"], ["press", "l"], ["press", "Enter", "name:Message"], ["open", B + "/logout"], ["fill", "Alerts", "on"]):
+            if a[0] == "press" and len(a) == 3: l("click", "Message"); a = ["press", "Enter"]
+            o = l(*a); time.sleep(.1); check(f"signed: {' '.join(a)[:40]} is refused without --confirm", l.code == 1 and "signed-in site" in o and not asked("/did") and not asked("/logout"), o + str(SEEN))
+        o = l("fill", "Message", "Hello"); check("signed: typing a draft is free", l.code == 0, o)
+        for x in ([], ["--confirm"]):
+            o = l("fill", "Secret", "abc", *x); check(f"signed: a password is never typed {' '.join(x)}", l.code == 1 and "password" in o, o)
+        o = l("click", "Like", "--confirm"); time.sleep(.2); check("signed: with --confirm it goes ahead", l.code == 0 and asked("/did?like"), o + str(SEEN))
+        o = l("steps", "click Connect --confirm"); time.sleep(.2); check("signed: and so in steps", l.code == 0 and asked("/did?connect"), o + str(SEEN))
+        o = l("steps", f"open {S}", "fill Search rope", "press Enter", "read"); check("signed: searching is free", "Found: q=rope" in o, o)
+        o = l("look", S, "click \"Ada's page\""); check("signed: following a link is free", "Cookie: who=owner" in o, o)
+        check("signed: the list is as the person left it", open(F).read() == "# mine\n127.0.0.2\n")
+        open(F, "w").write("# none\n"); o = l("look", B + "/who"); check("signed: taken off the list, the site is read signed out", "Cookie: none" in o, o)
+
+
+ALL = ["signed", "first", "names", "short", "lean", "ads"]
 if __name__ == "__main__":
     for ip in ("127.0.0.1", "127.0.0.2"):
         s = http.server.ThreadingHTTPServer((ip, PORT), H); s.daemon_threads = True

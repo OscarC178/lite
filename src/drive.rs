@@ -905,6 +905,9 @@ impl App {
                         if !m.is_empty() {
                             v["mode"] = m.into();
                         }
+                        if a.with(id, |t| t.signed).unwrap_or(false) {
+                            v["signed_in"] = crate::signed::LINE.into();
+                        }
                     }
                 }
                 if let Some(c) = code.filter(|c| *c >= 400 && web) {
@@ -1368,6 +1371,12 @@ impl App {
                 self.touch(id, &kind);
                 // 7: --wait TEXT / --wait-gone TEXT / --timeout S come out first.
                 let (mut args, wait) = take_wait(&args, false);
+                // A signed-in site (signed.rs): `--confirm` lets what may send go ahead.
+                let signed = self.with(id, |t| t.signed).unwrap_or(false);
+                let sure = signed && args.iter().any(|a| a == "--confirm");
+                if signed {
+                    args.retain(|a| a != "--confirm");
+                }
                 // Evals 1: `--at X,Y` (click only) comes out before the name is read.
                 let mut at_js = "null".to_string();
                 if let Some(i) = args.iter().position(|a| a == "--at") {
@@ -1516,6 +1525,9 @@ impl App {
                     return match crate::frames::by_k(id, n / crate::frames::BASE) {
                         Some((fid, _, _)) => {
                             let opts = serde_json::from_str::<Value>(&format!("{{\"at\":{at_js},\"hover\":{hover_js},\"dragTo\":{drag_js},\"right\":{right_js},\"dbl\":{dbl_js},\"hold\":{hold_js}}}")).ok();
+                            if signed && !sure {
+                                return send(json!({"ok":false,"error":"signed-in site: an action inside a frame may send something; nothing was done","next":"only if the person asked for it: the same command with --confirm"}));
+                            }
                             crate::frames::ACT_OPTS.with(|o| *o.borrow_mut() = opts);
                             crate::frames::act(self, id, fid, Some(n), kind, arg, wait, Rc::new(send))
                         }
@@ -1540,7 +1552,7 @@ impl App {
                 // Web test 17: kept for a click by name that turns out to be in a frame.
                 let frame_opts = serde_json::from_str::<Value>(&format!("{{\"at\":{at_js},\"hover\":{hover_js},\"dragTo\":{drag_js},\"right\":{right_js},\"dbl\":{dbl_js},\"hold\":{hold_js}}}")).ok();
                 let body = format!(
-                    "const l = window.__lite; if (!l) return null; if (l.hydWait) await l.hydWait(); l.typedRef = {typed_js}; l.at = {at_js}; l.hover = {hover_js}; l.dragTo = {drag_js}; l.right = {right_js}; l.dbl = {dbl_js}; l.hold = {hold_js}; let r; try {{ r = l.act({}, {n_js}, {}, {doc_js}, {w_js}, {}); }} finally {{ l.typedRef = null; l.at = null; l.hover = false; l.dragTo = null; l.right = false; l.dbl = false; l.hold = 0; }} r.doc = l.doc; return r;",
+                    "const l = window.__lite; if (!l) return null; if (l.hydWait) await l.hydWait(); l.typedRef = {typed_js}; l.at = {at_js}; l.hover = {hover_js}; l.dragTo = {drag_js}; l.right = {right_js}; l.dbl = {dbl_js}; l.hold = {hold_js}; l.sure = {sure}; let r; try {{ r = l.act({}, {n_js}, {}, {doc_js}, {w_js}, {}); }} finally {{ l.typedRef = null; l.at = null; l.hover = false; l.dragTo = null; l.right = false; l.dbl = false; l.hold = 0; l.sure = false; }} r.doc = l.doc; return r;",
                     js_str(&kind),
                     js_str(&arg),
                     json!(frame_hits)
@@ -1574,6 +1586,7 @@ impl App {
                     // r9t frames: a key with no ref while the focus is inside a frame.
                     if let Some(j) = first.get("route").and_then(|r| r.as_array()).and_then(|r| r.first()).and_then(|j| j.as_u64()) {
                         return match crate::frames::by_path(id, &j.to_string()) {
+                            Some(_) if signed && !sure => send(json!({"ok":false,"error":"signed-in site: a key inside a frame may send something; nothing was done","next":"only if the person asked for it: the same command with --confirm"})),
                             Some(fid) => crate::frames::act(&a, id, fid, None, kind, arg, wait, send),
                             None => send(json!({"ok":false,"tab":id,"error":"the focus is in a frame lite cannot reach; nothing was done","next":"litectl snapshot, then litectl press KEY REF"})),
                         };

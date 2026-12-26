@@ -473,6 +473,10 @@ pub struct Tab {
     pub owner: Option<String>,
     /// Agent mode (lean.rs): how this tab loads its pages.
     pub way: crate::lean::Way,
+    /// signed.rs: this tab's view is on the signed-in store; and it is a person's sign-in
+    /// window (no command may read or use it).
+    pub signed: bool,
+    pub signin: bool,
     /// prod6: this tab is a session's current tab and that session is active: kept awake
     /// while hidden (like a pinned run's tab), not frozen, slept only at the hard figure.
     pub session_keep: bool,
@@ -681,6 +685,8 @@ pub struct App {
     /// before its view is, so its first load is right).
     pub next_owner: RefCell<Option<String>>,
     pub next_pictures: Cell<bool>,
+    pub next_signin: Cell<bool>,
+    pub signed_ses: RefCell<Option<NetworkSession>>,
     pub site_notes: RefCell<crate::lean::Notes>,
     /// The filter for lean tabs (fonts, video, sound).
     lean_filter: RefCell<Option<(String, UserContentFilter)>>,
@@ -845,6 +851,8 @@ impl App {
             modes: RefCell::new(Modes::load(profile.as_deref())),
             next_owner: RefCell::new(None),
             next_pictures: Cell::new(false),
+            next_signin: Cell::new(false),
+            signed_ses: RefCell::new(None),
             site_notes: RefCell::new(crate::lean::Notes::load(profile.as_deref())),
             lean_filter: RefCell::new(None),
             light: RefCell::new(None),
@@ -1031,6 +1039,8 @@ impl App {
             edited: false,
             playing: false,
             owner: self.next_owner.borrow_mut().take(),
+            signed: false,
+            signin: self.next_signin.take(),
             way: crate::lean::Way { asked: self.next_pictures.take(), ..Default::default() },
             session_keep: false,
             opener: None,
@@ -2069,7 +2079,11 @@ impl App {
             ucm.add_script(&UserScript::new(&js, UserContentInjectedFrames::AllFrames, UserScriptInjectionTime::Start, &[], &[]));
         }
         // Round 5: settings agent.js reads (in lite's own world, out of the page's reach).
-        let opts = format!("window.__liteOpts = {};", agent_opts());
+        let mut opts = agent_opts();
+        if self.with(id, |t| t.owner.is_some()).unwrap_or(false) && crate::signed::listed(&match &load { Load::Uri(u) => u.clone(), _ => self.pending_uri(id) }) {
+            opts["signed"] = true.into();
+        }
+        let opts = format!("window.__liteOpts = {opts};");
         // Speed round, tests only: LITE_AGENT_JS=off leaves agent.js out, to measure its cost.
         // r9t frames: in every frame (LITE_FRAMES=off: top frame only, as before). In a
         // sub-frame agent.js only links to lite and starts when lite asks it something.
@@ -2162,13 +2176,15 @@ impl App {
                 }
             }) });
         }
+        // The tab's store is settled here, from its address, for the life of the view.
+        let ses = self.store_for(id, &match &load { Load::Uri(u) => u.clone(), _ => self.pending_uri(id) });
         // Round 3: each view has its own Settings, so No scripts can be set per tab.
         #[cfg(target_os = "macos")]
-        let v = WebView::make(&self.ses, &ucm, &self.tab_settings());
+        let v = WebView::make(&ses, &ucm, &self.tab_settings());
         #[cfg(target_os = "linux")]
         let v: WebView = glib::Object::builder()
             .property("web-context", &self.ctx)
-            .property("network-session", &self.ses)
+            .property("network-session", &ses)
             .property("user-content-manager", &ucm)
             .property("settings", &self.tab_settings())
             .build();
@@ -2272,7 +2288,15 @@ impl App {
                 // (also after a redirect to another site).
                 LoadEvent::Started | LoadEvent::Redirected => {
                     // prod1 (history): a new load clears an earlier failure mark.
-                    if e == LoadEvent::Started {
+                    // An agent's page on its way to an address of the other store: stopped,
+                    // and that address opens in a tab of its own.
+                    let to = v.uri().map(|s| s.to_string()).unwrap_or_default();
+                    if a.wrong_store(id, &to) {
+                        v.stop_loading();
+                        a.other_store(id, to);
+                        return;
+                    }
+                    if e == LoadEvent::Started && !a.with(id, |t| t.signin).unwrap_or(false) {
                         crate::history::tab_started(id, &v.uri().map(|s| s.to_string()).unwrap_or_default());
                     }
                     a.with(id, |t| {
@@ -2399,7 +2423,7 @@ impl App {
                         {
                             let arrived = a.with(id, |x| x.committed_uri == u).unwrap_or(false);
                             if arrived {
-                                crate::history::tab_finished2(id, &u, &t, !was_wake);
+                                if !a.with(id, |t| t.signin).unwrap_or(false) { crate::history::tab_finished2(id, &u, &t, !was_wake); }
                             }
                         }
                     }
@@ -2457,7 +2481,7 @@ impl App {
                 // prod1 (history): the recorded page gets its title when it arrives.
                 if !t.is_empty() {
                     let u = v.uri().map(|s| s.to_string()).unwrap_or_default();
-                    crate::history::title_changed(id, &u, &t);
+                    if !a.with(id, |t| t.signin).unwrap_or(false) { crate::history::title_changed(id, &u, &t); }
                 }
                 a.with(id, |x| {
                     if !(t.is_empty() && x.killing) {
@@ -2614,6 +2638,16 @@ impl App {
                             && (from.starts_with("http:") || from.starts_with("https:")) {
                             a.note(format!("tab {id}: a web page tried to open a local file; refused"));
                             d.ignore();
+                            return true;
+                        }
+                    }
+                    // A link to an address of the other store (signed.rs): asked before any
+                    // request goes out. Other ways there are caught when the load starts.
+                    if let Some(u) = to.as_ref().filter(|u| a.wrong_store(id, u)) {
+                        let link = d.downcast_ref::<webkit6::NavigationPolicyDecision>().and_then(|n| n.navigation_action()).map(|n| n.navigation_type() == webkit6::NavigationType::LinkClicked).unwrap_or(false);
+                        if link {
+                            d.ignore();
+                            a.other_store(id, u.to_string());
                             return true;
                         }
                     }
@@ -3697,6 +3731,19 @@ impl App {
     // ------------------------------------------------------------------ pop-ups (3)
 
     /// A page in tab `from` (at address `opener`) asks for a new window with `url`.
+    /// `url` belongs to the other store than tab `from`'s: open it in its own tab, and say so
+    /// if it was the address asked for.
+    fn other_store(&self, from: u32, url: String) {
+        self.note(format!("tab {from}: an address of the other store opens in its own tab"));
+        self.with(from, |t| {
+            if let Some((_, u)) = t.go_wait.take() {
+                t.go_fail = Some((u, "it led to a site kept in a separate store, which opened in a new tab: litectl tabs".into()));
+            }
+        });
+        let opener = self.with(from, |t| t.uri.clone()).unwrap_or_default();
+        self.popup(from, &opener, url);
+    }
+
     pub fn popup(&self, from: u32, opener: &str, url: String) {
         if self.set.popup_guard && !popup_allowed(opener, &url) {
             let short: String = url.chars().take(80).collect();
@@ -3711,10 +3758,12 @@ impl App {
         // opens behind: the window is not changed for an agent's page.
         let owner = { self.with(from, |t| t.owner.clone()).flatten() };
         let behind = behind || owner.is_some();
+        let signin = self.with(from, |t| t.signin).unwrap_or(false);
         let me = self.me.clone();
         glib::idle_add_local_once(crate::control::g0("tabs.rs:3610", move || {
             let Some(a) = me.upgrade() else { return };
             *a.next_owner.borrow_mut() = owner.clone();
+            a.next_signin.set(signin);
             let id = a.open_tab(&url, !behind);
             if let Some(o) = owner {
                 a.refresh_label(id);
@@ -4534,12 +4583,12 @@ impl App {
         self.quiet_leftovers();
         // prod3 (fault B2): keep the session file up to date (written only on change).
         if crate::session::enabled() && !self.quitting.get() {
-            let list: Vec<(String, String)> = self.tabs.borrow().iter().map(|t| (t.uri.clone(), t.title.clone())).collect();
+            let list: Vec<(String, String)> = self.tabs.borrow().iter().filter(|t| !t.signin).map(|t| (t.uri.clone(), t.title.clone())).collect();
             if prod4("LITE_PROD4_SESSION") {
                 crate::session::set_posts(self.tabs.borrow().iter().filter(|t| t.post || t.held_post).map(|t| t.uri.clone()).collect());
             }
             // prod8: which session owns each tab, for a restart.
-            crate::session::set_owners(self.tabs.borrow().iter().map(|t| (t.uri.clone(), t.owner.clone().unwrap_or_default())).collect());
+            crate::session::set_owners(self.tabs.borrow().iter().filter(|t| !t.signin).map(|t| (t.uri.clone(), t.owner.clone().unwrap_or_default())).collect());
             crate::session::update(list);
         }
         // 9: the live figure on a home page, only while it is the shown tab.
@@ -4817,7 +4866,22 @@ impl App {
                 return;
             }
         }
+        if matches!(r.cmd.as_str(), "open" | "go") {
+            let u = crate::ui::to_url(r.args.first().map(|s| s.as_str()).unwrap_or(""));
+            if let Some(v) = self.signed_address(&r, &u) {
+                let _ = r.reply.send(v);
+                return;
+            }
+        }
+        if r.cmd == "signin" {
+            let _ = r.reply.send(self.signin(&r));
+            return;
+        }
         let Some(r) = self.session_route(r) else { return };
+        if let Some(v) = self.signed_gate(&r) {
+            let _ = r.reply.send(v);
+            return;
+        }
         // prod5 (fault 2, LITE_PIN): a request pinned to tab N (a later step of a `look`,
         // `steps` or `form`) acts on tab N or is refused; it never acts on whatever tab
         // another client has since shown. Commands that act through `drive` (page

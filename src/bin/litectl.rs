@@ -347,7 +347,7 @@ const PLAYBOOKS: &[(&str, &str, &str)] = &[
 /// the untrusted marker; every other field (titles, addresses, page text, console lines,
 /// lite's log, which quotes addresses) goes below it (round 2, work item 6).
 const SAFE: &[&str] = &[
-    "error", "next", "did", "busy", "page", "more", "nothing", "note", "closed", "from", "counts", "opened",
+    "error", "next", "signed_in", "did", "busy", "page", "more", "nothing", "note", "closed", "from", "counts", "opened",
     "waited", "seen_after", "matched", "cut", "tab", "ms", "mb", "figure", "unmapped_shmem_mb", "total", "shown",
     "container_mb", "mode", "lite_mb", "budget_mb", "window", "pss_mb", "refs", "progress", "matches",
     "left_out", "handlers", "scrolled", "scrolled_box", "loaded", "given", "stopped", "matches_for", "reused", "loads", "step", "unowned_mb", "removed_groups_kept",
@@ -796,7 +796,7 @@ fn raw_fill(step: &str) -> Option<(String, String, String)> {
     // Text is everything after the one separating space.
     let all = &tail[tail.chars().next()?.len_utf8()..];
     // The first flag found ends the text.
-    let k = [" --wait-gone ", " --wait ", " --timeout "].iter().filter_map(|f| all.find(f)).min().unwrap_or(all.len());
+    let k = [" --wait-gone ", " --wait ", " --timeout "].iter().filter_map(|f| all.find(f)).chain(all.ends_with(" --confirm").then(|| all.len() - 10)).min().unwrap_or(all.len());
     let (text, flags) = (&all[..k], all[k..].to_string());
     let b = text.as_bytes();
     let t = if b.len() >= 2 && (b[0] == b'"' || b[0] == b'\'') && b[b.len() - 1] == b[0] {
@@ -2220,6 +2220,12 @@ fn fill_by_name(sock: &PathBuf, rest: &str) -> Result<(Vec<String>, String), ser
         shown.push(format!("... and {} more fields: litectl snapshot", fields.len() - 20));
     }
     let asked = if tries.len() == 1 { tries[0].0.clone() } else { name };
+    // The page may not be there to look at (a person's sign-in window): its own words then.
+    if fields.is_empty() {
+        if let Some(o) = ask(sock, "snapshot", &[]).filter(|o| o.get("ok") == Some(&serde_json::Value::Bool(false))) {
+            return Err(o);
+        }
+    }
     let mut o = refuse(format!("no shown field is labelled \"{asked}\"; nothing was done"), shown);
     // The words may be split either way (`fill Search Wikipedia Skerryvore`): longest first.
     for (n, _) in &tries {
@@ -2470,6 +2476,7 @@ Pages and reading: open URL, tabs [--long], tab N, close N, reload, back, snapsh
   read [REF] [--all] [--from N], read --article [--all], find TEXT [--scroll], outline, query 'CSS'
   data 'ROW CSS' name=CSS link='CSS@href' ...  (records as JSON, one a line)
   pictures [REF] (list them; or save one to a file), look/open URL --pictures (load them)
+  signin SITE   (for a person: a window to sign in by hand; agents then read that site signed in)
 Acting: click REF|NAME (a bare number is a ref; name:3 or '\"3\"' is the control named 3),
   fill REF|NAME TEXT, press KEY [REF], wait TEXT [--gone] [--timeout S] (30 s at most), upload REF PATH
 Page tools: dialog accept|dismiss, console, net [--failed], scripts, mode full|light|noscripts, mute
