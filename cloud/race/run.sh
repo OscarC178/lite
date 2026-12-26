@@ -30,6 +30,10 @@ LITE_RUNTIME_DIR=$tmp/lite-rt
 E
     # the headless screen is 1280x800 for lite (sway stays up between runs; it is not the browser)
     "$repo/cloud/run-headless.sh" -- sh -c 'swaymsg -s "$(ls $XDG_RUNTIME_DIR/sway-ipc.*.sock | head -1)" output HEADLESS-1 resolution 1280x800 >/dev/null 2>&1'
+    # Other lite windows on the shared headless desktop are tiled beside this one and make
+    # its pages narrower (a stray one halved every page for three hours on 26 December).
+    n=$("$repo/cloud/run-headless.sh" -- sh -c 'swaymsg -s "$(ls $XDG_RUNTIME_DIR/sway-ipc.*.sock | head -1)" -t get_tree' 2>/dev/null | grep -c '"app_id": "lite"\|"name": "lite"' || true)
+    [ "${n:-0}" -gt 0 ] && echo "WARNING: $n lite window(s) already on the headless desktop; this run's pages will be narrower than 1280. pgrep -af release/lite"
     setsid python3 "$race/pages.py" 8765 "$dir/server.jsonl" >/dev/null 2>&1 & echo $! > /tmp/race/pages.pid
     kind=chrome; [ "$tool" = lite ] && kind=lite
     setsid python3 "$race/sampler.py" $kind "$dir/mem.tsv" >/dev/null 2>&1 & echo $! > "$dir/sampler.pid"

@@ -45,6 +45,13 @@ model unless said. "Turns" is the runner's tool calls as the harness counts them
 includes reading the prompt and the guide (2 of them). Time figures come from each run's
 `commands.tsv` (`gstat.py`); tokens are the runner's total. Set up with `gc.sh`.
 
+**Page width in these runs.** A stray lite window shared the headless desktop all through
+these runs, and runs started side by side share it too, so lite's pages were 420 to 640 px
+wide, not 1280 (found afterwards, in site test 35). Both guides ran under the same
+condition, so the comparison between them stands; lite's times against agent-browser
+(which had its full 1280) do not compare like with like, and the canvas pictures runners
+called narrow were this.
+
 ### lite: our guide against the variant
 
 Twelve public-site tasks (`h2h`), three runs each, in run order:

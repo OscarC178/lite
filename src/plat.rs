@@ -133,44 +133,42 @@ pub fn sys_used_mb() -> u64 {
     }
 }
 
-/// WebKit's helper processes that macOS holds this process responsible for (pages, the
-/// spare page process, network, graphics). They are started by launchd, not by us, so
-/// they are not our children and are found this way.
+/// WebKit's helper processes as last listed (pages, network, graphics), kept for quit:
+/// by the time lite exits its views have gone and can no longer be asked.
 #[cfg(target_os = "macos")]
-pub fn webkit_helpers() -> Vec<i32> {
-    extern "C" {
-        fn responsibility_get_pid_responsible_for_pid(pid: libc::pid_t) -> libc::pid_t;
+static HELPERS: std::sync::Mutex<Vec<i32>> = std::sync::Mutex::new(Vec::new());
+
+/// At the start of quit, while the views still exist: remember their processes.
+#[cfg(target_os = "macos")]
+pub fn note_webkit_helpers() {
+    let now = crate::wk::pids_now();
+    if let Ok(mut h) = HELPERS.lock() {
+        h.extend(now);
     }
-    let me = std::process::id() as i32;
-    let mut all = vec![0i32; 8192];
-    // SAFETY: the buffer is ours and its size in bytes is given.
-    let n = unsafe { libc::proc_listallpids(all.as_mut_ptr().cast(), (all.len() * 4) as i32) };
-    let mut out = vec![];
-    for &p in all.iter().take(n.max(0) as usize) {
-        if p <= 1 || p == me {
-            continue;
-        }
-        // SAFETY: takes any pid, returns a pid or a negative number.
-        if unsafe { responsibility_get_pid_responsible_for_pid(p) } != me {
-            continue;
-        }
+}
+#[cfg(not(target_os = "macos"))]
+pub fn note_webkit_helpers() {}
+
+/// Before lite exits on macOS: end WebKit's helpers. launchd starts them, so they are not
+/// our children; they normally go by themselves when lite does, but a page and the network
+/// process were seen alive 10 s after quit (Mac runs of 26 December). Only a process that
+/// is still WebKit's is signalled (its number may have been given to another since).
+#[cfg(target_os = "macos")]
+pub fn end_webkit_helpers() {
+    let mut all = crate::wk::pids_now();
+    if let Ok(h) = HELPERS.lock() {
+        all.extend(h.iter());
+    }
+    all.sort();
+    all.dedup();
+    for p in all {
         let mut path = [0u8; 4096];
         // SAFETY: the buffer is ours and its size is given.
         let k = unsafe { libc::proc_pidpath(p, path.as_mut_ptr().cast(), path.len() as u32) };
-        if k > 0 && String::from_utf8_lossy(&path[..k as usize]).contains("com.apple.WebKit.") {
-            out.push(p);
+        if p > 1 && k > 0 && String::from_utf8_lossy(&path[..k as usize]).contains("com.apple.WebKit.") {
+            // SAFETY: a signal to a process just seen to be one of WebKit's that we listed.
+            unsafe { libc::kill(p, libc::SIGKILL) };
         }
-    }
-    out
-}
-
-/// Before lite exits on macOS: end WebKit's helpers. They normally go by themselves when
-/// lite does, but were seen alive 10 s after quit on a loaded machine.
-#[cfg(target_os = "macos")]
-pub fn end_webkit_helpers() {
-    for p in webkit_helpers() {
-        // SAFETY: a signal to a process that was just found to be WebKit's and ours.
-        unsafe { libc::kill(p, libc::SIGKILL) };
     }
 }
 #[cfg(not(target_os = "macos"))]

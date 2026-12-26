@@ -337,7 +337,12 @@ impl App {
                 Ok(x) => x["href"].as_str().map(|h| h.starts_with("about:")).unwrap_or(false),
                 Err(_) => false,
             };
-            if on_blank && (not_started || late_start) && t0.elapsed() < Duration::from_secs(3) {
+            // Mac checks, second run: there the view already names the asked-for address while
+            // its script still answers from the blank page, and a cold start's filters took
+            // 0.9 s, past late_start's 600 ms. A web address asked for and a blank page
+            // answering is "not arrived" for the whole 3 s on the Mac.
+            let want_web = cfg!(target_os = "macos") && a.with(id, |t| t.uri.starts_with("http")).unwrap_or(false);
+            if on_blank && (not_started || late_start || want_web) && t0.elapsed() < Duration::from_secs(3) {
                 return again();
             }
             let quiet = match &r {

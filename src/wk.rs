@@ -127,6 +127,12 @@ pub fn pids() -> Vec<i32> {
     PIDS.lock().map(|p| p.clone()).unwrap_or_default()
 }
 
+/// The list, read afresh from the views (main thread only).
+pub fn pids_now() -> Vec<i32> {
+    refresh_pids();
+    pids()
+}
+
 fn refresh_pids() {
     let mut out: Vec<i32> = vec![];
     VIEWS.with(|v| {

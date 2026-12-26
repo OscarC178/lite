@@ -3598,6 +3598,7 @@ impl App {
     /// Quit, but first (1) let processes that are still starting connect, at most 3 s.
     pub fn quit_soon(&self) {
         self.quitting.set(true);
+        crate::plat::note_webkit_helpers();
         // prod3 (fault B2): a clean quit; the next start begins empty (LITE_RESTORE).
         crate::session::mark_clean();
         let waiting = self.set.safe_close
