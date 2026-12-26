@@ -1379,7 +1379,7 @@ impl App {
                 // Web test 17: kept for a click by name that turns out to be in a frame.
                 let frame_opts = serde_json::from_str::<Value>(&format!("{{\"at\":{at_js},\"hover\":{hover_js},\"dragTo\":{drag_js},\"right\":{right_js},\"dbl\":{dbl_js},\"hold\":{hold_js}}}")).ok();
                 let body = format!(
-                    "const l = window.__lite; if (!l) return null; l.typedRef = {typed_js}; l.at = {at_js}; l.hover = {hover_js}; l.dragTo = {drag_js}; l.right = {right_js}; l.dbl = {dbl_js}; l.hold = {hold_js}; let r; try {{ r = l.act({}, {n_js}, {}, {doc_js}, {w_js}, {}); }} finally {{ l.typedRef = null; l.at = null; l.hover = false; l.dragTo = null; l.right = false; l.dbl = false; l.hold = 0; }} r.doc = l.doc; return r;",
+                    "const l = window.__lite; if (!l) return null; if (l.hydWait) await l.hydWait(); l.typedRef = {typed_js}; l.at = {at_js}; l.hover = {hover_js}; l.dragTo = {drag_js}; l.right = {right_js}; l.dbl = {dbl_js}; l.hold = {hold_js}; let r; try {{ r = l.act({}, {n_js}, {}, {doc_js}, {w_js}, {}); }} finally {{ l.typedRef = null; l.at = null; l.hover = false; l.dragTo = null; l.right = false; l.dbl = false; l.hold = 0; }} r.doc = l.doc; return r;",
                     js_str(&kind),
                     js_str(&arg),
                     json!(frame_hits)

@@ -120,6 +120,19 @@
       return boxList.filter((e) => e.isConnected).map((e) => [e, e.scrollTop]);
     } catch (_) { return []; }
   };
+  // Web test 29: a page the server drew whole shows its buttons before its script has
+  // taken them over; a click made then does nothing, and the reply said it was made. An
+  // action waits here (up to 12 s from the page's start) until track.js says the script
+  // has them. On any other page this returns at once.
+  lite.hydWait = async () => {
+    const t0 = performance.now();
+    for (;;) {
+      let pend = false;
+      try { const q = new Event(TRK + 'hq', { cancelable: true }); dispatchEvent(q); pend = q.defaultPrevented; } catch (_) { pend = false; }
+      if (!pend || performance.now() - t0 > 12000) return;
+      await new Promise((r) => setTimeout(r, 100));
+    }
+  };
   lite.idle = () => ({ doc: lite.doc, href: location.href.split('#')[0], ms: Math.round(performance.now() - lastMut), ready: document.readyState, fade: fadeNow(),
     pt: Math.max(pendT, 0), pn: Math.max(pendN, 0), pf: Math.max(pendF, 0),
     blank: /^http/.test(location.protocol) && !!document.body && !document.querySelector('a[href],button,input,img,canvas,video,svg,iframe')

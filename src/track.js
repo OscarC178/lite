@@ -143,6 +143,39 @@
       }
     }, 60);
   })();
+  // Web test 29: a page the server drew whole (Nuxt, Next, a React or Vue root) shows its
+  // buttons before its script has taken them over; a click made then does nothing and
+  // the reply could not know. lite asks here (a cancelable event) whether that script
+  // has taken the page over yet: the framework leaves its own marks on the root
+  // controls. Asked only in the first 12 seconds of a page.
+  let hqN = -1, hqT = 0;
+  W.addEventListener(P + 'hq', (e) => {
+    try {
+      const t = performance.now();
+      if (t > 12000) return;
+      // Only a page whose server drew it for a script to take over: the marks those leave.
+      let r = document.querySelector('#__nuxt, #__next, [data-server-rendered], [data-reactroot], #___gatsby');
+      if (!r && (W.$RB || W.$RC || W.__NEXT_DATA__ || W.__NUXT__ || W.__remixContext || W.__staticRouterHydrationData || W.__UMI_LOADER_DATA__)) r = document.querySelector('body > #root, body > #app, body > #__app') || document.body;
+      if (!r || !r.children.length) return;
+      // Taken over = its controls carry the framework's own marks (React: __reactProps$…,
+      // Vue: _vei, __vnode), and their number has stopped growing for 400 ms.
+      const list = r.querySelectorAll('button, [role], input, select, textarea, a, label');
+      let n = 0;
+      const step = Math.max(1, Math.floor(list.length / 300));
+      for (let i = 0; i < list.length; i += step) {
+        const c = list[i];
+        if (c.__vnode || c.__vueParentComponent || c.__vue__) { n++; continue; }
+        const sy = Object.getOwnPropertySymbols(c);
+        if (sy.length && sy.some((y) => y.description === '_vei')) { n++; continue; }
+        const ks = Object.keys(c);
+        for (let j = 0; j < ks.length; j++) if (ks[j].charCodeAt(0) === 95 && /^__react(Fiber|Props)\$/.test(ks[j])) { n++; break; }
+      }
+      // Vue marks the root itself once it has gone through the page.
+      if (r.__vue_app__ || r._vnode) n += 100000;
+      if (n !== hqN) { hqN = n; hqT = t; }
+      if (n === 0 || t - hqT < 400) e.preventDefault();
+    } catch (_) {}
+  });
   // Web test 24: document.hasFocus() is false in a tab that is not drawn, so a page that
   // asks whether its field has focus (jQuery's :focus) took a typed search for one in a
   // field the person had left, and never ran it. There the document counts as focused.

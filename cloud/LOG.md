@@ -19,7 +19,8 @@ numbers are in the file named. Add a line here with every commit that changes li
 
 | Commit | What |
 |---|---|
-| (next) | **Web test 28 (W3C ARIA pattern examples): no fault that blocked or misled; clean (1 of 3).** 11 of 14 tasks done; the other three named items that are not on the pages (my task text), and lite said so correctly. |
+| (next) | Web test 29 (primevue.org, Vue/Nuxt): 14 of 14 tasks, one fault, fixed: **an action now waits until a server-drawn page's script has taken its controls over** (up to 12 s from the page's start; Vue, Nuxt, React, Next, umi marks). A click right after `open` said it was made and did nothing. Also cures the same fault left open in test 23 (ant.design). Clean count back to 0. |
+| e209193 | **Web test 28 (W3C ARIA pattern examples): no fault that blocked or misled; clean (1 of 3).** 11 of 14 tasks done; the other three named items that are not on the pages (my task text), and lite said so correctly. |
 | e52e939 | Web test 27 (flowbite.com): void; the site put up a bot check on every page and the runner stopped as told. `look` now says in its own words that a page looks like a bot check and to stop. |
 | 7875498 | Web test 26 (chakra-ui.com): 14 of 14 tasks, one fault, fixed: a `fill` step with a css selector that has spaces (quoted it was read as a label, unquoted it was cut at the space). The drawer's Cancel does nothing in Chrome either. Clean count back to 0. |
 | 2fb04fa | **Web test 25 (radix-ui.com, React primitives): 14 of 14 tasks, no fault that blocked or misled. First clean test (1 of 3).** One convenience added from its minor notes: with a modal open, a name shared by a control in the dialog and one behind it means the one in the dialog. |
