@@ -33,6 +33,14 @@ PAGES = {
     "/shop": "<title>Shop</title><nav><ul>" + "".join(f"<li><a href=/count>Section {i}</a>" for i in range(20)) + "</ul></nav><main><table><caption>Tides in May</caption>"
              "<tr><td>1 May<td>High 04:10<tr><td>2 May<td>High 05:02</table><p>" + "Words about the harbour. " * 90 + "</p>"
              + "".join(f"<article class=p><h3><a href=/found?{i} title='Rope of many colours number {i}'>Rope of many ...</a></h3><b>£{i}</b></article>" for i in (1, 2)) + "</main>",
+    # Two controls that may show the field; one that may send something; one that does nothing.
+    "/two": "<title>Two</title><p>clicks: <b id=n>0</b><div><button type=button onclick=\"n.textContent++;b.hidden=false\">Search</button> <button type=button onclick=\"n.textContent++\">Search help</button> <button type=button onclick=\"n.textContent++\">Find</button><p id=b hidden><input name=s aria-label='Search Harbourpedia'></p></div>",
+    "/danger": "<title>Danger</title><p>clicks: <b id=n>0</b><div><button type=button onclick=\"n.textContent++;b.hidden=false\">Post comment</button><p id=b hidden><textarea aria-label=Comment></textarea></p></div>",
+    "/dud": "<title>Dud</title><div><button type=button>Search</button><p id=b hidden><input name=s aria-label='Search Harbourpedia'></p></div>",
+    "/rows": "<title>Rows</title><p id=o>picked: none</p><ul>" + "".join(f"<li><b>{t}</b> <button onclick=\"o.textContent='picked: {t}'\">Pick</button></li>" for t in ("Ash", "Oak", "Elm")) + "</ul>",
+    "/list": "<title>List</title><p id=o>Page: 1</p><button disabled>Back</button> <button onclick=\"k=+o.textContent.slice(6)+1;o.textContent='Page: '+k;this.disabled=k>2\">Next page</button>",
+    "/opts": "<title>Opts</title><select aria-label=Boat><option>None<option>sail $(touch x)<option>sail `id`</select>",
+    "/tides": "<title>Tides</title><table><tr><th>Day<th>High water<tr><td>1 May<td>04:10<tr><td>2 May<td><a href=/count>05:02</a></table>",
     "/hidden": "<title>Hidden</title><header><a href=/count>Home</a> <a href=/count id=s onclick=\"b.hidden=false;return false\">Search</a><div id=b hidden><form action=/found>"
                "<input type=search name=search aria-label='Search Harbourpedia'></form></div></header><p>Words</p>",
 }
@@ -49,6 +57,9 @@ PAGES |= {
     "/pics": "<title>Pics</title><style>@font-face{font-family:F;src:url(/f.woff2)} p{font-family:F}</style>" + WORDS +
              "<img src=/p.png?red alt='A red boat' width=80 height=60><video src=/v.mp4 width=80 height=60 preload=auto></video>",
     "/chart": "<title>Chart</title><h1>Rain</h1><canvas id=c width=900 height=600></canvas><script>i=new Image;i.onload=()=>{c.getContext('2d').drawImage(i,0,0);h=document.createElement('p');h.textContent='Chart drawn';document.body.append(h)};i.src='/p.png?chart'</script>",
+    "/longpics": "<title>Long</title>" + WORDS * 12 + "<img src=/p.png?long alt='A long boat' width=80 height=60>",
+    # One line waits for its picture.
+    "/part": "<title>Part</title>" + WORDS + "<p id=s>not yet</p><img src=/p.png?tide width=80 height=60 onload=\"s.textContent='High water 04:12'\">",
     # Shows nothing until its picture has come.
     "/late": "<title>Late</title><div></div><script>i=new Image;i.onload=()=>{document.querySelector('div').textContent='Here at last'};i.src='/p.png?late'</script>",
     "/check": "<title>Just a moment...</title><p>Checking</p><img src=/p.png?check width=300 height=300>",
@@ -102,10 +113,64 @@ def names():
         o = l("look", P, "click Same place"); check("names: two links to one address: clicked", l.code == 0 and "do the same thing" in o, o)
         for n in ("Other place", "Do it", "Send"):
             l("look", P); o = l("click", n); check(f"names: two '{n}' that do different things are refused", l.code == 1 and "2 controls have that name" in o, o)
-        for a in (["fill", "Search Harbourpedia", "rope"], ["fill", "css:input[name=search]", "rope"]):
-            l("look", A + "/hidden"); o = l(*a); m = re.search(r"next: litectl click (\d+)", o)
-            check(f"names: fill {a[1]}: next: names the control that shows it", l.code == 1 and m and 'link "Search"' in o, o)
-            if m: l("click", m[1]); o = l(*a); check("names: and after that click the fill works", l.code == 0, o)
+
+
+def reveal():
+    # A field hidden until one control is clicked: fill clicks it, fills, and says so.
+    with Lite("am-reveal") as l:
+        H = A + "/hidden"
+        for f in ("Search Harbourpedia", "css:input[name=search]"):
+            l("look", H); o = l("fill", f, "rope"); check(f"reveal: fill {f}: clicks, fills, says so", l.code == 0 and re.search(r'did: clicked link "Search" \[\d+\], then filled', o) and '"rope"' in o, o)
+            o = l("steps", f"open {H}", f'fill "{f}" "rope"', "press Enter", "read"); check(f"reveal: the same in steps", l.code == 0 and "Found: search=rope" in o, o)
+        o = l("look", H, 'fill "Search Harbourpedia" rope'); check("reveal: and in look", l.code == 0 and 'clicked link "Search"' in o, o)
+        l("look", A + "/two"); o = l("fill", "Search Harbourpedia", "rope"); o2 = l("read")
+        check("reveal: two controls that may show it: refused, nothing clicked", l.code == 0 and o.startswith("error:") and "2 controls may show it" in o and "clicks: 0" in o2, o + o2)
+        l("look", A + "/danger"); o = l("fill", "Comment", "hello"); o2 = l("read")
+        check("reveal: a control that may send something is not clicked", o.startswith("error:") and "nothing was done" in o and "clicks: 0" in o2, o + o2)
+        l("look", A + "/dud"); o = l("fill", "Search Harbourpedia", "rope")
+        check("reveal: a click that does not show the field is said to have been made", l.code == 1 and "clicked button" in o.splitlines()[0] and "still not shown" in o.splitlines()[0], o)
+
+
+def hints():
+    # Every `next:` text is a command that works as written, alone and inside `steps`.
+    # First the source: a command, then at most ` # ` and words. No stand-ins to replace.
+    # The exceptions are for a person to do, or need a person's word first.
+    person = ("only if the person asked for it", "ask the person to run", "a person adds it", "if the person asked for it", 'send {"cmd"')
+    stand_in = re.compile(r"\b(REF|TEXT|URL|NAME|WORDS|SELECTOR|TARGET|FILE|KEY|ITEM|ADDRESS|SITE|PATH|CSS|MODE)\b")
+    find = re.compile(r"""(?:"next"\s*:\s*|\["next"\] = |"next"\.into\(\), |\bnext: |\bnext = |\\nnext: )(?:format!\()?(["'`]?)((?:\\.|(?!\1).)*)\1""")
+    bad, n, src = [], 0, os.path.join(T.ROOT, "src")
+    for d, _, fs in os.walk(src):
+        for f in fs:
+            if not f.endswith((".rs", ".js")): continue
+            for i, line in enumerate(open(os.path.join(d, f), encoding="utf-8"), 1):
+                if line.strip().startswith("//"): continue
+                for m in find.finditer(line):
+                    if not m[1]: continue
+                    t = m[2].replace('\\"', '"'); n += 1; c = re.sub(r"\$?\{.*?\}", "", t.split(" # ")[0])
+                    if any(p in t for p in person): continue
+                    if not c.startswith("litectl ") or stand_in.search(c) or " or " in c or ", then" in c or " (" in c: bad.append(f"{f}:{i}: {t[:90]}")
+    check(f"hints: {n} next: texts in the source are commands as they stand", n > 60 and not bad, "\n".join(bad))
+    # Then a few real ones: run as a shell would, and pasted into steps, `litectl` and all.
+    import shlex
+    nx = lambda o: (re.search(r"^next: (.*)", o, re.M) or ["", ""])[1]
+    with Lite("am-hints") as l:
+        for page, cmd in ((A + "/two", ["fill", "Search Harbourpedia", "rope"]), (A + "/pairs", ["click", "Do it"]), (A + "/pairs", ["click", "Nothing here"]), (A + "/shop", ["read", "--section", "Tides"]),
+                          (A + "/shop", ["query", "li["]), (A + "/shop", ["data"]), (A + "/shop", ["wait", "zzzz", "--timeout", "1"]), (A + "/count", ["press", "Entr"])):
+            l("look", page); o = l(*cmd); h = nx(o)
+            if not h: check(f"hints: {' '.join(cmd)}: has a next:", l.code == 1 and cmd[0] == "wait", o); continue
+            o1 = l(*shlex.split(h, comments=True)[1:]); one = l.code
+            l("look", page); l(*cmd); o2 = l("steps", h); check(f"hints: {' '.join(cmd)}: `{h[:60]}` works alone and in steps", h.startswith("litectl ") and one == 0 and l.code == 0, o1 + o2)
+        l("look", A + "/two"); h = nx(l("fill", "Search Harbourpedia", "rope")); o = l("steps", f"open {A}/two", h); check("hints: a control named there works after a fresh open", l.code == 0 and "clicked" in o, h + "\n" + o)
+        for a in (["find", "number 2"], ["look", "--for", "number 2"]):
+            l("look", A + "/count"); l("snapshot"); l("look", A + "/shop"); o = l(*a); m = re.search(r"\[(\d+)\]", o); o2 = l("click", m[1] if m else "x"); check(f"hints: a ref from {a[0]} on a page with no snapshot can be clicked", l.code == 0, o + o2)
+        l("look", A + "/count"); l("snapshot"); l("look", A + "/pairs"); o = l("click", "1"); check("hints: an old page's ref is still refused", l.code == 1 and "changed since" in o, o)
+        l("look", A + "/opts"); o = l("fill", "Boat", "sail"); h = nx(o); check("hints: an option's text that a shell would run is not on next:", l.code == 1 and h.startswith("litectl ") and "$(" not in h and "`" not in h, o)
+        o = l("steps", f"open {A}/two", 'click button "Find"'); check("hints: a control copied as it is listed (button \"Find\")", l.code == 0 and "clicked button" in o, o)
+        o = l("steps", f"open {A}/rows", 'click css:li:has-text("Oak") button', "read"); check("hints: li:has-text(...) finds the row", l.code == 0 and "picked: Oak" in o, o)
+        o = l("steps", f"open {A}/rows", 'click css:tr:has-text("Oak") button'); check("hints: and says what the row is when it is another kind", l.code == 1 and "those words are in a <li>" in o.splitlines()[0], o)
+        o = l("steps", f"open {A}/list", "repeat 9: click 'Next page'", "read"); check("hints: repeat ends well when the button greys out", l.code == 0 and "rounds: 2" in o and "Page: 3" in o, o)
+        o = l("steps", f"open {A}/list", "repeat 2: click Back"); check("hints: a button greyed out from the start is still refused", l.code == 1 and "disabled" in o, o)
+        o = l("steps", "sleep 1"); check("hints: sleep passes the time", l.code == 0 and "waited 1 s" in o, o)
 
 
 def short():
@@ -115,7 +180,12 @@ def short():
         o = l("look", U, "--for", "2 May"); check("short: --for gives the row under its caption, not the page", "2 May High 05:02" in o and "Tides in May" in o and "Words about" not in o, o)
         o = l("look", U); check("short: a long menu is one line and is counted", "menu of 20 links" in o and "Section 9" not in o and "long menus left out" in o, o)
         check("short: a name the page cut is given whole", "Rope of many colours number 2" in o, o)
-        o = l("find", "Section 9"); check("short: find still finds a menu's link", "matches: 1" in o, o)
+        o = l("data", "article.p"); got = [json.loads(x) for x in o.splitlines() if x.startswith("{")]
+        check("short: data with no fields gives every field it finds", l.code == 0 and got == [{"title": f"Rope of many colours number {i}", "title_href": f"{A}/found?{i}", "b": f"£{i}"} for i in (1, 2)], o)
+        o = l("steps", f"open {A}/tides", "data tr"); got = [json.loads(x) for x in o.splitlines() if x.startswith("{")]
+        check("short: a table's fields are named by its headings", got == [{"day": "1 May", "high_water": "04:10"}, {"day": "2 May", "high_water": "05:02", "high_water_href": f"{A}/count"}], o)
+        o = l("data", "tr", "--limit", "500"); check("short: data takes --limit", l.code == 0 and '"day"' in o, o)
+        l("look", U); o = l("find", "Section 9"); check("short: find still finds a menu's link", "matches: 1" in o, o)
         o = l("data", "article.p", "name=h3", "price=b", "link=a@href"); got = [json.loads(x) for x in o.splitlines() if x.startswith("{")]
         check("short: data gives one JSON record for each row", got == [{"name": f"Rope of many colours number {i}", "price": f"£{i}", "link": f"{A}/found?{i}"} for i in (1, 2)], o)
         PAGES["/pages"] = "<title>Boats</title><h1>Boats</h1>" + WORDS + "<p>Red boat</p><div>Previous page</div><span>Page 1 of 14</span><button>Next page</button>"
@@ -133,10 +203,17 @@ def lean():
     with Lite("am-lean") as l:
         U = A + "/pics"; SEEN.clear()
         o = l("look", U); check("lean: no picture, font or film is fetched, and the reply says lean", "mode: lean" in o and not asked("p.png") and not asked("f.woff2") and not asked("v.mp4"), o + str(SEEN))
+        check("lean: with a picture left out it does not say whole, and says how to get it", "given: all but 1 picture" in o and "--pictures" in o and "whole" not in o, o)
+        l("look", A + "/longpics"); o3 = l("read", "--all"); check("lean: nor does read --all", "all but 1 picture" in o3 and "nothing left out" not in o3, o3)
+        l("look", U)
         check("lean: the text names the picture and its address", '"A red boat"' in o and "/p.png?red" in o, o)
         m = re.search(r"\[(\d+)\] \"A red boat\"", o); o = l("pictures", m[1] if m else "1"); f = re.search(r"saved_to: (.*)", o)
         check("lean: one picture is fetched to a file", bool(f) and open(f[1], "rb").read() == png(), o)
         SEEN.clear(); o = l("look", U, "--pictures"); check("lean: --pictures loads the page in full", "mode: full, because asked for" in o and asked("p.png?red") and asked("f.woff2"), o + str(SEEN))
+        check("lean: and that is the whole page", "given: whole page" in o, o)
+        o = l("look", A + "/count"); check("lean: a page with no pictures is still whole", "given: whole page" in o and "mode: lean" in o, o)
+        o = l("look", A + "/part"); check("lean: a line that waits for its picture: not whole", "High water" not in o and "given: all but 1 picture" in o, o)
+        o = l("look", A + "/part", "--pictures"); check("lean: and --pictures brings that line", "High water 04:12" in o and "given: whole page" in o, o)
         o = l("look", U); check("lean: the next look without it is lean again", "mode: lean" in o, o)
         SEEN.clear(); shot = os.path.join(l.dir, "a.png"); o = l("shot", shot); o2 = l("snapshot"); check("lean: shot loads the page in full first", os.path.exists(shot) and "mode: full, because shot" in o2, o + o2 + str(SEEN))
         SEEN.clear(); o = l("look", A + "/check"); check("lean: a bot check is a stop, and nothing more is loaded for it", "mode: stopped" in o and not asked("p.png"), o)
@@ -196,7 +273,7 @@ def fetch():
         o = l("look", A + "/count", "click Count"); check("fetch: a page to act on is opened", "mode: lean" in o and "1" in o, o)
 
 
-ALL = ["fetch", "signed", "first", "names", "short", "lean", "ads"]
+ALL = ["fetch", "signed", "first", "names", "reveal", "hints", "short", "lean", "ads"]
 if __name__ == "__main__":
     for ip in ("127.0.0.1", "127.0.0.2"):
         s = http.server.ThreadingHTTPServer((ip, PORT), H); s.daemon_threads = True
