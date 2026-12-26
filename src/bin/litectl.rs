@@ -2815,6 +2815,7 @@ fn run_look(sock: &PathBuf, args: &[String], raw: bool) -> ! {
         }
     };
     let mut on_page = false;
+    let mut fetched = false;
     // prod5 (fault 5, LITE_DOWNLOAD_NOTE): downloads that start during this look are
     // named at the end (`download: started NAME -> PATH`), however late WebKit starts them.
     let dl0 = downloads_now(sock).len();
@@ -2960,6 +2961,30 @@ fn run_look(sock: &PathBuf, args: &[String], raw: bool) -> ! {
                 show(&mut out, &mut pages, if did.is_empty() { None } else { Some(did.join("; ")) });
                 did.clear();
             }
+            // The fast path: an address that is only read (nothing acts on it after).
+            let only = items.get(i + 1).map(|n| looks_like_address(n) && !is_step(n)).unwrap_or(true);
+            if only && !pictures && !scroll && limit <= 12000 && sw("LITE_FETCH").map(|v| v == "on").unwrap_or(false) && std::env::var("LITE_SESSION").is_ok() {
+                let mut a = vec![it.clone(), "--limit".into(), limit.to_string()];
+                qs.iter().for_each(|q| a.extend(["--for".to_string(), q.clone()]));
+                if let Some(o) = ask(sock, "fetch", &a).filter(|o| o.get("ok") == Some(&serde_json::Value::Bool(true))) {
+                    let mut o = o;
+                    let n = o.remove("parts").and_then(|n| n.as_u64()).unwrap_or(1);
+                    let mut t = o.get("text").and_then(|t| t.as_str()).unwrap_or("").to_string();
+                    for k in 1..n {
+                        t.push_str(ask(sock, "fetch", &["--part".into(), k.to_string()]).as_ref().and_then(|p| p.get("text")).and_then(|x| x.as_str()).unwrap_or(""));
+                    }
+                    o.insert("text".into(), t.into());
+                    pages += 1;
+                    fetched = true;
+                    if many {
+                        out.push_str(&format!("page: {pages}\n"));
+                    }
+                    out.push_str(&text_form("look", o));
+                    on_page = false;
+                    continue;
+                }
+            }
+            fetched = false;
             let wire = if reuse_open() { "go" } else { "open" };
             let mut go = vec![it.clone()];
             if pictures {
@@ -2997,7 +3022,7 @@ fn run_look(sock: &PathBuf, args: &[String], raw: bool) -> ! {
     // r9u fix9: the last 30 lines, a repeated line once with "(N times)" (a timer
     // that throws every second filled all 5 lines with one error), at most 5 kept.
     let n = { "30" };
-    if let Some(c) = if console_last { None } else { ask(sock, "console", &["-n".into(), n.into()]) } {
+    if let Some(c) = if console_last || fetched { None } else { ask(sock, "console", &["-n".into(), n.into()]) } {
         // Only errors from the page now shown: lines after the last "(navigated" note.
         let lines: Vec<serde_json::Value> = c.get("lines").and_then(|l| l.as_array()).cloned().unwrap_or_default();
         let start = lines.iter().rposition(|l| l.as_str().map(|s| s.starts_with("(navigated")).unwrap_or(false)).map(|i| i + 1).unwrap_or(0);

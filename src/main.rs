@@ -14,6 +14,7 @@ mod control;
 mod dialog;
 mod downloads;
 mod drive;
+mod fetch;
 mod frames;
 mod history;
 mod home;
@@ -26,8 +27,8 @@ mod plat;
 mod scripts;
 mod session;
 mod sessions;
-mod tabs;
 mod signed;
+mod tabs;
 mod ui;
 // Mac: src/wk.rs has the parts of the webkit6 crate lite uses, on Apple's WKWebView. This
 // makes `webkit6::X` mean `crate::X` everywhere, so the other files need no change.

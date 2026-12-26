@@ -686,6 +686,11 @@ pub struct App {
     pub next_owner: RefCell<Option<String>>,
     pub next_pictures: Cell<bool>,
     pub next_signin: Cell<bool>,
+    /// The fast path's own connection (fetch.rs): no cookies, no cache.
+    #[cfg(target_os = "linux")]
+    pub soup: RefCell<Option<webkit6::soup::Session>>,
+    #[cfg(target_os = "linux")]
+    pub fetched: RefCell<Vec<String>>,
     pub signed_ses: RefCell<Option<NetworkSession>>,
     pub site_notes: RefCell<crate::lean::Notes>,
     /// The filter for lean tabs (fonts, video, sound).
@@ -852,6 +857,10 @@ impl App {
             next_owner: RefCell::new(None),
             next_pictures: Cell::new(false),
             next_signin: Cell::new(false),
+            #[cfg(target_os = "linux")]
+            soup: RefCell::new(None),
+            #[cfg(target_os = "linux")]
+            fetched: RefCell::new(vec![]),
             signed_ses: RefCell::new(None),
             site_notes: RefCell::new(crate::lean::Notes::load(profile.as_deref())),
             lean_filter: RefCell::new(None),
@@ -4872,6 +4881,10 @@ impl App {
                 let _ = r.reply.send(v);
                 return;
             }
+        }
+        #[cfg(target_os = "linux")]
+        if r.cmd == "fetch" {
+            return self.fetch_cmd(&r.args, r.reply.clone());
         }
         if r.cmd == "signin" {
             let _ = r.reply.send(self.signin(&r));

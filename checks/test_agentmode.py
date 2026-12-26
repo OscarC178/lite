@@ -180,7 +180,19 @@ def signed():
         open(F, "w").write("# none\n"); o = l("look", B + "/who"); check("signed: taken off the list, the site is read signed out", "Cookie: none" in o, o)
 
 
-ALL = ["signed", "first", "names", "short", "lean", "ads"]
+def fetch():
+    # D: with LITE_FETCH=on a page whose HTML holds its words needs no page process.
+    PAGES["/plain"] = "<title>Plain &amp; simple</title><h1>Tides</h1>" + WORDS + "<table><tr><td>2 May<td>High 05:02</table><p hidden>Not shown</p>"
+    PAGES["/built"] = "<title>Built</title><div id=r></div><script>r.textContent='Built by a script'</script>"
+    with Lite("am-fetch", LITE_FETCH="on") as l:
+        o = l("look", A + "/plain"); check("fetch: the words come with no page process", "mode: fetched" in o and "2 May High 05:02" in o and "Plain & simple" in o and "Not shown" not in o and l.pages() == 0, o)
+        o = l("look", A + "/plain", "--for", "2 May"); check("fetch: --for gives the row", "mode: fetched" in o and "High 05:02" in o and "Plain words" not in o, o)
+        o = l("look", A + "/built"); check("fetch: a page a script builds goes to a lean tab in the same command", "mode: lean" in o and "Built by a script" in o, o)
+        o = l("look", A + "/plain", "--for", "absent"); check("fetch: words that are not there are looked for in a tab", "mode: lean" in o and "0" in o, o)
+        o = l("look", A + "/count", "click Count"); check("fetch: a page to act on is opened", "mode: lean" in o and "1" in o, o)
+
+
+ALL = ["fetch", "signed", "first", "names", "short", "lean", "ads"]
 if __name__ == "__main__":
     for ip in ("127.0.0.1", "127.0.0.2"):
         s = http.server.ThreadingHTTPServer((ip, PORT), H); s.daemon_threads = True
