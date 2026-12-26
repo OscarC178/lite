@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+# cloud/shim/systemctl - stand-in for the few `systemctl --user` calls the tests make on
+# units started by cloud/shim/systemd-run:
+#   systemctl --user show -p MainPID|ActiveState|ControlGroup --value UNIT
+#   systemctl --user is-active UNIT
+#   systemctl --user stop UNIT       (SIGTERM, 3 s, then the whole cgroup is killed)
+# Anything else goes to the real systemctl.
+set -u
+cgroot="${LITE_SHIM_CGROOT:-/sys/fs/cgroup/unified}"
+state="${XDG_RUNTIME_DIR:-/nonexistent}/lite-shim"
+orig=("$@")
+real() { exec /usr/bin/systemctl "${orig[@]}"; }
+[ "${1:-}" = "--user" ] || real
+shift
+verb="${1:-}"; shift || true
+prop=""; unit=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -p) prop="$2"; shift 2 ;;
+    --value) shift ;;
+    -*) real ;;
+    *) unit="$1"; shift ;;
+  esac
+done
+[ -n "$unit" ] || real
+case "$unit" in *.service) ;; *) unit="$unit.service" ;; esac
+pid=$(cat "$state/$unit.pid" 2>/dev/null || true)
+alive() { [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; }
+case "$verb" in
+  show)
+    case "$prop" in
+      MainPID) if alive; then echo "$pid"; else echo 0; fi ;;
+      ActiveState) if alive; then echo active; else echo inactive; fi ;;
+      # tests prepend /sys/fs/cgroup; from outside the unit, v2 is under unified/
+      ControlGroup) if alive; then echo "${cgroot#/sys/fs/cgroup}/$unit"; else echo; fi ;;
+      *) echo "systemctl shim: property not supported: $prop" >&2; exit 1 ;;
+    esac ;;
+  is-active) if alive; then echo active; else echo inactive; exit 3; fi ;;
+  stop)
+    alive || exit 0
+    kill -TERM "$pid" 2>/dev/null
+    for _ in $(seq 30); do alive || break; sleep 0.1; done
+    [ -e "$cgroot/$unit/cgroup.kill" ] && echo 1 > "$cgroot/$unit/cgroup.kill"
+    for _ in $(seq 50); do [ -e "$state/$unit.pid" ] || break; sleep 0.1; done ;;
+  *) real ;;
+esac

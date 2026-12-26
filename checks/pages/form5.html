@@ -1,0 +1,25 @@
+<!doctype html><title>Four-step form</title>
+<h1>Booking</h1>
+<form id=f onsubmit="return false">
+<section id=s1><h2>Step 1 of 4</h2>
+<label for=n>Full name</label><input id=n><label for=e>Email</label><input id=e type=email>
+<button type=button onclick="go(2)">Next</button></section>
+<section id=s2 hidden><h2>Step 2 of 4</h2>
+<label for=pl>Plan</label><select id=pl><option>Choose</option><option>Bronze</option><option>Silver</option><option>Gold</option></select>
+<label><input type=checkbox id=nw> Send me news</label>
+<button type=button onclick="go(3)">Next</button></section>
+<section id=s3 hidden></section>
+<section id=s4 hidden><h2>Step 4 of 4</h2>
+<label><input type=checkbox id=ag> I agree to the terms</label>
+<button type=button onclick="send()">Send</button></section>
+</form><p id=done></p>
+<script>
+function go(k){document.querySelectorAll('section').forEach(s=>s.hidden=true);
+ if(k==3){setTimeout(()=>{const s=document.getElementById('s3');
+  s.innerHTML='<h2>Step 3 of 4</h2><fieldset><legend>Group size</legend><label><input type=radio name=g value="1-5"> 1-5</label><label><input type=radio name=g value="6-10"> 6-10</label></fieldset><label for=pc>Postcode</label><input id=pc><button type=button onclick="go(4)">Continue</button>';
+  s.hidden=false},400)} else document.getElementById('s'+k).hidden=false}
+function send(){const g=(document.querySelector('input[name=g]:checked')||{}).value||'none';
+ if(!document.getElementById('ag').checked){document.getElementById('done').textContent='Please agree first';return}
+ document.getElementById('f').hidden=true;
+ document.getElementById('done').textContent=`Thank you, ${n.value}: ${pl.value}, news ${nw.checked?'yes':'no'}, group ${g}, postcode ${pc.value}, email ${e.value}, ref FX-55`}
+</script>

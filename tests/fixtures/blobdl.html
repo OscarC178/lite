@@ -1,0 +1,3 @@
+<!doctype html><title>Blob download</title>
+<!-- Fix pass r9 (red team): a script-built file saved through a blob: link, the usual CSV export. -->
+<button onclick="const b=new Blob(['a,b\n1,2\n'],{type:'text/csv'});const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download='export.csv';document.body.appendChild(a);a.click();">Export</button>

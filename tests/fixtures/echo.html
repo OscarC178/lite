@@ -1,0 +1,7 @@
+<!doctype html><meta charset="utf-8"><title>Echo fixture</title>
+<!-- Round 7: "Show" writes the field's value exactly, spaces as middle dots, so runs
+of spaces survive text reading. -->
+<h1>Echo</h1>
+<label>Surname <input id="s"></label> <button id="show">Show</button>
+<p id="out">Nothing</p>
+<script>document.getElementById('show').onclick = () => (document.getElementById('out').textContent = 'Value=[' + document.getElementById('s').value.replace(/ /g, '·') + ']');</script>

@@ -1,0 +1,8 @@
+<!doctype html><meta charset="utf-8"><title>Local start</title>
+<h1>Local start</h1>
+<p>A local page with one link out.</p>
+<a id="out" href="#">Out to the web</a>
+<script>
+const to = new URLSearchParams(location.search).get('to');
+if (to) document.getElementById('out').href = to;
+</script>

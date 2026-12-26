@@ -1,0 +1,92 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Wait test</title>
+<!-- Test page for `litectl wait` and `--wait` (tests/r2.py wait). Each button makes text
+     appear or go after a delay. window.__shown records when each step text was put on
+     screen (Date.now()), so the test can tell early and late replies apart. -->
+<style>
+  .ghost { opacity: 0; }
+  .clear { color: transparent; }
+  .fade { transition: opacity 0.4s; }
+</style>
+<h1>Wait test</h1>
+<p>Delay ms: <input id="delay" value="500" aria-label="Delay ms"></p>
+<button id="step">Run step</button>
+<button id="cycle">Reload status</button>
+<button id="ghost">Show ghost</button>
+<button id="clear">Show clear</button>
+<button id="spin">Spin</button>
+<button id="quiet">Change silently</button>
+<button id="showlink">Show link</button>
+<a id="away" href="/slow?ms=700&t=Arrived+safely">Go to slow page</a>
+<p id="status">Status: Done</p>
+<div id="log"></div>
+<script>
+  window.__shown = {};
+  // ?d=N sets the delay field at load.
+  const q = new URLSearchParams(location.search).get('d');
+  if (q) document.getElementById('delay').value = q;
+  let n = 0;
+  const d = () => parseInt(document.getElementById('delay').value, 10) || 0;
+  const log = document.getElementById('log');
+  // Step k: text appears after the delay.
+  document.getElementById('step').onclick = () => {
+    const k = ++n;
+    setTimeout(() => {
+      const p = document.createElement('p');
+      p.textContent = `Step ${k} finished`;
+      log.appendChild(p);
+      window.__shown[k] = Date.now();
+    }, d());
+  };
+  // Done -> Loading -> Done
+  document.getElementById('cycle').onclick = () => {
+    const s = document.getElementById('status');
+    s.textContent = 'Status: Loading';
+    setTimeout(() => { s.textContent = 'Status: Done'; window.__shown.cycle = Date.now(); }, d());
+  };
+  // Text in the DOM at once but invisible (opacity 0) until the delay.
+  document.getElementById('ghost').onclick = () => {
+    const p = document.createElement('p');
+    p.className = 'ghost';
+    p.textContent = 'Ghost text here';
+    log.appendChild(p);
+    setTimeout(() => { p.className = ''; window.__shown.ghost = Date.now(); }, d());
+  };
+  // Same with a transparent colour.
+  document.getElementById('clear').onclick = () => {
+    const p = document.createElement('p');
+    p.className = 'clear';
+    p.textContent = 'Clear text here';
+    log.appendChild(p);
+    setTimeout(() => { p.className = ''; window.__shown.clear = Date.now(); }, d());
+  };
+  // A spinner that goes after the delay (wait --gone).
+  document.getElementById('spin').onclick = () => {
+    const p = document.createElement('p');
+    p.id = 'spinner';
+    p.textContent = 'Working spinner';
+    log.appendChild(p);
+    setTimeout(() => { p.remove(); window.__shown.spin = Date.now(); }, d());
+  };
+  // The page answers after the delay with no DOM change before it.
+  document.getElementById('quiet').onclick = () => {
+    setTimeout(() => {
+      const p = document.createElement('p');
+      p.textContent = 'Silent answer';
+      log.appendChild(p);
+      window.__shown.quiet = Date.now();
+    }, d());
+  };
+  // A link that appears after the delay; following it says "Reached part two".
+  document.getElementById('showlink').onclick = () => {
+    setTimeout(() => {
+      const a = document.createElement('a');
+      a.href = '#two';
+      a.textContent = 'Part two';
+      a.onclick = (e) => { e.preventDefault(); const p = document.createElement('p'); p.textContent = 'Reached part two'; log.appendChild(p); };
+      log.appendChild(a);
+      window.__shown.link = Date.now();
+    }, d());
+  };
+</script>

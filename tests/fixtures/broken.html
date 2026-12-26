@@ -1,0 +1,13 @@
+<!doctype html><meta charset="utf-8"><title>Notes</title>
+<h1>Notes</h1>
+<p>Write a note and press Save.</p>
+<textarea aria-label="Note" rows="3"></textarea>
+<button id="save">Save</button>
+<p id="status">Not saved yet</p>
+<script>
+document.getElementById('save').addEventListener('click', () => {
+  const box = document.querySelector('textarea');
+  storeNote(box.value);
+  document.getElementById('status').textContent = 'Saved';
+});
+</script>

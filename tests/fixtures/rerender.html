@@ -1,0 +1,18 @@
+<!doctype html><meta charset="utf-8"><title>Re-render fixture</title>
+<!-- B-b: the Save button is thrown away and drawn again (same text) on each re-render,
+     the way frameworks do. An old ref to it must be refused. -->
+<h1>Re-render</h1>
+<div id="app"></div>
+<p id="saves">Saves: 0</p>
+<button id="rr" type="button">Re-render</button>
+<script>
+window.saves = 0;
+function render() {
+  const b = document.createElement('button');
+  b.type = 'button'; b.textContent = 'Save';
+  b.onclick = () => { window.saves++; document.getElementById('saves').textContent = 'Saves: ' + window.saves; };
+  document.getElementById('app').replaceChildren(b);
+}
+render();
+document.getElementById('rr').onclick = render;
+</script>

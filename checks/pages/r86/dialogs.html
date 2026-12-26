@@ -1,0 +1,8 @@
+<!doctype html><meta charset=utf-8><title>Dialogs</title><h1>Dialogs</h1>
+<button onclick="alert('Hello alert')">Alert</button>
+<button onclick="document.getElementById('r').textContent='confirm='+confirm('Sure?')">Confirm</button>
+<button onclick="document.getElementById('r').textContent='prompt='+prompt('Your name?','x')">Prompt</button>
+<button onclick="alert('one');alert('two')">Two alerts</button>
+<button onclick="window.onbeforeunload=e=>{e.preventDefault();e.returnValue='x'};document.getElementById('r').textContent='leave armed'">Arm leave</button>
+<a href="t1.html">Go to T1</a>
+<pre id=r></pre>

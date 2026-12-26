@@ -1,0 +1,38 @@
+<!doctype html><meta charset="utf-8"><title>Controls fixture</title>
+<!-- B-d: every kind of control lite must drive with page scripts on. Results show in #out. -->
+<style>body{font:15px sans-serif;margin:20px} #menu[hidden]{display:none} .fake{display:inline-block;padding:4px 8px;border:1px solid #888;cursor:pointer}</style>
+<h1>Controls</h1>
+<form id="f">
+  <label>Name <input id="name" name="name"></label>
+  <label>Email <input id="email" type="email"></label>
+  <label>Age <input id="age" type="number"></label>
+  <label>Password <input id="pw" type="password"></label><br>
+  <label>Notes <textarea id="notes"></textarea></label><br>
+  <label>Colour <select id="colour"><option value="">Pick one</option><option value="r">Red</option><option value="g">Green</option><option value="b">Blue</option></select></label>
+  <label><input type="checkbox" id="agree"> I agree</label>
+  <label><input type="radio" name="size" value="s"> Small</label>
+  <label><input type="radio" name="size" value="l"> Large</label>
+  <button type="submit">Send</button>
+</form>
+<p><button id="count" type="button">Add one</button> <span class="fake" role="button" id="fake">Fake button</span>
+<button id="menuBtn" aria-expanded="false" type="button">Menu</button></p>
+<ul id="menu" hidden><li><a href="#" id="m1">First item</a></li><li><a href="#" id="m2">Second item</a></li></ul>
+<div id="ed" contenteditable="true" style="border:1px solid #aaa;min-height:2em"></div>
+<p><a href="page2.html" id="link">Go to page two</a></p>
+<p id="out">Nothing yet</p>
+<script>
+const out = (s) => (document.getElementById('out').textContent = s);
+let n = 0, keys = 0;
+document.getElementById('count').onclick = () => out('Count ' + (++n));
+document.getElementById('fake').addEventListener('click', () => out('Fake clicked'));
+document.getElementById('f').addEventListener('submit', (e) => { e.preventDefault(); out('Sent name=' + document.getElementById('name').value + ' colour=' + document.getElementById('colour').value + ' agree=' + document.getElementById('agree').checked); });
+document.getElementById('colour').addEventListener('change', (e) => out('Colour ' + e.target.value));
+document.getElementById('agree').addEventListener('change', (e) => out('Agree ' + e.target.checked));
+document.querySelectorAll('[name=size]').forEach((r) => r.addEventListener('change', (e) => out('Size ' + e.target.value)));
+document.getElementById('name').addEventListener('input', (e) => out('Typing ' + e.target.value));
+const mb = document.getElementById('menuBtn');
+mb.onclick = () => { const m = document.getElementById('menu'); m.hidden = !m.hidden; mb.setAttribute('aria-expanded', String(!m.hidden)); };
+document.querySelectorAll('#menu a').forEach((a) => a.addEventListener('click', (e) => { e.preventDefault(); out('Menu ' + a.textContent); }));
+document.addEventListener('keydown', (e) => { if (e.key === 'k' && e.target === document.body) out('Key k ' + (++keys)); if (e.key === 'Escape') out('Escape pressed'); });
+document.getElementById('ed').addEventListener('input', (e) => out('Edited ' + e.target.innerText));
+</script>

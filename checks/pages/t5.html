@@ -1,0 +1,8 @@
+<!doctype html><html><head><meta charset=utf-8><title>Hidden dup</title>
+<script>
+function L(s){document.getElementById('log').textContent+=s+'\n';}
+document.addEventListener('click',e=>{const b=e.target.closest('button,a,[role=button]'); if(b) L('CLICKED:'+(b.id||'?'));},true);
+document.addEventListener('input',e=>{const t=e.target; L('FILLED:'+(t.id||t.name||'?')+'='+(t.type=='checkbox'||t.type=='radio'?t.checked:t.value));},true);
+document.addEventListener('change',e=>{const t=e.target; if(t.tagName=='SELECT') L('SELECT:'+t.id+'='+t.value);},true);
+</script></head><body><h1>Hidden dup</h1>
+<button id=hsubmit style="display:none">Submit</button> <button id=vsubmitorder>Submit order</button><br><button id=offconfirm style="position:absolute;left:-9999px">Confirm</button> <button id=vconfirmall>Confirm all</button><br><button id=opac0 style="opacity:0">Cancel</button> <button id=vcancelsub>Cancel subscription</button><h2>Log</h2><pre id=log></pre></body></html>

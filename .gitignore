@@ -1,0 +1,45 @@
+# Build output and scratch
+target/
+run/
+runs/
+release/
+tmp/
+__pycache__/
+node_modules/
+*.blob
+checks/results/
+
+# Secrets: never commit passwords, keys or tokens
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+id_rsa*
+id_ed25519*
+*.kdbx
+secrets/
+credentials*.json
+*token*.json
+.netrc
+.npmrc
+rclone.conf
+
+# Personal browser data: profiles, cookies, history, downloads
+profile/
+profiles/
+*.sqlite
+*.sqlite-*
+cookies*
+!playbooks/cookies.md
+!tests/fixtures/cookie.html
+history.json
+Downloads/
+
+# The private test lab: hidden test sites and answers, sealed file lists, activity logs
+lab/
+
+# Local agent settings
+.claude/settings.local.json

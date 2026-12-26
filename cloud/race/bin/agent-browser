@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# race wrapper: agent-browser on the shared Chromium, in the current run's profile, timed.
+race="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"
+. "$race/current.env"; . "$race/logrun.sh"
+export AGENT_BROWSER_EXECUTABLE_PATH="$CHROME" AGENT_BROWSER_PROFILE="$CHROME_PROFILE" \
+  AGENT_BROWSER_SESSION="$AB_SESSION" AGENT_BROWSER_ARGS="--window-size=1280,800"
+real="$(npm root -g)/agent-browser/bin/agent-browser.js"; [ -e "$real" ] || real="$(dirname "$(command -v node)")/agent-browser"
+RACE_ARGS=("$@")
+first() { "$real" "$@"; rc=$?
+  # the window is 1280x800 for every tool: set once, right after the browser first starts
+  if [ ! -e "$RACE_DIR/viewport-set" ] && "$real" session list 2>/dev/null | grep -q "$AB_SESSION"; then
+    "$real" set viewport 1280 800 >/dev/null 2>&1 && touch "$RACE_DIR/viewport-set"; fi
+  return $rc; }
+logrun first "$@"

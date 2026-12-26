@@ -1,0 +1,10 @@
+<!doctype html><meta charset="utf-8"><title>Upload</title>
+<h1>Send a file</h1>
+<label>Your file <input type="file" id="f"></label>
+<p id="out">No file chosen</p>
+<script>
+document.getElementById('f').addEventListener('change', async (e) => {
+  const f = e.target.files[0];
+  document.getElementById('out').textContent = f ? 'Chosen ' + f.name + ' (' + f.size + ' bytes): ' + (await f.text()).slice(0, 40) : 'No file chosen';
+});
+</script>

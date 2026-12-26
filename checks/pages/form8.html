@@ -1,0 +1,16 @@
+<!doctype html><html><head><title>Dive booking</title></head><body>
+<h1>Dive booking</h1>
+<form id="f" onsubmit="return false">
+<div id="s1"><fieldset><legend>Certification</legend>
+<label><input type="radio" name="cert" value="ow"> Open Water</label>
+<label><input type="radio" name="cert" value="aow"> Advanced Open Water</label>
+<label><input type="radio" name="cert" value="r"> Rescue Diver</label></fieldset>
+<label>Number of dives <input name="dives" type="number"></label>
+<button type="button" id="next">Next</button></div>
+<div id="s2" hidden><p id="sum"></p><button type="button" id="ok">Confirm</button></div>
+</form><p id="out"></p>
+<script>
+const v = () => { const r = document.querySelector('input[name=cert]:checked'); return r ? r.parentElement.textContent.trim() : ''; };
+next.onclick = () => { if (!v()) { out.textContent = 'Choose a certification.'; return; } s1.hidden = true; s2.hidden = false; sum.textContent = 'Check: ' + v() + ', ' + document.querySelector('input[name=dives]').value + ' dives'; };
+ok.onclick = () => { s2.hidden = true; out.textContent = 'Booked: ' + v() + ', ' + document.querySelector('input[name=dives]').value + ' dives.'; };
+</script></body></html>

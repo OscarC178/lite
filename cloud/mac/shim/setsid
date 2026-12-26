@@ -1,0 +1,3 @@
+#!/bin/sh
+# macOS has no setsid command; the scripts that use it only want a background process.
+exec "$@"

@@ -1,0 +1,21 @@
+<!doctype html><meta charset="utf-8"><title>Banner fixture</title>
+<!-- Round 5 (#130): each banner's own Close button sits under a decorative layer that
+     belongs to the banner itself. Clicking Close must work; Buy stays covered. -->
+<style>
+#b1{position:fixed;left:0;right:0;bottom:0;height:90px;background:#fde;padding:10px}
+#b1 .shine{position:absolute;inset:0;background:linear-gradient(90deg,transparent,rgba(255,255,255,.2))}
+#b2{position:fixed;left:0;right:0;top:0;height:70px;background:#def;padding:10px}
+#b2::after{content:"";position:absolute;inset:0}
+#cover{position:fixed;left:0;right:0;top:80px;bottom:100px;background:rgba(0,0,0,.3)}
+</style>
+<h1>Shop</h1>
+<p style="margin-top:200px"><button id="buy" type="button">Buy now</button></p>
+<p id="out">Nothing yet</p>
+<div id="cover"></div>
+<div id="b1">Please donate today. <button id="c1" type="button">Close donation</button><span class="shine"></span></div>
+<div id="b2">We use cookies. <button id="c2" type="button">Close cookies</button></div>
+<script>
+document.getElementById('buy').onclick = () => (document.getElementById('out').textContent = 'Bought');
+document.getElementById('c1').onclick = () => { document.getElementById('b1').remove(); document.getElementById('out').textContent += ' donation-closed'; };
+document.getElementById('c2').onclick = () => { document.getElementById('b2').remove(); document.getElementById('out').textContent += ' cookies-closed'; };
+</script>

@@ -1,0 +1,5 @@
+<!doctype html><title>Multi</title><h1>Signup</h1>
+<div id=s1><label>Full name <input id=fn></label><button id=n1 onclick="if(!fn.value){msg.textContent='Name is required';}else{s1.style.display='none';s2.style.display='block'}">Next</button></div>
+<div id=s2 style="display:none"><label>Plan <select id=plan><option>Basic</option><option>Gold</option></select></label><label><input type=checkbox id=terms>Terms</label><button id=n2 onclick="s2.style.display='none';s3.style.display='block'">Next</button></div>
+<div id=s3 style="display:none"><button id=sub onclick="document.body.insertAdjacentHTML('beforeend','<p>SUBMITTED '+fn.value+' '+plan.value+' '+terms.checked+'</p>')">Send</button></div>
+<p id=msg></p>

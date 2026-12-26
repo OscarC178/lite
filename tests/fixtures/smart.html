@@ -1,0 +1,34 @@
+<!doctype html><meta charset="utf-8"><title>Smart wait fixture</title>
+<!-- Round 5, idea 1: each button changes the page in a different way after the click.
+     window.__shown[name] = Date.now() when the change is on the page. -->
+<h1>Smart wait</h1>
+<button id="link50">Link at 50 ms</button>
+<button id="fetch">Fetch then show</button>
+<button id="chain">Fetch text chain</button>
+<button id="channel">Framework update</button>
+<button id="frame">Next frame update</button>
+<button id="timers">Timer chain</button>
+<button id="xhr">XHR then show</button>
+<button id="noop">Do nothing</button>
+<button id="anim">Start animation</button>
+<div id="out"></div>
+<p id="tick">0</p>
+<script>
+window.__shown = {};
+const out = document.getElementById('out');
+const put = (k, html) => { const d = document.createElement('div'); d.innerHTML = html; out.appendChild(d); window.__shown[k] = Date.now(); };
+const q = new URLSearchParams(location.search);
+// ?poll=1: endless background requests every 300 ms (not caused by any click).
+if (q.get('poll')) setInterval(() => fetch('/slow?ms=200&t=p').then((r) => r.text()), 300);
+// ?anim=1: endless animation from load.
+if (q.get('anim')) { const t = document.getElementById('tick'); let n = 0; const f = () => { t.textContent = ++n; requestAnimationFrame(f); }; requestAnimationFrame(f); }
+document.getElementById('link50').onclick = () => setTimeout(() => put('link50', '<a href="#x">Fresh link fifty</a>'), 50);
+document.getElementById('fetch').onclick = () => fetch('/slow?ms=400&t=a').then(() => put('fetch', '<p>Fetched result ready</p>'));
+document.getElementById('chain').onclick = () => fetch('/slow?ms=300&t=b').then((r) => r.text()).then(() => setTimeout(() => put('chain', '<p>Chain result ready</p>'), 20));
+document.getElementById('channel').onclick = () => { const c = new MessageChannel(); c.port1.onmessage = () => put('channel', '<p>Framework rendered</p>'); c.port2.postMessage(1); };
+document.getElementById('frame').onclick = () => requestAnimationFrame(() => put('frame', '<p>Frame rendered</p>'));
+document.getElementById('timers').onclick = () => setTimeout(() => setTimeout(() => setTimeout(() => put('timers', '<p>Timers done</p>'), 100), 100), 100);
+document.getElementById('xhr').onclick = () => { const x = new XMLHttpRequest(); x.open('GET', '/slow?ms=350&t=c'); x.onload = () => put('xhr', '<p>XHR result ready</p>'); x.send(); };
+document.getElementById('noop').onclick = () => {};
+document.getElementById('anim').onclick = () => { const t = document.getElementById('tick'); let n = 0; const f = () => { t.textContent = 'a' + (++n); requestAnimationFrame(f); }; requestAnimationFrame(f); };
+</script>

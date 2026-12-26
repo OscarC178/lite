@@ -1,0 +1,58 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Sea kayak booking</title></head><body>
+<h1>Sea kayak course booking</h1>
+<form id="f" onsubmit="return false">
+<section data-step="1"><h2>Step 1 of 4 | About you</h2>
+<p><label for="nm">Full name</label> <input id="nm"></p>
+<p><label for="age">Age (years)</label> <input id="age" type="number"></p>
+<p><label for="sw">Can you swim 50 metres?</label> <select id="sw"><option value="">Choose…</option><option>Yes</option><option>No</option></select></p>
+<p class="err" id="e1"></p>
+</section>
+<section data-step="2" hidden><h2>Step 2 of 4 | Course</h2>
+<fieldset><legend>Course</legend>
+<label><input type="radio" name="course" value="one"> One-star award, 2 days (£140)</label>
+<label><input type="radio" name="course" value="two"> Two-star award, 3 days (£210)</label>
+</fieldset>
+<p><label for="sd">Start date</label> <select id="sd"><option value="">Choose…</option></select></p>
+<p class="err" id="e2"></p>
+</section>
+<section data-step="3" hidden><h2>Step 3 of 4 | Kit</h2>
+<p><label><input type="checkbox" id="ws"> Wetsuit hire</label></p>
+<p><label><input type="checkbox" id="nb"> Neoprene boots hire</label></p>
+<p><label><input type="checkbox" id="cg" checked> Cag (spray jacket) hire</label></p>
+<p><label for="pl">Packed lunch</label> <select id="pl"><option>No</option><option>Yes</option></select></p>
+</section>
+<section data-step="4" hidden><h2>Step 4 of 4 | Check</h2>
+<p><label><input type="checkbox" id="sf"> I have read the safety notes</label></p>
+<p class="err" id="e4"></p>
+<button type="button" id="confirm">Confirm booking</button>
+</section>
+<p><button type="button" id="back">Back</button> <button type="button" id="next">Next</button></p>
+</form>
+<div id="done"></div>
+<script>
+// A 4-step form. Next is refused (with a message) until the step is valid.
+let step = 1;
+const S = n => document.querySelector(`[data-step="${n}"]`);
+function show() { for (let i = 1; i <= 4; i++) S(i).hidden = i !== step; document.getElementById('next').hidden = step === 4; }
+function valid() {
+  if (step === 1) { if (document.getElementById('sw').value !== 'Yes') { document.getElementById('e1').textContent = 'You must be able to swim 50 metres to take part.'; return false; } }
+  if (step === 2) { if (!document.getElementById('sd').value) { document.getElementById('e2').textContent = 'Choose a course and a start date.'; return false; } }
+  return true;
+}
+document.getElementById('next').onclick = () => { if (valid() && step < 4) { step++; show(); } };
+document.getElementById('back').onclick = () => { if (step > 1) { step--; show(); } };
+// Start dates appear only after a course is chosen, a moment later (like a fetch).
+document.querySelectorAll('input[name=course]').forEach(r => r.onchange = () => setTimeout(() => {
+  const sd = document.getElementById('sd');
+  sd.innerHTML = '<option value="">Choose…</option>' + (r.value === 'one' ? ['2027-04-17', '2027-05-15', '2027-06-12'] : ['2027-07-03']).map(d => `<option>${d}</option>`).join('');
+}, 400));
+document.getElementById('confirm').onclick = () => {
+  if (!document.getElementById('sf').checked) { document.getElementById('e4').textContent = 'Tick the safety box.'; return; }
+  const c = document.querySelector('input[name=course]:checked');
+  document.getElementById('done').textContent = 'Booking confirmed: ' + document.getElementById('nm').value + ', age ' + document.getElementById('age').value +
+    ', ' + (c ? c.value : '-') + ', ' + document.getElementById('sd').value + ', wetsuit ' + document.getElementById('ws').checked + ', boots ' + document.getElementById('nb').checked +
+    ', cag ' + document.getElementById('cg').checked + ', lunch ' + document.getElementById('pl').value;
+  document.getElementById('f').hidden = true;
+};
+show();
+</script></body></html>

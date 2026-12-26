@@ -1,0 +1,44 @@
+#!/usr/bin/env python3
+"""`coredumpctl` for the tests: macOS's crash reports of lite itself.
+  list [--since @SECONDS|'YYYY-MM-DD HH:MM:SS']   one a line, the process number fifth
+  info PID                                        that report: unit, file and what crashed
+The unit comes from the notes of cloud/mac/run.sh (see cloud/mac/units.sh)."""
+import glob, json, os, subprocess, sys, time
+
+HERE = os.path.dirname(os.path.realpath(__file__))
+LOGS = os.path.expanduser('~/Library/Logs/DiagnosticReports')
+
+
+def reports():
+    for f in sorted(glob.glob(LOGS + '/lite-*.ips') + glob.glob(LOGS + '/Retired/lite-*.ips'), key=os.path.getmtime):
+        try:
+            yield json.loads(open(f, errors='replace').read().split('\n', 1)[1]).get('pid', 0), f
+        except (ValueError, IndexError, OSError):
+            yield 0, f  # a report that cannot be read is still a crash
+
+
+a = [x for x in sys.argv[1:] if x not in ('--no-pager', '--no-legend')]
+if a[:1] == ['list']:
+    since = time.time() - 1800
+    if '--since' in a:
+        s = a[a.index('--since') + 1]
+        since = float(s[1:]) if s.startswith('@') else time.mktime(time.strptime(s, '%Y-%m-%d %H:%M:%S'))
+    time.sleep(float(os.environ.get('LITE_REPORT_WAIT', '6')))  # macOS writes a report some seconds after the crash
+    for pid, f in reports():
+        if os.path.getmtime(f) >= since:
+            print('- - - -', pid, '0 0 SIG present lite', f)
+elif a[:1] == ['info'] and len(a) > 1:
+    units = {}
+    d = os.environ.get('LITE_UNITS_DIR') or subprocess.run(
+        ['bash', '-c', '. "$1"; echo "$units"', '-', HERE + '/../units.sh'], capture_output=True, text=True).stdout.strip()
+    try:
+        units = dict(l.split(None, 1) for l in open(d + '/started').read().splitlines() if ' ' in l)
+    except OSError:
+        pass
+    for pid, f in reports():
+        if str(pid) == a[1]:
+            print(f'           PID: {pid} (lite)\n          Unit: {units.get(a[1], "not known")}\n       Storage: {f}')
+            sys.stdout.flush()
+            subprocess.run([sys.executable, HERE + '/../crash.py', f], stderr=subprocess.DEVNULL)
+else:
+    sys.exit('coredumpctl shim: list or info PID only')

@@ -1,0 +1,72 @@
+#!/usr/bin/env bash
+# cloud/shim/systemd-run - stand-in for `systemd-run --user` where there is no systemd
+# (cloud containers: PID 1 is not systemd, `systemctl --user` says "Failed to connect to bus").
+# It understands only what run.sh sends. What it does:
+#   - makes a cgroup v2 folder <unit>.service under $LITE_SHIM_CGROOT and starts the
+#     command inside it (Delegate=yes: the folder is the command's to reshape);
+#   - gives the command a private mount namespace with cgroup v2 at /sys/fs/cgroup, where
+#     lite looks for it (here the host mounts v2 at /sys/fs/cgroup/unified);
+#   - MemoryMax: a cgroup v1 memory group with that hard limit, if the v1 memory
+#     controller is writable (lite cannot read its figures; the kernel still enforces it);
+#   - when the command ends, kills what is left in the cgroup (KillMode=control-group);
+#   - waits and returns the command's exit code (--wait --pipe).
+# Not done: MemoryHigh, TimeoutStopSec other than 3 s, journald, anything else.
+set -u
+cgroot="${LITE_SHIM_CGROOT:-/sys/fs/cgroup/unified}"
+state="${XDG_RUNTIME_DIR:?XDG_RUNTIME_DIR must be set}/lite-shim"
+unit=""; envs=(); mem_max=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --user|--quiet|--collect|--wait|--pipe|--same-dir) shift ;;
+    --unit) unit="$2"; shift 2 ;;
+    --unit=*) unit="${1#--unit=}"; shift ;;
+    -p) case "$2" in MemoryMax=*M) mem_max="${2#MemoryMax=}"; mem_max="${mem_max%M}" ;; esac; shift 2 ;;
+    --setenv=*) envs+=("${1#--setenv=}"); shift ;;
+    --) shift; break ;;
+    *) echo "systemd-run shim: option not supported: $1" >&2; exit 2 ;;
+  esac
+done
+[ -n "$unit" ] || unit="run-$$"
+case "$unit" in *.service) ;; *) unit="$unit.service" ;; esac
+cg="$cgroot/$unit"
+mkdir -p "$state" || exit 1
+mkdir "$cg" || { echo "systemd-run shim: cannot make $cg" >&2; exit 1; }
+# cgroup v1 memory group for the cap, beside our own v1 memory group.
+memcg=""
+if [ -n "$mem_max" ]; then
+  own=$(sed -n 's/^[0-9]*:memory://p' /proc/self/cgroup)
+  if [ -n "$own" ] && mkdir "/sys/fs/cgroup/memory$own/$unit" 2>/dev/null; then
+    memcg="/sys/fs/cgroup/memory$own/$unit"
+    echo $(( mem_max * 1024 * 1024 )) > "$memcg/memory.limit_in_bytes" || memcg=""
+  fi
+fi
+# The user manager's environment is small; so is this one. The proxy and certificate
+# variables are kept because cloud sessions reach the web only through them.
+base=("PATH=$PATH" "HOME=${HOME:-/root}" "USER=${USER:-root}" "LANG=${LANG:-C.UTF-8}")
+for v in https_proxy HTTPS_PROXY no_proxy NO_PROXY SSL_CERT_FILE; do
+  [ -n "${!v:-}" ] && base+=("$v=${!v}")
+done
+(
+  echo "$BASHPID" > "$cg/cgroup.procs" || exit 1
+  [ -n "$memcg" ] && echo "$BASHPID" > "$memcg/cgroup.procs"
+  exec env -i "${base[@]}" "${envs[@]}" unshare -m --propagation private \
+    bash -c 'mount -t cgroup2 none /sys/fs/cgroup && exec "$@"' start "$@"
+) &
+pid=$!
+echo "$pid" > "$state/$unit.pid"
+trap 'kill -TERM "$pid" 2>/dev/null' TERM INT
+rc=0
+while :; do
+  wait "$pid"; rc=$?
+  kill -0 "$pid" 2>/dev/null || break
+done
+# KillMode=control-group: nothing of the unit outlives its main process.
+echo 1 > "$cg/cgroup.kill" 2>/dev/null
+for _ in $(seq 50); do
+  find "$cg" -depth -type d -exec rmdir {} \; 2>/dev/null
+  [ -d "$cg" ] || break
+  sleep 0.1
+done
+[ -n "$memcg" ] && rmdir "$memcg" 2>/dev/null
+rm -f "$state/$unit.pid"
+exit "$rc"

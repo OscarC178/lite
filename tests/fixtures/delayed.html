@@ -1,0 +1,22 @@
+<!doctype html><meta charset="utf-8"><title>Delayed fixture</title>
+<!-- Idea 23: each Step button shows its result only after a delay (100-1200 ms), through
+     several DOM changes, like a page waiting on a server. -->
+<h1>Delayed</h1>
+<div id="steps"></div>
+<p id="out">Ready</p>
+<script>
+const delays = [100, 250, 400, 600, 800, 1000, 1200, 150, 700, 500];
+const box = document.getElementById('steps');
+delays.forEach((d, i) => {
+  const b = document.createElement('button');
+  b.type = 'button'; b.textContent = 'Step ' + (i + 1);
+  b.onclick = () => {
+    document.getElementById('out').textContent = 'Loading ' + (i + 1);
+    setTimeout(() => {
+      document.getElementById('out').textContent = 'Half ' + (i + 1);
+      setTimeout(() => (document.getElementById('out').textContent = 'Done ' + (i + 1)), Math.round(d / 2));
+    }, Math.round(d / 2));
+  };
+  box.append(b, ' ');
+});
+</script>

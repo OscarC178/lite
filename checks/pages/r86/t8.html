@@ -1,0 +1,8 @@
+<!doctype html><meta charset=utf-8><title>T8 two forms</title>
+<h1>Two forms</h1>
+<form id=a onsubmit="return false"><h2>Billing</h2><label>Name <input name=bname></label><label>Postcode <input name=bpc></label></form>
+<form id=b onsubmit="return false"><h2>Shipping</h2><label>Name <input name=sname></label><label>Postcode <input name=spc></label></form>
+<label>Email address <input name=email></label>
+<label>Email address confirm <input name=email2></label>
+<button onclick="document.getElementById('o').textContent=[...document.querySelectorAll('input')].map(i=>i.name+'='+i.value).join(' ')">Show</button>
+<pre id=o></pre>

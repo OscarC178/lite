@@ -1,0 +1,118 @@
+1798141934.371217369	1798141936.281623515	0	open https://www.buzzfeed.com/deliciousorca30/which-character-are-you-most-like-in-arthur-christmas 
+1798141936.350190381	1798141936.414822287	0	snapshot -i -c 
+1798141943.294646989	1798141973.342759190	1	eval --stdin 
+1798141978.408256077	1798141978.452185051	0	eval --stdin 
+1798141980.685765252	1798141981.246582920	0	click @e64 --observe 
+1798141984.381206128	1798141984.450754105	0	snapshot -i -c -s \[aria-label=Quiz\] 
+1798141984.520490441	1798141984.556716899	0	eval document.querySelector\(\'\[aria-label=Quiz\]\'\).outerHTML.slice\(0\,1500\) 
+1798141991.269990839	1798141991.308481813	0	eval --stdin 
+1798141991.372777572	1798141991.408476653	0	eval --stdin 
+1798141991.474485209	1798141991.507851581	0	eval --stdin 
+1798141991.573282357	1798141991.608950948	0	eval --stdin 
+1798141991.675590427	1798141991.711375714	0	eval --stdin 
+1798141991.777556159	1798141991.812768393	0	eval --stdin 
+1798141991.877697279	1798141991.914012496	0	eval --stdin 
+1798141991.979784357	1798141992.014571728	0	eval --stdin 
+1798141992.080747566	1798141992.117257865	0	eval --stdin 
+1798141992.181818721	1798141992.218969234	0	eval --stdin 
+1798141992.283350281	1798141992.318025516	0	eval --stdin 
+1798141992.383334258	1798141992.419355639	0	eval --stdin 
+1798141992.487351906	1798141992.524520893	0	eval --stdin 
+1798141992.589918985	1798141992.630061218	0	eval --stdin 
+1798141992.701575063	1798141992.738432469	0	eval --stdin 
+1798141996.814981609	1798141996.936807218	0	click \[aria-label=Quiz\]\ fieldset:not\(:has\(\[class\*=questionAnswered\]\)\)\ li\[class\*=answerWrapper\] 
+1798141997.004625231	1798141997.136399954	0	click \[aria-label=Quiz\]\ fieldset:not\(:has\(\[class\*=questionAnswered\]\)\)\ li\[class\*=answerWrapper\] 
+1798141997.202268990	1798141997.330333348	0	click \[aria-label=Quiz\]\ fieldset:not\(:has\(\[class\*=questionAnswered\]\)\)\ li\[class\*=answerWrapper\] 
+1798141997.402477816	1798141997.536421487	0	click \[aria-label=Quiz\]\ fieldset:not\(:has\(\[class\*=questionAnswered\]\)\)\ li\[class\*=answerWrapper\] 
+1798141997.606139200	1798141997.738080155	0	click \[aria-label=Quiz\]\ fieldset:not\(:has\(\[class\*=questionAnswered\]\)\)\ li\[class\*=answerWrapper\] 
+1798141997.804740755	1798141997.936899321	0	click \[aria-label=Quiz\]\ fieldset:not\(:has\(\[class\*=questionAnswered\]\)\)\ li\[class\*=answerWrapper\] 
+1798141998.006475961	1798141998.045435063	1	click \[aria-label=Quiz\]\ fieldset:not\(:has\(\[class\*=questionAnswered\]\)\)\ li\[class\*=answerWrapper\] 
+1798141998.116864768	1798141998.160001741	0	eval JSON.stringify\(\{q:document.querySelectorAll\(\'\[aria-label=Quiz\]\ fieldset\'\).length\,a:document.querySelectorAll\(\'\[aria-label=Quiz\]\ \[class\*=questionAnswered\]\'\).length\,t:document.querySelector\(\'\[aria-label=Quiz\]\'\).innerText.slice\(-700\)\}\) 
+1798142003.796569760	1798142003.835236552	1	click \[aria-label=Quiz\]\ fieldset:not\(:has\(\[class\*=questionAnswered\]\)\)\ li\[class\*=answerWrapper\] 
+1798142003.907744547	1798142003.944843398	0	eval \(\(\)=\>\{const\ b=\[...document.querySelectorAll\(\'\[aria-label=Quiz\]\ button\'\)\].find\(b=\>b.innerText.trim\(\)==\'Skip\'\)\;return\ b\?\'skip\ present\':\'no\ skip\'\}\)\(\) 
+1798142004.011911946	1798142004.101309371	0	find role button click --name Skip 
+1798142005.173590065	1798142005.212609175	0	eval JSON.stringify\(\{q:document.querySelectorAll\(\'\[aria-label=Quiz\]\ fieldset\'\).length\,a:document.querySelectorAll\(\'\[aria-label=Quiz\]\ \[class\*=questionAnswered\]\'\).length\,t:document.querySelector\(\'\[aria-label=Quiz\]\'\).innerText.slice\(-600\)\}\) 
+1798142007.260755751	1798142008.581008866	0	open https://www.buzzfeed.com/blueasteroid36/are-you-more-michael-buble-or-mariah-carey-this-christmas 
+1798142008.651280914	1798142008.787363515	0	click \[aria-label=Quiz\]\ fieldset:not\(:has\(\[class\*=questionAnswered\]\)\)\ li\[class\*=answerWrapper\] 
+1798142008.853288752	1798142008.986351525	0	click \[aria-label=Quiz\]\ fieldset:not\(:has\(\[class\*=questionAnswered\]\)\)\ li\[class\*=answerWrapper\] 
+1798142009.057378486	1798142009.219785331	0	click \[aria-label=Quiz\]\ fieldset:not\(:has\(\[class\*=questionAnswered\]\)\)\ li\[class\*=answerWrapper\] 
+1798142009.284736893	1798142009.419689166	0	click \[aria-label=Quiz\]\ fieldset:not\(:has\(\[class\*=questionAnswered\]\)\)\ li\[class\*=answerWrapper\] 
+1798142009.487825768	1798142009.620496052	0	click \[aria-label=Quiz\]\ fieldset:not\(:has\(\[class\*=questionAnswered\]\)\)\ li\[class\*=answerWrapper\] 
+1798142009.689618360	1798142009.819818692	0	click \[aria-label=Quiz\]\ fieldset:not\(:has\(\[class\*=questionAnswered\]\)\)\ li\[class\*=answerWrapper\] 
+1798142009.886638987	1798142010.019869650	0	click \[aria-label=Quiz\]\ fieldset:not\(:has\(\[class\*=questionAnswered\]\)\)\ li\[class\*=answerWrapper\] 
+1798142010.094750272	1798142010.220009243	0	click \[aria-label=Quiz\]\ fieldset:not\(:has\(\[class\*=questionAnswered\]\)\)\ li\[class\*=answerWrapper\] 
+1798142010.288479559	1798142010.420222893	0	click \[aria-label=Quiz\]\ fieldset:not\(:has\(\[class\*=questionAnswered\]\)\)\ li\[class\*=answerWrapper\] 
+1798142010.489720088	1798142010.619724528	0	click \[aria-label=Quiz\]\ fieldset:not\(:has\(\[class\*=questionAnswered\]\)\)\ li\[class\*=answerWrapper\] 
+1798142010.687083855	1798142010.836454736	0	click \[aria-label=Quiz\]\ fieldset:not\(:has\(\[class\*=questionAnswered\]\)\)\ li\[class\*=answerWrapper\] 
+1798142010.903090347	1798142011.038548465	0	click \[aria-label=Quiz\]\ fieldset:not\(:has\(\[class\*=questionAnswered\]\)\)\ li\[class\*=answerWrapper\] 
+1798142011.104517824	1798142011.236574103	0	click \[aria-label=Quiz\]\ fieldset:not\(:has\(\[class\*=questionAnswered\]\)\)\ li\[class\*=answerWrapper\] 
+1798142011.301192058	1798142011.347958546	1	click \[aria-label=Quiz\]\ fieldset:not\(:has\(\[class\*=questionAnswered\]\)\)\ li\[class\*=answerWrapper\] 
+1798142011.446486459	1798142011.498483967	0	eval \(\(\)=\>\{const\ b=\[...document.querySelectorAll\(\'\[aria-label=Quiz\]\ button\'\)\].find\(b=\>b.innerText.trim\(\)==\'Skip\'\)\;return\ b\?\'skip\ present\':\'no\ skip\'\}\)\(\) 
+1798142011.564987044	1798142011.834658352	0	find role button click --name Skip 
+1798142012.905991356	1798142012.953035880	0	eval JSON.stringify\(\{q:document.querySelectorAll\(\'\[aria-label=Quiz\]\ fieldset\'\).length\,a:document.querySelectorAll\(\'\[aria-label=Quiz\]\ \[class\*=questionAnswered\]\'\).length\,t:document.querySelector\(\'\[aria-label=Quiz\]\'\).innerText.slice\(-600\)\}\) 
+1798142015.431337412	1798142016.464668299	0	open https://www.buzzfeed.com/hummusapiens/which-member-of-the-family-stone-are-you-brace-yourself-its- 
+1798142016.531914524	1798142016.652047864	0	click \[aria-label=Quiz\]\ fieldset:not\(:has\(\[class\*=questionAnswered\]\)\)\ li\[class\*=answerWrapper\] 
+1798142016.716752719	1798142016.852278164	0	click \[aria-label=Quiz\]\ fieldset:not\(:has\(\[class\*=questionAnswered\]\)\)\ li\[class\*=answerWrapper\] 
+1798142016.916455381	1798142017.052633895	0	click \[aria-label=Quiz\]\ fieldset:not\(:has\(\[class\*=questionAnswered\]\)\)\ li\[class\*=answerWrapper\] 
+1798142017.117763980	1798142017.252854357	0	click \[aria-label=Quiz\]\ fieldset:not\(:has\(\[class\*=questionAnswered\]\)\)\ li\[class\*=answerWrapper\] 
+1798142017.323903577	1798142017.458586581	0	click \[aria-label=Quiz\]\ fieldset:not\(:has\(\[class\*=questionAnswered\]\)\)\ li\[class\*=answerWrapper\] 
+1798142017.530181586	1798142017.652279685	0	click \[aria-label=Quiz\]\ fieldset:not\(:has\(\[class\*=questionAnswered\]\)\)\ li\[class\*=answerWrapper\] 
+1798142017.715680035	1798142017.835734958	0	click \[aria-label=Quiz\]\ fieldset:not\(:has\(\[class\*=questionAnswered\]\)\)\ li\[class\*=answerWrapper\] 
+1798142017.900151232	1798142018.035346669	0	click \[aria-label=Quiz\]\ fieldset:not\(:has\(\[class\*=questionAnswered\]\)\)\ li\[class\*=answerWrapper\] 
+1798142018.098087552	1798142018.235744506	0	click \[aria-label=Quiz\]\ fieldset:not\(:has\(\[class\*=questionAnswered\]\)\)\ li\[class\*=answerWrapper\] 
+1798142018.300577633	1798142018.338879618	1	click \[aria-label=Quiz\]\ fieldset:not\(:has\(\[class\*=questionAnswered\]\)\)\ li\[class\*=answerWrapper\] 
+1798142018.407842375	1798142018.445885360	0	eval \(\(\)=\>\{const\ b=\[...document.querySelectorAll\(\'\[aria-label=Quiz\]\ button\'\)\].find\(b=\>b.innerText.trim\(\)==\'Skip\'\)\;return\ b\?\'skip\ present\':\'no\ skip\'\}\)\(\) 
+1798142018.511114590	1798142018.757233035	0	find role button click --name Skip 
+1798142019.822491502	1798142019.857807482	0	eval JSON.stringify\(\{q:document.querySelectorAll\(\'\[aria-label=Quiz\]\ fieldset\'\).length\,a:document.querySelectorAll\(\'\[aria-label=Quiz\]\ \[class\*=questionAnswered\]\'\).length\,t:document.querySelector\(\'\[aria-label=Quiz\]\'\).innerText.slice\(-600\)\}\) 
+1798142019.924087049	1798142020.867246640	0	open https://www.buzzfeed.com/henrydansicker/do-you-mog 
+1798142020.937871904	1798142021.055631649	0	click \[aria-label=Quiz\]\ fieldset:not\(:has\(\[class\*=questionAnswered\]\)\)\ li\[class\*=answerWrapper\] 
+1798142021.122969853	1798142021.253673413	0	click \[aria-label=Quiz\]\ fieldset:not\(:has\(\[class\*=questionAnswered\]\)\)\ li\[class\*=answerWrapper\] 
+1798142021.332469058	1798142021.469565028	0	click \[aria-label=Quiz\]\ fieldset:not\(:has\(\[class\*=questionAnswered\]\)\)\ li\[class\*=answerWrapper\] 
+1798142021.537290343	1798142021.671598381	0	click \[aria-label=Quiz\]\ fieldset:not\(:has\(\[class\*=questionAnswered\]\)\)\ li\[class\*=answerWrapper\] 
+1798142021.735663514	1798142021.868468260	0	click \[aria-label=Quiz\]\ fieldset:not\(:has\(\[class\*=questionAnswered\]\)\)\ li\[class\*=answerWrapper\] 
+1798142021.935237702	1798142022.070169436	0	click \[aria-label=Quiz\]\ fieldset:not\(:has\(\[class\*=questionAnswered\]\)\)\ li\[class\*=answerWrapper\] 
+1798142022.139919114	1798142022.269746732	0	click \[aria-label=Quiz\]\ fieldset:not\(:has\(\[class\*=questionAnswered\]\)\)\ li\[class\*=answerWrapper\] 
+1798142022.340717649	1798142022.469021126	0	click \[aria-label=Quiz\]\ fieldset:not\(:has\(\[class\*=questionAnswered\]\)\)\ li\[class\*=answerWrapper\] 
+1798142022.546981661	1798142022.669395709	0	click \[aria-label=Quiz\]\ fieldset:not\(:has\(\[class\*=questionAnswered\]\)\)\ li\[class\*=answerWrapper\] 
+1798142022.741052423	1798142022.868306582	0	click \[aria-label=Quiz\]\ fieldset:not\(:has\(\[class\*=questionAnswered\]\)\)\ li\[class\*=answerWrapper\] 
+1798142022.936036461	1798142023.068275350	0	click \[aria-label=Quiz\]\ fieldset:not\(:has\(\[class\*=questionAnswered\]\)\)\ li\[class\*=answerWrapper\] 
+1798142023.133929817	1798142023.269161594	0	click \[aria-label=Quiz\]\ fieldset:not\(:has\(\[class\*=questionAnswered\]\)\)\ li\[class\*=answerWrapper\] 
+1798142023.334274975	1798142023.468993538	0	click \[aria-label=Quiz\]\ fieldset:not\(:has\(\[class\*=questionAnswered\]\)\)\ li\[class\*=answerWrapper\] 
+1798142023.536893811	1798142023.616345260	1	click \[aria-label=Quiz\]\ fieldset:not\(:has\(\[class\*=questionAnswered\]\)\)\ li\[class\*=answerWrapper\] 
+1798142023.683515362	1798142023.717012661	0	eval \(\(\)=\>\{const\ b=\[...document.querySelectorAll\(\'\[aria-label=Quiz\]\ button\'\)\].find\(b=\>b.innerText.trim\(\)==\'Skip\'\)\;return\ b\?\'skip\ present\':\'no\ skip\'\}\)\(\) 
+1798142023.786689800	1798142024.032072530	0	find role button click --name Skip 
+1798142025.101557309	1798142025.137425860	0	eval JSON.stringify\(\{q:document.querySelectorAll\(\'\[aria-label=Quiz\]\ fieldset\'\).length\,a:document.querySelectorAll\(\'\[aria-label=Quiz\]\ \[class\*=questionAnswered\]\'\).length\,t:document.querySelector\(\'\[aria-label=Quiz\]\'\).innerText.slice\(-600\)\}\) 
+1798142025.202279000	1798142026.344892436	0	open https://www.buzzfeed.com/michelelbird/whats-your-holiday-cheer-percentage 
+1798142026.413629299	1798142026.569051202	0	click \[aria-label=Quiz\]\ fieldset:not\(:has\(\[class\*=questionAnswered\]\)\)\ li\[class\*=answerWrapper\] 
+1798142026.634774898	1798142026.769538348	0	click \[aria-label=Quiz\]\ fieldset:not\(:has\(\[class\*=questionAnswered\]\)\)\ li\[class\*=answerWrapper\] 
+1798142026.840979582	1798142026.971123560	0	click \[aria-label=Quiz\]\ fieldset:not\(:has\(\[class\*=questionAnswered\]\)\)\ li\[class\*=answerWrapper\] 
+1798142027.037389175	1798142027.170710030	0	click \[aria-label=Quiz\]\ fieldset:not\(:has\(\[class\*=questionAnswered\]\)\)\ li\[class\*=answerWrapper\] 
+1798142027.239249303	1798142027.370876663	0	click \[aria-label=Quiz\]\ fieldset:not\(:has\(\[class\*=questionAnswered\]\)\)\ li\[class\*=answerWrapper\] 
+1798142027.438193261	1798142027.586444044	0	click \[aria-label=Quiz\]\ fieldset:not\(:has\(\[class\*=questionAnswered\]\)\)\ li\[class\*=answerWrapper\] 
+1798142027.654498233	1798142027.786035246	0	click \[aria-label=Quiz\]\ fieldset:not\(:has\(\[class\*=questionAnswered\]\)\)\ li\[class\*=answerWrapper\] 
+1798142027.854041579	1798142027.985039161	0	click \[aria-label=Quiz\]\ fieldset:not\(:has\(\[class\*=questionAnswered\]\)\)\ li\[class\*=answerWrapper\] 
+1798142028.053589190	1798142028.192762035	0	click \[aria-label=Quiz\]\ fieldset:not\(:has\(\[class\*=questionAnswered\]\)\)\ li\[class\*=answerWrapper\] 
+1798142028.264775046	1798142028.404556775	0	click \[aria-label=Quiz\]\ fieldset:not\(:has\(\[class\*=questionAnswered\]\)\)\ li\[class\*=answerWrapper\] 
+1798142028.479239380	1798142028.607880330	0	click \[aria-label=Quiz\]\ fieldset:not\(:has\(\[class\*=questionAnswered\]\)\)\ li\[class\*=answerWrapper\] 
+1798142028.681807672	1798142028.819764857	0	click \[aria-label=Quiz\]\ fieldset:not\(:has\(\[class\*=questionAnswered\]\)\)\ li\[class\*=answerWrapper\] 
+1798142028.888523649	1798142028.945974429	1	click \[aria-label=Quiz\]\ fieldset:not\(:has\(\[class\*=questionAnswered\]\)\)\ li\[class\*=answerWrapper\] 
+1798142029.021990731	1798142029.060463344	0	eval \(\(\)=\>\{const\ b=\[...document.querySelectorAll\(\'\[aria-label=Quiz\]\ button\'\)\].find\(b=\>b.innerText.trim\(\)==\'Skip\'\)\;return\ b\?\'skip\ present\':\'no\ skip\'\}\)\(\) 
+1798142029.129836217	1798142029.210689684	1	find role button click --name Skip 
+1798142030.291536230	1798142030.330546706	0	eval JSON.stringify\(\{q:document.querySelectorAll\(\'\[aria-label=Quiz\]\ fieldset\'\).length\,a:document.querySelectorAll\(\'\[aria-label=Quiz\]\ \[class\*=questionAnswered\]\'\).length\,t:document.querySelector\(\'\[aria-label=Quiz\]\'\).innerText.slice\(-600\)\}\) 
+1798142034.026652040	1798142035.106081731	0	open https://www.buzzfeed.com/hummusapiens/which-member-of-the-family-stone-are-you-brace-yourself-its- 
+1798142035.178377638	1798142035.319706387	0	click \[aria-label=Quiz\]\ fieldset:not\(:has\(\[class\*=questionAnswered\]\)\)\ li\[class\*=answerWrapper\] 
+1798142035.387926039	1798142035.519202729	0	click \[aria-label=Quiz\]\ fieldset:not\(:has\(\[class\*=questionAnswered\]\)\)\ li\[class\*=answerWrapper\] 
+1798142035.585766210	1798142035.751914507	0	click \[aria-label=Quiz\]\ fieldset:not\(:has\(\[class\*=questionAnswered\]\)\)\ li\[class\*=answerWrapper\] 
+1798142035.826664905	1798142035.953159630	0	click \[aria-label=Quiz\]\ fieldset:not\(:has\(\[class\*=questionAnswered\]\)\)\ li\[class\*=answerWrapper\] 
+1798142036.018909632	1798142036.152385499	0	click \[aria-label=Quiz\]\ fieldset:not\(:has\(\[class\*=questionAnswered\]\)\)\ li\[class\*=answerWrapper\] 
+1798142036.220589405	1798142036.351731085	0	click \[aria-label=Quiz\]\ fieldset:not\(:has\(\[class\*=questionAnswered\]\)\)\ li\[class\*=answerWrapper\] 
+1798142036.415733820	1798142036.552114058	0	click \[aria-label=Quiz\]\ fieldset:not\(:has\(\[class\*=questionAnswered\]\)\)\ li\[class\*=answerWrapper\] 
+1798142036.620186220	1798142036.753021007	0	click \[aria-label=Quiz\]\ fieldset:not\(:has\(\[class\*=questionAnswered\]\)\)\ li\[class\*=answerWrapper\] 
+1798142036.828140214	1798142036.973751445	1	click \[aria-label=Quiz\]\ fieldset:not\(:has\(\[class\*=questionAnswered\]\)\)\ li\[class\*=answerWrapper\] 
+1798142037.041663692	1798142037.083037228	0	eval \(\(\)=\>\{const\ b=\[...document.querySelectorAll\(\'\[aria-label=Quiz\]\ button\'\)\].find\(b=\>b.innerText.trim\(\)==\'Skip\'\)\;return\ b\?\'skip\ present\':\'no\ skip\'\}\)\(\) 
+1798142037.154368292	1798142037.241010509	0	find role button click --name Skip 
+1798142038.307844133	1798142038.345479993	0	eval JSON.stringify\(\{q:document.querySelectorAll\(\'\[aria-label=Quiz\]\ fieldset\'\).length\,a:document.querySelectorAll\(\'\[aria-label=Quiz\]\ \[class\*=questionAnswered\]\'\).length\,t:document.querySelector\(\'\[aria-label=Quiz\]\'\).innerText.slice\(-600\)\}\) 
+1798142040.411941344	1798142040.448745228	0	eval document.querySelector\(\'\[aria-label=Quiz\]\'\).innerText.slice\(-500\) 
+1798142042.419123800	1798142042.503103776	0	snapshot -i -c -s \[aria-label=Quiz\] 
+1798142044.313338927	1798142044.401489607	0	click @e158 
+1798142045.974074575	1798142046.012046284	0	eval document.querySelector\(\'\[aria-label=Quiz\]\'\).innerText.slice\(-450\) 

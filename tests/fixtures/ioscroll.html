@@ -1,0 +1,18 @@
+<!doctype html><meta charset="utf-8"><title>Feed</title>
+<!-- Round 6 (idea 1): more items load when the end marker comes into view (an
+     IntersectionObserver), 400 ms later. -->
+<h1>Feed</h1>
+<ol id="list"></ol>
+<p id="end">End of list</p>
+<script>
+let n = 0;
+const list = document.getElementById('list');
+const add = (k) => { for (let i = 0; i < k; i++) { const li = document.createElement('li'); li.textContent = 'Item number ' + (++n); li.style.height = '60px'; list.append(li); } };
+add(20);
+let busy = false;
+new IntersectionObserver((es) => {
+  if (!es.some((e) => e.isIntersecting) || busy) return;
+  busy = true;
+  setTimeout(() => { add(10); busy = false; }, 400);
+}).observe(document.getElementById('end'));
+</script>

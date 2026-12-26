@@ -1,0 +1,104 @@
+name: mac
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/mac.yml', 'mac/**', 'src/**', 'Cargo.toml', 'cloud/mac/**']
+  workflow_dispatch:
+# The functional checks (about 40 minutes in all) run when the commit message says [checks].
+permissions:
+  contents: read
+concurrency:
+  group: mac
+  cancel-in-progress: true
+jobs:
+  mac:
+    runs-on: macos-15
+    timeout-minutes: 40
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: 1
+      HOMEBREW_NO_INSTALL_CLEANUP: 1
+      RUST_BACKTRACE: 1
+    steps:
+      - uses: actions/checkout@v4
+      - name: machine
+        run: |
+          uname -a; sw_vers; sysctl -n machdep.cpu.brand_string hw.ncpu hw.memsize
+          rustc --version; python3 --version
+          defaults read /Applications/Safari.app/Contents/Info CFBundleShortVersionString
+      - name: gtk
+        run: brew install --quiet gtk4 pkgconf 2>&1 | tail -3; pkg-config --modversion gtk4
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: mac
+      - name: build
+        run: cargo build --release 2>&1 | tail -60; test "${PIPESTATUS[0]}" = 0
+      - name: unit tests
+        run: cargo test --release 2>&1 | grep -E '^error|test result|FAILED|panicked|ld:' -A3; test "${PIPESTATUS[0]}" = 0
+      - name: smoke
+        id: smoke
+        run: cloud/mac/smoke.sh
+      - name: window
+        run: brew install --quiet cliclick 2>&1 | tail -1; cloud/mac/window.sh
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: window
+          path: /tmp/window/*.png
+          if-no-files-found: ignore
+      - name: recipes
+        if: ${{ !cancelled() && steps.smoke.outcome != 'skipped' }}
+        run: |
+          bad=0
+          python3 cloud/evals/recipes.py 8899 || bad=1
+          python3 cloud/evals/recipes2.py 8898 || bad=1
+          for n in recipes recipes2; do echo "--- $n lite.log"; tail -25 /tmp/evals/$n/lite-rt/lite.log || true; done
+          exit $bad
+      - name: bench
+        if: ${{ !cancelled() && steps.smoke.outcome == 'success' }}
+        run: |
+          # The median times of this commit; only printed here, not kept anywhere else.
+          for n in 1 2; do
+            cloud/run-headless.sh -- python3 cloud/evals/bench.py "$PWD/target/release/litectl" "mac $GITHUB_SHA run $n"
+          done
+      - name: crash reports
+        if: ${{ !cancelled() }}
+        run: |
+          for f in $(ls -t ~/Library/Logs/DiagnosticReports/*.ips 2>/dev/null | head -4); do
+            python3 cloud/mac/crash.py "$f"
+          done
+  checks:
+    if: ${{ github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[checks]') }}
+    runs-on: macos-15
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [0, 1, 2]
+    timeout-minutes: 60
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: 1
+      HOMEBREW_NO_INSTALL_CLEANUP: 1
+      RUST_BACKTRACE: 1
+    steps:
+      - uses: actions/checkout@v4
+      - name: machine
+        run: |
+          uname -a; sw_vers; sysctl -n machdep.cpu.brand_string hw.ncpu hw.memsize
+          rustc --version; python3 --version
+          defaults read /Applications/Safari.app/Contents/Info CFBundleShortVersionString
+      - name: gtk
+        run: brew install --quiet gtk4 pkgconf 2>&1 | tail -3; pkg-config --modversion gtk4
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: mac
+      - name: build
+        run: cargo build --release 2>&1 | tail -60; test "${PIPESTATUS[0]}" = 0
+      - name: checks
+        run: |
+          hostname | sudo tee /etc/hostname
+          cloud/mac/checks.sh $(ls checks/test_*.py | awk "NR % 3 == ${{ matrix.part }}")
+      - name: crash reports
+        if: ${{ !cancelled() }}
+        run: |
+          for f in $(ls -t ~/Library/Logs/DiagnosticReports/*.ips 2>/dev/null | head -4); do
+            python3 cloud/mac/crash.py "$f"
+          done

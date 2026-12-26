@@ -1,0 +1,8 @@
+<!doctype html><html><head><meta charset=utf-8><title>Label prefixes</title>
+<script>
+function L(s){document.getElementById('log').textContent+=s+'\n';}
+document.addEventListener('click',e=>{const b=e.target.closest('button,a,[role=button]'); if(b) L('CLICKED:'+(b.id||'?'));},true);
+document.addEventListener('input',e=>{const t=e.target; L('FILLED:'+(t.id||t.name||'?')+'='+(t.type=='checkbox'||t.type=='radio'?t.checked:t.value));},true);
+document.addEventListener('change',e=>{const t=e.target; if(t.tagName=='SELECT') L('SELECT:'+t.id+'='+t.value);},true);
+</script></head><body><h1>Label prefixes</h1>
+<label>Name <input id=name></label><br><label>Name of company <input id=company></label><br><label>Email <input id=email></label><br><label>Email (confirm) <input id=email2></label><br><label>Phone (home) <input id=phonehome></label><br><label>Work phone <input id=phonework></label><br><label>Amount <input id=amount></label><br><label>Amount to refund <input id=amtrefund></label><h2>Log</h2><pre id=log></pre></body></html>

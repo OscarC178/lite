@@ -1,0 +1,18 @@
+<!doctype html><html><head><title>Hoard catalogue</title>
+<style>body{font:16px sans-serif} p.e{margin:0;padding:50px 0;border-bottom:1px solid #ccc}</style></head>
+<body><h1>Hoard catalogue</h1><div id="list"></div>
+<script>
+// fix8 test page: 10 <p> entries per scroll to the bottom (300 ms "fetch"), 61 in all,
+// then the end line. Entries are <p>, not <li>.
+let n = 0, busy = false, done = false;
+const list = document.getElementById('list');
+function more() {
+  for (let k = 0; k < 10 && n < 61; k++) { n++; const p = document.createElement('p'); p.className = 'e'; p.textContent = `No. ${n}: silver piece, ${n * 3} coins`; list.appendChild(p); }
+  if (n >= 61 && !done) { done = true; const p = document.createElement('p'); p.textContent = 'End of catalogue. 61 entries listed, total 5673 coins.'; list.appendChild(p); }
+}
+more();
+addEventListener('scroll', () => {
+  if (busy || done) return;
+  if (innerHeight + scrollY >= document.body.scrollHeight - 50) { busy = true; setTimeout(() => { more(); busy = false; }, 300); }
+});
+</script></body></html>

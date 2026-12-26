@@ -1,0 +1,27 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Catalogue</title>
+<style>body{font-family:sans-serif} .entry{padding:24px 8px;border-bottom:1px solid #ccc}</style></head><body>
+<h1>Seed catalogue</h1>
+<div id="list"></div>
+<p id="status">Loading…</p>
+<script>
+// 150 entries, 15 more each time the reader nears the bottom (after 250 ms, like a fetch).
+let n = 0, busy = false;
+function more() {
+  if (busy || n >= 150) return;
+  busy = true;
+  setTimeout(() => {
+    const L = document.getElementById('list');
+    for (let i = 0; i < 15 && n < 150; i++) {
+      n++;
+      const d = document.createElement('div');
+      d.className = 'entry';
+      d.textContent = `Entry ${n}: Variety ${String.fromCharCode(65 + n % 26)}${n * 7} seeds, ${n % 5 + 1} g packet`;
+      L.appendChild(d);
+    }
+    document.getElementById('status').textContent = n >= 150 ? 'End of catalogue (150 entries).' : 'Scroll for more…';
+    busy = false;
+  }, 250);
+}
+addEventListener('scroll', () => { if (innerHeight + scrollY > document.body.scrollHeight - 300) more(); });
+more();
+</script></body></html>

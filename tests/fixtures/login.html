@@ -1,0 +1,21 @@
+<!doctype html><meta charset="utf-8"><title>Login fixture</title>
+<!-- T4 task 1. A local fake sign-in: nothing is sent anywhere. -->
+<h1>Sign in</h1>
+<form id="f">
+  <label>Username <input id="u" autocomplete="username"></label><br>
+  <label>Password <input id="p" type="password" autocomplete="current-password"></label><br>
+  <button type="submit">Sign in</button>
+</form>
+<p id="msg"></p>
+<script>
+document.getElementById('f').addEventListener('submit', (e) => {
+  e.preventDefault();
+  const u = document.getElementById('u').value, p = document.getElementById('p').value;
+  const msg = document.getElementById('msg');
+  msg.textContent = 'Checking...';
+  setTimeout(() => {
+    if (u === 'ada' && p === 'analytical') { document.getElementById('f').remove(); msg.textContent = 'Welcome, ada'; }
+    else msg.textContent = 'Wrong username or password';
+  }, 400);
+});
+</script>

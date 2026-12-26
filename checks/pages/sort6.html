@@ -1,0 +1,13 @@
+<!doctype html><html><meta charset="utf-8"><head><title>Lighthouses</title></head><body>
+<h1>Lighthouses</h1>
+<table><thead><tr><th>Name</th><th><button id="alt">Altitude (m)</button></th></tr></thead>
+<tbody id="tb"><tr><td>Bell Rock</td><td>28</td></tr><tr><td>Skerryvore</td><td>46</td></tr><tr><td>Muckle Flugga</td><td>66</td></tr><tr><td>Fastnet</td><td>49</td></tr></tbody></table>
+<script>
+let asc = false;
+document.getElementById('alt').onclick = () => {
+  asc = !asc;
+  const tb = document.getElementById('tb');
+  const rows = [...tb.rows].sort((a, b) => (asc ? 1 : -1) * (+a.cells[1].textContent - +b.cells[1].textContent));
+  rows.forEach((r) => tb.appendChild(r));
+};
+</script></body></html>

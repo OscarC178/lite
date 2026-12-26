@@ -1,0 +1,39 @@
+<!doctype html><meta charset="utf-8"><title>Ripple fixture</title>
+<!-- Round 8: a button under a see-through press layer of its own (case=yt) must be
+     clickable; three look-alikes must stay refused: a layer from another dialog over
+     Delete (case=dialog), an opaque decoy (case=decoy), a layer holding a link (case=link). -->
+<style>
+.wrap{position:relative;display:inline-block}
+.wrap button{font-size:16px;padding:8px 16px}
+.fill{position:absolute;inset:0;background:transparent}
+.decoy{position:absolute;inset:0;background:#fff}
+#consent{position:fixed;left:20%;right:20%;top:20%;padding:20px;background:#fff;border:1px solid #888}
+#other{position:fixed;left:0;top:0;width:1px;height:1px}
+#otherfill{position:fixed;background:transparent}
+</style>
+<h1>Ripple</h1>
+<p id="out">Nothing yet</p>
+<div id="root"></div>
+<script>
+const c = new URLSearchParams(location.search).get('case') || 'yt';
+const out = document.getElementById('out'), root = document.getElementById('root');
+if (c === 'yt') {
+  root.innerHTML = '<div id="consent" role="dialog" aria-modal="true"><p>Before you continue</p>' +
+    '<span class="wrap"><button id="rej" type="button">Reject all</button><div class="fill"></div></span> ' +
+    '<span class="wrap"><button id="acc" type="button">Accept all</button><div class="fill"></div></span></div>';
+  document.getElementById('rej').onclick = () => { out.textContent = 'rejected'; document.getElementById('consent').remove(); };
+  document.getElementById('acc').onclick = () => { out.textContent = 'accepted'; };
+} else if (c === 'dialog') {
+  root.innerHTML = '<p><span class="wrap"><button id="del" type="button">Delete account</button></span></p>' +
+    '<div id="other" role="dialog" aria-modal="true"><div id="otherfill"></div></div>';
+  document.getElementById('del').onclick = () => { out.textContent = 'deleted'; };
+  const b = document.getElementById('del').getBoundingClientRect(), f = document.getElementById('otherfill');
+  Object.assign(f.style, { left: b.left + 'px', top: b.top + 'px', width: b.width + 'px', height: b.height + 'px' });
+} else if (c === 'decoy') {
+  root.innerHTML = '<p><span class="wrap"><button id="del" type="button">Delete account</button><div class="decoy"></div></span></p>';
+  document.getElementById('del').onclick = () => { out.textContent = 'deleted'; };
+} else if (c === 'link') {
+  root.innerHTML = '<p><span class="wrap"><button id="del" type="button">Delete account</button><div class="fill"><a href="#x" style="display:block;width:100%;height:100%"></a></div></span></p>';
+  document.getElementById('del').onclick = () => { out.textContent = 'deleted'; };
+}
+</script>

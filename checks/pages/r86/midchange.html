@@ -1,0 +1,7 @@
+<!doctype html><meta charset=utf-8><title>Midchange</title><h1>Changes</h1>
+<button onclick="setTimeout(()=>location.href='t2.html',300)">Navigate soon</button>
+<button onclick="setTimeout(()=>{document.getElementById('late').innerHTML='<button onclick=\'this.textContent=&quot;Late clicked&quot;\'>Late button</button>'},3000)">Make late button</button>
+<button onclick="setTimeout(()=>{document.getElementById('late').innerHTML='<p>Arrived at last</p>'},8000)">Slow text</button>
+<button onclick="this.disabled=true">Disable me</button>
+<div id=late></div>
+<label>Name <input name=n onfocus="setTimeout(()=>location.href='t3.html',200)"></label>

@@ -1,0 +1,8 @@
+<!doctype html><html><meta charset="utf-8"><head><title>Fares</title></head><body><h1>Fares</h1>
+<button id="go">Show fares</button><p id="o"></p>
+<script>
+document.getElementById('go').addEventListener('click', () => {
+  fetch('data/fare-table.jsn').then((r) => r.json()).then((t) => { document.getElementById('o').textContent = t.adult; })
+    .catch(() => { document.getElementById('o').textContent = 'Could not load.'; });
+});
+</script></body></html>

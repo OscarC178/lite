@@ -1,0 +1,4 @@
+#!/bin/sh
+# macOS has no timeout command: timeout SECONDS CMD... (ends CMD with SIGALRM).
+s="$1"; shift
+exec perl -e 'alarm shift; exec @ARGV or exit 127' "$s" "$@"

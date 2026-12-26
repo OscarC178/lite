@@ -1,0 +1,23 @@
+<!doctype html><meta charset="utf-8"><title>Seed list</title>
+<!-- Round 9: a list that loads 10 more entries 600 ms after its end comes into view,
+     up to 60 entries. SB-0047 needs 3 loads; SB-0099 does not exist. -->
+<h1>Seed list</h1>
+<ul id="list"></ul>
+<p id="end">Loading more…</p>
+<script>
+let n = 0;
+const list = document.getElementById('list');
+const herbs = ['basil', 'chervil', 'dill', 'fennel', 'lovage', 'sorrel', 'tarragon'];
+const add = (k) => { for (let i = 0; i < k && n < 60; i++) { n++; const li = document.createElement('li');
+  li.style.height = '50px';
+  li.innerHTML = '<b>SB-' + String(n).padStart(4, '0') + '</b> ' + herbs[n % 7] + ', sown ' + (1990 + n) + ', stock ' + (n * 37 % 500) + ' g';
+  list.append(li); }
+  if (n >= 60) document.getElementById('end').textContent = 'End of list'; };
+add(20);
+let busy = false;
+new IntersectionObserver((es) => {
+  if (!es.some((e) => e.isIntersecting) || busy || n >= 60) return;
+  busy = true;
+  setTimeout(() => { add(10); busy = false; }, 600);
+}).observe(document.getElementById('end'));
+</script>

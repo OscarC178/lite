@@ -1,0 +1,5 @@
+<!doctype html><meta charset="utf-8"><title>Auto popups</title><h1>auto</h1>
+<script>
+for (let i = 0; i < 5; i++) window.open('file:///etc/hostname?' + i);
+setTimeout(() => window.open('file:///home/'), 500);
+</script>

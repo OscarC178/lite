@@ -1,0 +1,15 @@
+<!doctype html><meta charset="utf-8"><title>News</title>
+<!-- Round 9: a cookie screen that arrives 1.5 s after the page has loaded. -->
+<h1>News</h1>
+<p id="out">Front page</p>
+<script>
+setTimeout(() => {
+  const d = document.createElement('div');
+  d.setAttribute('role', 'dialog'); d.setAttribute('aria-modal', 'true');
+  d.style.cssText = 'position:fixed;left:20%;right:20%;top:20%;padding:20px;background:#fff;border:1px solid #888';
+  d.innerHTML = '<p>We use cookies</p><button id="r">Reject all</button> <button id="a">Accept all</button>';
+  document.body.append(d);
+  document.getElementById('r').onclick = () => { document.getElementById('out').textContent = 'Cookies rejected'; d.remove(); };
+  document.getElementById('a').onclick = () => { document.getElementById('out').textContent = 'Cookies accepted'; d.remove(); };
+}, 1500);
+</script>

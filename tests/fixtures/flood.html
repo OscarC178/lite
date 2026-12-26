@@ -1,0 +1,15 @@
+<!doctype html><meta charset="utf-8"><title>Flood fixture</title>
+<!-- Round 7: "Flood" writes N console.log lines (?n=, default 20000); "Ping" changes
+the text, to check lite still answers. -->
+<h1>Flood</h1>
+<button id="flood">Flood</button> <button id="ping">Ping</button>
+<p id="out">Ready</p>
+<script>
+const n = +(new URLSearchParams(location.search).get('n') || 20000);
+let p = 0;
+document.getElementById('flood').onclick = () => {
+  for (let i = 0; i < n; i++) console.log('flood line ' + i + ' ' + 'x'.repeat(80));
+  document.getElementById('out').textContent = 'Flooded ' + n;
+};
+document.getElementById('ping').onclick = () => (document.getElementById('out').textContent = 'Ping ' + (++p));
+</script>

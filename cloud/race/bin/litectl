@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# race wrapper: the repo's litectl, in the current run's profile, each call timed.
+race="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"; repo="$(cd "$race/../.." && pwd)"
+. "$race/current.env"; . "$race/logrun.sh"
+export LITE_SESSION=race LITE_PROFILE LITE_RUNTIME_DIR
+RACE_ARGS=("$@")
+logrun "$repo/cloud/run-headless.sh" -- "$repo/target/release/litectl" "$@"

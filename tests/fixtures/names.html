@@ -1,0 +1,17 @@
+<!doctype html><meta charset="utf-8"><title>Names fixture</title>
+<!-- Round 8: click by name. "Save" is unique; "Delete" appears twice; "Next" is hidden
+     once and shown once; "Reject all" sits under its own see-through press layer. -->
+<style>.wrap{position:relative;display:inline-block}.fill{position:absolute;inset:0}</style>
+<h1>Names</h1>
+<p id="out">none</p>
+<button id="save" type="button">Save</button>
+<button class="del" type="button">Delete</button>
+<button class="del" type="button">Delete</button>
+<button style="display:none" type="button" id="n1">Next</button>
+<button type="button" id="n2">Next</button>
+<a href="#help" id="help">Help centre</a>
+<span class="wrap"><button id="rej" type="button">Reject all</button><div class="fill"></div></span>
+<script>
+const out = document.getElementById('out');
+for (const b of document.querySelectorAll('button,a')) b.addEventListener('click', (e) => { out.textContent += ' ' + (b.id || b.className); if (b.tagName === 'A') e.preventDefault(); });
+</script>

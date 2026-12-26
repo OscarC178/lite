@@ -1,0 +1,4 @@
+#!/bin/sh
+# Decoy `op` for lite's login tests: put first on PATH; records that it was called.
+echo "called $*" >> "${LITE_FAKE_OP_DIR:-/dev/null}/decoy-calls.log"
+exit 3

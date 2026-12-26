@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# race wrapper: the Puppeteer helper (pp.js), in the current run's profile, timed.
+race="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"
+. "$race/current.env"; . "$race/logrun.sh"
+export CHROME CHROME_PROFILE PP_SOCK="$RACE_DIR/pp.sock" PP_LOG="$RACE_DIR/pp-server.log"
+RACE_ARGS=("$@")
+logrun node "$race/pp.js" "$@"

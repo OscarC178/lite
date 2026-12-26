@@ -1,0 +1,8 @@
+<!doctype html><meta charset="utf-8"><title>Spiky 0</title>
+<h1>Spiky page</h1><p id="n">0</p>
+<script>
+// Round 6 (#132): blocks its own thread for 250 ms every 330 ms, so it misses short
+// pings on its own, with nothing frozen.
+let n = 0;
+setInterval(() => { const t = performance.now(); while (performance.now() - t < 250) n++; n++; document.title = "Spiky " + n; }, 330);
+</script>

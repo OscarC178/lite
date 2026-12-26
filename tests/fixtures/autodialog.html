@@ -1,0 +1,4 @@
+<!doctype html><meta charset="utf-8"><title>Auto dialog fixture</title>
+<!-- Round 7: opens an alert by itself 1.5 s after loading. -->
+<h1>Auto</h1><p id="out">before</p>
+<script>setTimeout(() => { alert('Auto alert'); document.getElementById('out').textContent = 'after'; }, 1500);</script>

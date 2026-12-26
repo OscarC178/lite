@@ -1,0 +1,31 @@
+<!doctype html><html><meta charset="utf-8"><head><title>Station records</title><style>
+.sub{display:none;margin-left:1em}.sub.open{display:block}.opener{cursor:pointer}
+</style></head><body>
+<h1>Weather station</h1>
+<nav><button id="mb" aria-expanded="false">Menu ▾</button>
+<ul id="menu" hidden>
+ <li><span>Home</span></li>
+ <li><span data-sub="s1" aria-haspopup="true">Records ▸</span>
+  <ul class="sub" id="s1">
+   <li><span data-sub="s2" aria-haspopup="true">Wind ▸</span>
+    <ul class="sub" id="s2"><li><a data-page="gust">Strongest gust</a></li><li><a data-page="calm">Calmest day</a></li></ul></li>
+   <li><span data-sub="s3" aria-haspopup="true">Rain ▸</span>
+    <ul class="sub" id="s3"><li><a data-page="rain">Wettest month</a></li></ul></li>
+   <li><span data-sub="s4" class="opener">Tides ▸</span>
+    <ul class="sub" id="s4"><li><a data-page="tide" class="opener">Highest water</a></li></ul></li>
+  </ul></li>
+ <li><span>About the station</span></li>
+</ul></nav>
+<main><p id="out">Choose a record from the menu.</p></main>
+<script>
+const TXT = {gust: 'Strongest gust: 112 knots on 6 March 1981', calm: 'Calmest day: 2 knots', rain: 'Wettest month: 410 mm', tide: 'Highest water: 6.1 m'};
+document.addEventListener('click', (e) => {
+  const t = e.target, menu = document.getElementById('menu'), mb = document.getElementById('mb');
+  if (t === mb) { menu.hidden = !menu.hidden; mb.setAttribute('aria-expanded', String(!menu.hidden)); return; }
+  if (t.dataset && t.dataset.sub) { document.getElementById(t.dataset.sub).classList.toggle('open'); return; }
+  if (t.dataset && t.dataset.page) document.getElementById('out').textContent = TXT[t.dataset.page];
+  // any other click (also the leaf) closes the whole menu
+  menu.hidden = true; mb.setAttribute('aria-expanded', 'false');
+  document.querySelectorAll('.sub.open').forEach((u) => u.classList.remove('open'));
+});
+</script></body></html>

@@ -1,0 +1,139 @@
+1798143236.883811294	1798143238.663806607	0	open https://www.buzzfeed.com/deliciousorca30/which-character-are-you-most-like-in-arthur-christmas 
+1798143238.732693818	1798143238.803850129	0	snapshot -i -c 
+1798143244.878384638	1798143248.426557394	0	eval --stdin 
+1798143250.132200879	1798143250.184609525	0	snapshot -c 
+1798143253.247405347	1798143253.307695668	1	click @e72 --observe 
+1798143254.836597569	1798143254.990303435	0	click @e65 --observe 
+1798143258.182867757	1798143258.216509080	0	eval \(\(\)=\>\{const\ q=document.querySelector\(\'\[aria-label=Quiz\]\'\)\|\|document.querySelector\(\'input\[type=radio\]\'\).closest\(\'section\,div\[class\*=quiz\]\'\)\;return\ location.href+\'\ \|\ radios\ \'+document.querySelectorAll\(\'input\[type=radio\]\'\).length+\'\ \|\ \'+q.outerHTML.replace\(/\<svg.\*\?\<\\/svg\>/g\,\'\'\).slice\(0\,3500\)\}\)\(\) 
+1798143267.429134701	1798143267.464525042	0	wait input\[name=radio-2\] --timeout 4000 
+1798143267.530658209	1798143267.651840832	0	click li:has\(input\[name=radio-2\]\):first-child 
+1798143267.715815574	1798143267.748448526	0	wait input\[name=radio-3\] --timeout 4000 
+1798143267.812159695	1798143267.934631654	0	click li:has\(input\[name=radio-3\]\):first-child 
+1798143267.998726213	1798143268.030194933	0	wait input\[name=radio-4\] --timeout 4000 
+1798143268.095485935	1798143268.218040614	0	click li:has\(input\[name=radio-4\]\):first-child 
+1798143268.285142209	1798143268.319409737	0	wait input\[name=radio-5\] --timeout 4000 
+1798143268.383639151	1798143268.501551137	0	click li:has\(input\[name=radio-5\]\):first-child 
+1798143268.563565020	1798143268.594774142	0	wait input\[name=radio-6\] --timeout 4000 
+1798143268.655597354	1798143268.780530343	0	click li:has\(input\[name=radio-6\]\):first-child 
+1798143268.845971993	1798143268.881215487	0	wait input\[name=radio-7\] --timeout 4000 
+1798143268.943849905	1798143269.068689630	0	click li:has\(input\[name=radio-7\]\):first-child 
+1798143269.134454287	1798143273.170796833	1	wait input\[name=radio-8\] --timeout 4000 
+1798143273.232580859	1798143273.268683391	0	eval \(\(\)=\>\{const\ q=document.querySelector\(\'\[aria-label=Quiz\]\'\)\;return\ q.innerText.slice\(-1200\)\}\)\(\) 
+1798143275.928064386	1798143276.001679259	0	find role button click --name Skip 
+1798143277.070801899	1798143277.111275156	0	eval \(\(\)=\>\{const\ q=document.querySelector\(\'\[aria-label=Quiz\]\'\)\;return\ q.innerText.split\(\'Finish\ the\ sentence\'\)\[1\].slice\(-900\)\}\)\(\) 
+1798143281.986004919	1798143283.268235739	0	open https://www.buzzfeed.com/blueasteroid36/are-you-more-michael-buble-or-mariah-carey-this-christmas 
+1798143283.337502357	1798143283.371943763	0	wait input\[name=radio-1\] --timeout 3000 
+1798143283.440943827	1798143283.551884283	0	click li:has\(input\[name=radio-1\]\):first-child 
+1798143283.619031427	1798143283.654677444	0	wait input\[name=radio-2\] --timeout 3000 
+1798143283.722763873	1798143283.901228915	0	click li:has\(input\[name=radio-2\]\):first-child 
+1798143283.967124639	1798143283.999631879	0	wait input\[name=radio-3\] --timeout 3000 
+1798143284.065828563	1798143284.201248016	0	click li:has\(input\[name=radio-3\]\):first-child 
+1798143284.269061000	1798143284.305107481	0	wait input\[name=radio-4\] --timeout 3000 
+1798143284.373347788	1798143284.485218124	0	click li:has\(input\[name=radio-4\]\):first-child 
+1798143284.552608127	1798143284.587279816	0	wait input\[name=radio-5\] --timeout 3000 
+1798143284.653566385	1798143284.767937563	0	click li:has\(input\[name=radio-5\]\):first-child 
+1798143284.833388001	1798143284.869192054	0	wait input\[name=radio-6\] --timeout 3000 
+1798143284.935208058	1798143285.052084841	0	click li:has\(input\[name=radio-6\]\):first-child 
+1798143285.117913838	1798143285.153857311	0	wait input\[name=radio-7\] --timeout 3000 
+1798143285.217329343	1798143285.335045425	0	click li:has\(input\[name=radio-7\]\):first-child 
+1798143285.401000509	1798143285.435164514	0	wait input\[name=radio-8\] --timeout 3000 
+1798143285.501770667	1798143285.619238522	0	click li:has\(input\[name=radio-8\]\):first-child 
+1798143285.684967987	1798143285.719944470	0	wait input\[name=radio-9\] --timeout 3000 
+1798143285.782664698	1798143285.900938841	0	click li:has\(input\[name=radio-9\]\):first-child 
+1798143285.973071793	1798143286.008982169	0	wait input\[name=radio-10\] --timeout 3000 
+1798143286.077917738	1798143286.185003026	0	click li:has\(input\[name=radio-10\]\):first-child 
+1798143286.250396127	1798143286.284130707	0	wait input\[name=radio-11\] --timeout 3000 
+1798143286.346186789	1798143286.468227074	0	click li:has\(input\[name=radio-11\]\):first-child 
+1798143286.535416893	1798143286.573832148	0	wait input\[name=radio-12\] --timeout 3000 
+1798143286.636710486	1798143286.751690885	0	click li:has\(input\[name=radio-12\]\):first-child 
+1798143286.815709731	1798143286.852034589	0	wait input\[name=radio-13\] --timeout 3000 
+1798143286.915386590	1798143287.034658940	0	click li:has\(input\[name=radio-13\]\):first-child 
+1798143287.100415829	1798143290.136329231	1	wait input\[name=radio-14\] --timeout 3000 
+1798143290.200099864	1798143290.273012475	1	find role button click --name Skip 
+1798143291.340403259	1798143291.375438782	0	eval \(\(\)=\>\{const\ q=document.querySelector\(\'\[aria-label=Quiz\]\'\)\;return\ \'radios\ \'+document.querySelectorAll\(\'input\[type=radio\]\'\).length+\'\ \|\ \'+q.innerText.slice\(-900\)\}\)\(\) 
+1798143295.301979555	1798143295.337986861	0	eval \(\(\)=\>\{const\ q=document.querySelector\(\'\[aria-label=Quiz\]\'\)\;const\ names=\[...new\ Set\(\[...document.querySelectorAll\(\'input\[type=radio\]\'\)\].map\(r=\>r.name\)\)\]\;return\ names.map\(n=\>n+\':\'+\(document.querySelector\(\'input\[name=\"\'+n+\'\"\]:checked\'\)\?1:0\)+\':\'+document.querySelectorAll\(\'li\[class\*=answerSelected\]:has\(input\[name=\"\'+n+\'\"\]\)\'\).length\).join\(\'\ \'\)+\'\ \|\ \'+\(q.parentElement.innerText.match\(/You\ got\[\^\\n\]\*/\)\|\|\'none\'\)+\'\ \|\ \'+q.nextElementSibling\?.innerText.slice\(0\,300\)\}\)\(\) 
+1798143298.204744414	1798143298.318220296	0	click li:has\(input\[name=radio-1\]\):first-child 
+1798143299.887250587	1798143299.923221662	0	eval \(\(\)=\>\{const\ q=document.querySelector\(\'\[aria-label=Quiz\]\'\)\;return\ document.querySelectorAll\(\'li\[class\*=answerSelected\]\'\).length+\'\ \|\ \'+q.innerText.split\(\'The\ whole\ world\ singing\ my\ song\'\).pop\(\).slice\(0\,900\)\}\)\(\) 
+1798143303.462436328	1798143303.505713572	0	eval \(\(\)=\>\{const\ l=document.querySelector\(\'li:has\(input\[name=radio-1\]\)\'\)\;return\ l.outerHTML.slice\(0\,700\)+\'\ \|\|\ \'+l.parentElement.className+\'\ \'+JSON.stringify\(l.getBoundingClientRect\(\)\)\}\)\(\) 
+1798143307.941614525	1798143308.069921963	0	click li:has\(\>\ label\ input\[name=radio-1\]\):first-child 
+1798143309.642830585	1798143309.688846135	0	eval \(\(\)=\>\{const\ q=document.querySelector\(\'\[aria-label=Quiz\]\'\)\;return\ document.querySelectorAll\(\'li\[class\*=answerSelected\]\'\).length+\'\ \|\ \'+q.innerText.split\(\'The\ whole\ world\ singing\ my\ song\'\).pop\(\).slice\(0\,900\)\}\)\(\) 
+1798143312.672955575	1798143312.797784561	0	find role button click --name Skip 
+1798143313.869367555	1798143313.904400847	0	eval \(\(\)=\>\{const\ q=document.querySelector\(\'\[aria-label=Quiz\]\'\)\;return\ q.innerText.split\(\'The\ whole\ world\ singing\ my\ song\'\).pop\(\).slice\(0\,600\)\}\)\(\) 
+1798143313.971647166	1798143315.039607173	0	open https://www.buzzfeed.com/hummusapiens/which-member-of-the-family-stone-are-you-brace-yourself-its- 
+1798143315.108431954	1798143315.146369650	0	wait input\[name=radio-1\] --timeout 3000 
+1798143315.212729324	1798143315.383902394	0	click li:has\(\>\ label\ input\[name=radio-1\]\):first-child 
+1798143315.453359521	1798143315.491204041	0	wait input\[name=radio-2\] --timeout 3000 
+1798143315.560847465	1798143315.701784235	0	click li:has\(\>\ label\ input\[name=radio-2\]\):first-child 
+1798143315.769067663	1798143315.803416323	0	wait input\[name=radio-3\] --timeout 3000 
+1798143315.871116580	1798143315.984252999	0	click li:has\(\>\ label\ input\[name=radio-3\]\):first-child 
+1798143316.051952961	1798143316.090475651	0	wait input\[name=radio-4\] --timeout 3000 
+1798143316.174888077	1798143316.283970796	0	click li:has\(\>\ label\ input\[name=radio-4\]\):first-child 
+1798143316.353955186	1798143316.391236999	0	wait input\[name=radio-5\] --timeout 3000 
+1798143316.459388989	1798143316.584464879	0	click li:has\(\>\ label\ input\[name=radio-5\]\):first-child 
+1798143316.650349090	1798143316.687670041	0	wait input\[name=radio-6\] --timeout 3000 
+1798143316.753479115	1798143316.885789527	0	click li:has\(\>\ label\ input\[name=radio-6\]\):first-child 
+1798143316.952566580	1798143316.989530318	0	wait input\[name=radio-7\] --timeout 3000 
+1798143317.059377525	1798143317.184468562	0	click li:has\(\>\ label\ input\[name=radio-7\]\):first-child 
+1798143317.251614997	1798143317.287640586	0	wait input\[name=radio-8\] --timeout 3000 
+1798143317.352476962	1798143317.469254827	0	click li:has\(\>\ label\ input\[name=radio-8\]\):first-child 
+1798143317.541189577	1798143320.579541144	1	wait input\[name=radio-9\] --timeout 3000 
+1798143320.644952007	1798143320.714996900	0	find role button click --name Skip 
+1798143321.787362778	1798143321.822407081	0	eval \(\(\)=\>\{const\ q=document.querySelector\(\'\[aria-label=Quiz\]\'\)\;return\ \'radios\ \'+document.querySelectorAll\(\'input\[type=radio\]\'\).length+\'\ \|\ \'+q.innerText.slice\(-700\)\}\)\(\) 
+1798143323.230819619	1798143324.092403852	0	open https://www.buzzfeed.com/henrydansicker/do-you-mog 
+1798143324.158110029	1798143324.191434240	0	wait input\[name=radio-1\] --timeout 3000 
+1798143324.253752532	1798143324.370563756	0	click li:has\(\>\ label\ input\[name=radio-1\]\):first-child 
+1798143324.437341576	1798143324.471329020	0	wait input\[name=radio-2\] --timeout 3000 
+1798143324.534249004	1798143324.667186756	0	click li:has\(\>\ label\ input\[name=radio-2\]\):first-child 
+1798143324.734316509	1798143324.771049181	0	wait input\[name=radio-3\] --timeout 3000 
+1798143324.837013302	1798143324.967140428	0	click li:has\(\>\ label\ input\[name=radio-3\]\):first-child 
+1798143325.034039723	1798143325.071006237	0	wait input\[name=radio-4\] --timeout 3000 
+1798143325.140343991	1798143325.266972772	0	click li:has\(\>\ label\ input\[name=radio-4\]\):first-child 
+1798143325.336919208	1798143325.371279590	0	wait input\[name=radio-5\] --timeout 3000 
+1798143325.438475884	1798143325.550341550	0	click li:has\(\>\ label\ input\[name=radio-5\]\):first-child 
+1798143325.616308103	1798143325.650877249	0	wait input\[name=radio-6\] --timeout 3000 
+1798143325.717462003	1798143325.849400006	0	click li:has\(\>\ label\ input\[name=radio-6\]\):first-child 
+1798143325.912422847	1798143325.947175603	0	wait input\[name=radio-7\] --timeout 3000 
+1798143326.013060684	1798143326.132891703	0	click li:has\(\>\ label\ input\[name=radio-7\]\):first-child 
+1798143326.203267598	1798143326.234763350	0	wait input\[name=radio-8\] --timeout 3000 
+1798143326.301445816	1798143326.416013906	0	click li:has\(\>\ label\ input\[name=radio-8\]\):first-child 
+1798143326.479729486	1798143326.512271180	0	wait input\[name=radio-9\] --timeout 3000 
+1798143326.575111504	1798143326.699434838	0	click li:has\(\>\ label\ input\[name=radio-9\]\):first-child 
+1798143326.767131393	1798143326.805788978	0	wait input\[name=radio-10\] --timeout 3000 
+1798143326.869363786	1798143326.985205065	0	click li:has\(\>\ label\ input\[name=radio-10\]\):first-child 
+1798143327.049914753	1798143327.082939039	0	wait input\[name=radio-11\] --timeout 3000 
+1798143327.148264862	1798143327.282299457	0	click li:has\(\>\ label\ input\[name=radio-11\]\):first-child 
+1798143327.344038440	1798143327.377838212	0	wait input\[name=radio-12\] --timeout 3000 
+1798143327.442731651	1798143327.566327217	0	click li:has\(\>\ label\ input\[name=radio-12\]\):first-child 
+1798143327.632638055	1798143327.667937827	0	wait input\[name=radio-13\] --timeout 3000 
+1798143327.735454630	1798143327.850702129	0	click li:has\(\>\ label\ input\[name=radio-13\]\):first-child 
+1798143327.926195601	1798143330.963097648	1	wait input\[name=radio-14\] --timeout 3000 
+1798143331.028776529	1798143331.107050922	0	find role button click --name Skip 
+1798143332.178646574	1798143332.215930416	0	eval \(\(\)=\>\{const\ q=document.querySelector\(\'\[aria-label=Quiz\]\'\)\;return\ \'radios\ \'+document.querySelectorAll\(\'input\[type=radio\]\'\).length+\'\ \|\ \'+q.innerText.slice\(-700\)\}\)\(\) 
+1798143333.911034538	1798143334.979531252	0	open https://www.buzzfeed.com/michelelbird/whats-your-holiday-cheer-percentage 
+1798143335.045690434	1798143335.082359065	0	wait input\[name=radio-1\] --timeout 3000 
+1798143335.146939032	1798143335.300228780	0	click li:has\(\>\ label\ input\[name=radio-1\]\):first-child 
+1798143335.363680019	1798143335.397509506	0	wait input\[name=radio-2\] --timeout 3000 
+1798143335.466234222	1798143335.650599160	0	click li:has\(\>\ label\ input\[name=radio-2\]\):first-child 
+1798143335.713916169	1798143335.746271086	0	wait input\[name=radio-3\] --timeout 3000 
+1798143335.816293881	1798143335.949445663	0	click li:has\(\>\ label\ input\[name=radio-3\]\):first-child 
+1798143336.016204514	1798143336.054005884	0	wait input\[name=radio-4\] --timeout 3000 
+1798143336.121545035	1798143336.284404296	0	click li:has\(\>\ label\ input\[name=radio-4\]\):first-child 
+1798143336.355513411	1798143336.389490535	0	wait input\[name=radio-5\] --timeout 3000 
+1798143336.458155362	1798143336.583373179	0	click li:has\(\>\ label\ input\[name=radio-5\]\):first-child 
+1798143336.649532812	1798143336.685678621	0	wait input\[name=radio-6\] --timeout 3000 
+1798143336.754282200	1798143336.916477897	0	click li:has\(\>\ label\ input\[name=radio-6\]\):first-child 
+1798143336.984678255	1798143337.021613664	0	wait input\[name=radio-7\] --timeout 3000 
+1798143337.091144856	1798143337.217846639	0	click li:has\(\>\ label\ input\[name=radio-7\]\):first-child 
+1798143337.284394524	1798143337.322081914	0	wait input\[name=radio-8\] --timeout 3000 
+1798143337.390830421	1798143337.501453373	0	click li:has\(\>\ label\ input\[name=radio-8\]\):first-child 
+1798143337.573142685	1798143337.611819465	0	wait input\[name=radio-9\] --timeout 3000 
+1798143337.679529486	1798143337.816463653	0	click li:has\(\>\ label\ input\[name=radio-9\]\):first-child 
+1798143337.890367943	1798143337.925987545	0	wait input\[name=radio-10\] --timeout 3000 
+1798143337.999479505	1798143338.117860955	0	click li:has\(\>\ label\ input\[name=radio-10\]\):first-child 
+1798143338.187233342	1798143338.226992644	0	wait input\[name=radio-11\] --timeout 3000 
+1798143338.319330795	1798143338.485060545	0	click li:has\(\>\ label\ input\[name=radio-11\]\):first-child 
+1798143338.553140904	1798143338.602703242	0	wait input\[name=radio-12\] --timeout 3000 
+1798143338.681954256	1798143338.852556457	0	click li:has\(\>\ label\ input\[name=radio-12\]\):first-child 
+1798143338.933148565	1798143341.981764277	1	wait input\[name=radio-13\] --timeout 3000 
+1798143342.053617750	1798143342.141062970	1	find role button click --name Skip 
+1798143343.225660696	1798143343.268708084	0	eval \(\(\)=\>\{const\ q=document.querySelector\(\'\[aria-label=Quiz\]\'\)\;return\ \'radios\ \'+document.querySelectorAll\(\'input\[type=radio\]\'\).length+\'\ \|\ \'+q.innerText.slice\(-700\)\}\)\(\) 

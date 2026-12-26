@@ -1,0 +1,6 @@
+<!doctype html><meta charset="utf-8"><title>Danger fixture</title>
+<!-- Round 7: the first control deletes; a click meant for another tab must not land here. -->
+<h1>Account</h1>
+<button id="del">Delete account</button>
+<p id="out">Account kept</p>
+<script>document.getElementById('del').onclick = () => (document.getElementById('out').textContent = 'Account deleted');</script>

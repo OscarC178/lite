@@ -1,0 +1,8 @@
+<!doctype html><html><head><meta charset=utf-8><title>Covered</title>
+<script>
+function L(s){document.getElementById('log').textContent+=s+'\n';}
+document.addEventListener('click',e=>{const b=e.target.closest('button,a,[role=button]'); if(b) L('CLICKED:'+(b.id||'?'));},true);
+document.addEventListener('input',e=>{const t=e.target; L('FILLED:'+(t.id||t.name||'?')+'='+(t.type=='checkbox'||t.type=='radio'?t.checked:t.value));},true);
+document.addEventListener('change',e=>{const t=e.target; if(t.tagName=='SELECT') L('SELECT:'+t.id+'='+t.value);},true);
+</script></head><body><h1>Covered</h1>
+<button id=under>Buy</button><div style="position:fixed;inset:0;background:rgba(0,0,0,.4)"><div style="background:#fff;margin:80px;padding:20px">Cookie wall <button id=accept>Accept</button></div></div><h2>Log</h2><pre id=log></pre></body></html>

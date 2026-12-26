@@ -1,0 +1,10 @@
+<!doctype html><meta charset=utf-8><title>Menu names</title>
+<nav><button id=p onclick="document.getElementById('dd').hidden=false">Programmes ▾</button>
+<div id=dd hidden><a href="#c">Course list</a></div>
+<button onclick="out('Tour booked')">Book a tour</button>
+<button onclick="out('Contact form open')">Contact us +</button>
+<button onclick="out('Applied now')">Apply now</button>
+<button onclick="out('Applied later')">Apply later</button>
+<a href="#ev" onclick="out('Events opened')">Our Events calendar</a></nav>
+<p id=o>Nothing yet.</p>
+<script>function out(t){document.getElementById('o').textContent=t}</script>

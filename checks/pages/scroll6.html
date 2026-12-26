@@ -1,0 +1,18 @@
+<!doctype html><html><meta charset="utf-8"><head><title>Wrecks</title><style>.entry{margin:8px 0}.f{display:block}</style></head><body>
+<h1>Wreck register</h1><div id="list"></div>
+<script>
+let n = 0;
+const types = ['ketch', 'brig', 'schooner', 'smack'];
+function more() {
+  const list = document.getElementById('list');
+  for (let k = 0; k < 20; k++) {
+    n++;
+    const d = document.createElement('div'); d.className = 'entry';
+    if (n % 2) d.innerHTML = `<h3>Entry ${n}: Vessel ${n}${n === 103 ? ' Northern Trader' : ''}</h3><p>Type: ${types[n % 4]} · Built: ${1800 + n} · Lost off: Carr Rocks · Cargo: coal · Crew saved: ${n % 7}</p>`;
+    else d.innerHTML = `<span class="f"><b>Entry ${n}: Vessel ${n}</b></span><span class="f">Type: ${types[n % 4]} · Built: ${1800 + n} · Lost off: Carr Rocks · Cargo: slate · Crew saved: ${n % 5}</span>`;
+    list.appendChild(d);
+  }
+}
+more();
+addEventListener('scroll', () => { if (innerHeight + scrollY >= document.body.scrollHeight - 50 && n < 200) more(); });
+</script></body></html>

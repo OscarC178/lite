@@ -1,0 +1,8 @@
+# Checks that fail on Linux too (cloud/MAC.md): a failure here does not fail the Mac job.
+# TEST FILE | how the check's name starts
+test_fix5.py | a name that a shown control holds fails at once
+test_fix6b.py | menu: click Wind while "Records" is closed fails at once
+test_fix10.py | 2 look: "snapshot --ids" as two words is accepted
+test_prod3_targets.py | C2 click 3 (a ref) says what it clicked
+test_prod3_session.py | B2 LITE_RESTORE=always restores after a clean quit
+test_prod6_sessions.py | refusal rate under 5 % of agent commands

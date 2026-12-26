@@ -1,0 +1,9 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Records</title></head><body>
+<h1>Records</h1>
+<p>Choose an action from the Tools menu.</p>
+<div class="menu">
+<button id="tb" aria-expanded="false" aria-controls="tm" onclick="const m=document.getElementById('tm');m.hidden=!m.hidden;this.setAttribute('aria-expanded',String(!m.hidden))">Tools ▾</button>
+<ul id="tm" hidden><li><a href="#" onclick="r.textContent='Exported 12 rows';return false">Export CSV</a></li><li><a href="#" onclick="r.textContent='Print view ready';return false">Print view</a></li><li><a href="#" onclick="r.textContent='Archived';return false">Archive records</a></li></ul>
+</div>
+<div id="r"></div>
+</body></html>

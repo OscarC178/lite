@@ -1,0 +1,13 @@
+<!doctype html><meta charset=utf-8><title>Stuck once</title>
+<h1>Stuck once</h1><p id=s>loading</p>
+<script>
+// prod4 test page (fault 2): on its first load this page stops for good 300 ms after
+// loading (a busy loop: no frames, no script answers), like the tester's stuck shop
+// tab. Later loads (after lite restarts it) behave.
+document.getElementById('s').textContent = 'fine';
+const key = 'stuck' + location.search;
+if (!localStorage.getItem(key)) {
+  localStorage.setItem(key, '1');
+  setTimeout(() => { for (;;) {} }, 300);
+}
+</script>

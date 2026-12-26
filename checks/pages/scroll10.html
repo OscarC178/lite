@@ -1,0 +1,14 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Archive</title></head><body>
+<h1>Photo archive</h1><div id="list"></div><div id="more">Loading…</div>
+<script>
+// fix10 test page: 120 items, 10 per scroll; item 13's year is 1997 (holds "97").
+let n = 0, busy = false;
+function add() { if (n >= 120 || busy) return; busy = true; setTimeout(() => {
+  const L = document.getElementById('list');
+  for (let i = 0; i < 10; i++) { n++; const d = document.createElement('div'); d.className = 'it';
+    d.innerHTML = `<b>No. ${n} — caption ${n}</b><br>Year ${n == 13 ? 1997 : 1900 + (n % 50)}`; L.appendChild(d); }
+  if (n >= 120) document.getElementById('more').textContent = 'End of archive.';
+  busy = false; }, 150); }
+add();
+addEventListener('scroll', () => { if (innerHeight + scrollY >= document.body.scrollHeight - 50) add(); });
+</script><style>.it{height:90px;border-bottom:1px solid #ccc}</style></body></html>

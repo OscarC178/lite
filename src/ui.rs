@@ -1,0 +1,1090 @@
+//! Window, tab strip and address bar (A3). Plain GTK widgets, no extra theme.
+
+use crate::tabs::App;
+use gtk4::prelude::*;
+use gtk4::{gdk, glib};
+use std::rc::Rc;
+use webkit6::prelude::*;
+
+pub struct Ui {
+    pub win: gtk4::Window,
+    pub stack: gtk4::Stack,
+    pub strip: gtk4::Box,
+    pub addr: gtk4::Entry,
+    pub mem_label: gtk4::Label,
+    pub back: gtk4::Button,
+    pub fwd: gtk4::Button,
+    pub reload: gtk4::Button,
+    pub new_tab: gtk4::Button,
+    /// Round 3: script mode for the shown site (Full, Light, No scripts).
+    pub mode: gtk4::DropDown,
+}
+
+const CSS: &str = "
+.tab { padding: 2px 6px; border-radius: 6px; }
+.tab.current { background: alpha(@accent_bg_color, 0.25); }
+.mem { font-feature-settings: 'tnum'; margin: 0 8px; opacity: 0.8; }
+.crash { background: alpha(black, 0.75); color: white; padding: 24px; border-radius: 12px; }
+";
+
+/// prod9 (H5): light polish of the window's own parts (never page content). GTK CSS only:
+/// theme colours (@accent_bg_color, currentColor), short transitions on hover, press and
+/// focus that run only while the pointer or focus changes, nothing animated while idle.
+/// GTK skips every transition when the desktop turns animations off (gtk-enable-animations,
+/// which follows the reduce-motion setting through the settings portal).
+const POLISH_CSS: &str = "
+.litebar { padding: 2px 2px 4px 2px; }
+.litebar > button { min-width: 32px; min-height: 32px; border-radius: 8px;
+  transition: background-color 120ms ease-out, transform 100ms ease-out; }
+.litebar > button:active { transform: scale(0.94); }
+entry.addr { min-height: 32px; border-radius: 10px; padding-left: 10px; padding-right: 10px;
+  transition: box-shadow 150ms ease-out, background-color 150ms ease-out; }
+entry.addr:focus-within { box-shadow: 0 0 0 2px alpha(@accent_bg_color, 0.55); }
+entry.addr > progress > trough > progress { min-height: 2px; border-radius: 1px;
+  background-color: @accent_bg_color; }
+.tab { padding: 3px 10px; border-radius: 8px; min-height: 26px;
+  transition: background-color 120ms ease-out, transform 100ms ease-out; }
+.tab:hover { background-color: alpha(currentColor, 0.07); }
+.tab:active { transform: scale(0.97); }
+.tab.current { background-color: alpha(@accent_bg_color, 0.28); }
+.tab.current:hover { background-color: alpha(@accent_bg_color, 0.36); }
+.tab:focus-visible { outline: 2px solid alpha(@accent_bg_color, 0.8); outline-offset: -2px; }
+.mem { font-size: 0.92em; }
+";
+
+/// prod9 (H5): LITE_UI_POLISH=off (or LITE_PROD9=off) keeps the prod8 look.
+pub fn polish_on() -> bool {
+    crate::tabs::prod9("LITE_UI_POLISH")
+}
+
+pub fn build() -> Ui {
+    let win = gtk4::Window::builder().title("lite").default_width(1280).default_height(800).build();
+    let provider = gtk4::CssProvider::new();
+    provider.load_from_string(CSS);
+    if let Some(d) = gdk::Display::default() {
+        gtk4::style_context_add_provider_for_display(&d, &provider, gtk4::STYLE_PROVIDER_PRIORITY_APPLICATION);
+    }
+    // prod9 (H5, LITE_UI_POLISH): a second style sheet on top, only for lite's own chrome.
+    if polish_on() {
+        let p2 = gtk4::CssProvider::new();
+        p2.load_from_string(POLISH_CSS);
+        if let Some(d) = gdk::Display::default() {
+            gtk4::style_context_add_provider_for_display(&d, &p2, gtk4::STYLE_PROVIDER_PRIORITY_APPLICATION + 1);
+        }
+    }
+    let back = gtk4::Button::from_icon_name("go-previous-symbolic");
+    back.set_tooltip_text(Some("Back (Alt+Left)"));
+    let fwd = gtk4::Button::from_icon_name("go-next-symbolic");
+    fwd.set_tooltip_text(Some("Forward (Alt+Right)"));
+    let reload = gtk4::Button::from_icon_name("view-refresh-symbolic");
+    reload.set_tooltip_text(Some("Reload (F5)"));
+    let addr = gtk4::Entry::builder().hexpand(true).placeholder_text("Search or enter address").build();
+    let mem_label = gtk4::Label::new(Some("- MB"));
+    mem_label.add_css_class("mem");
+    mem_label.set_tooltip_text(Some("lite's total memory (see litectl mem for what it counts)"));
+    let mode = gtk4::DropDown::from_strings(&["Full", "Light", "No scripts"]);
+    mode.set_tooltip_text(Some(
+        "Scripts on this site\nFull: all scripts\nLight: scripts from other sites blocked, except the site's own, sign-in, payment and human checks\nNo scripts: page scripts off\nRemembered for the site; changing it reloads the page",
+    ));
+    let new_tab = gtk4::Button::from_icon_name("tab-new-symbolic");
+    new_tab.set_tooltip_text(Some("New tab (Ctrl+T)"));
+    let bar = gtk4::Box::new(gtk4::Orientation::Horizontal, 4);
+    // prod9 (H5): class names for the polish style sheet (harmless when it is off).
+    bar.add_css_class("litebar");
+    addr.add_css_class("addr");
+    bar.set_margin_start(4);
+    bar.set_margin_end(4);
+    bar.set_margin_top(4);
+    for w in [back.upcast_ref::<gtk4::Widget>(), fwd.upcast_ref(), reload.upcast_ref(), addr.upcast_ref(), mode.upcast_ref(), mem_label.upcast_ref(), new_tab.upcast_ref()] {
+        bar.append(w);
+    }
+    let strip = gtk4::Box::new(gtk4::Orientation::Horizontal, 2);
+    let strip_scroll = gtk4::ScrolledWindow::builder()
+        .child(&strip)
+        .vscrollbar_policy(gtk4::PolicyType::Never)
+        .hscrollbar_policy(gtk4::PolicyType::Automatic)
+        .build();
+    strip_scroll.set_margin_start(4);
+    let stack = gtk4::Stack::new();
+    stack.set_vexpand(true);
+    let col = gtk4::Box::new(gtk4::Orientation::Vertical, 2);
+    col.append(&bar);
+    col.append(&strip_scroll);
+    col.append(&stack);
+    win.set_child(Some(&col));
+    Ui { win, stack, strip, addr, mem_label, back, fwd, reload, new_tab, mode }
+}
+
+/// prod6 (LITE_ADDR_GUARD): text an agent gave as an address that is not one lite may
+/// load, and that must not go to the search engine either: a non-web scheme
+/// (`javascript:alert(1)`, `mailto:`, `data:`) or a mistyped web one (`htp:/broken`,
+/// `http:/x`). Plain words (with spaces) and bare hosts (`example.com`, `host:8080`)
+/// are not touched. Returns the error to give.
+pub fn bad_address(s: &str) -> Option<String> {
+    
+    let s = s.trim();
+    if s.is_empty() || s.chars().any(char::is_whitespace) {
+        return None;
+    }
+    let (scheme, rest) = s.split_once(':')?;
+    let sl = scheme.to_ascii_lowercase();
+    if !sl.starts_with(|c: char| c.is_ascii_alphabetic()) || !sl.chars().all(|c| c.is_ascii_alphanumeric() || "+-.".contains(c)) {
+        return None;
+    }
+    // host:port[/path] is a bare host with a port.
+    if rest.split('/').next().map(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_digit())).unwrap_or(false) {
+        return None;
+    }
+    // A host with dots before the colon and no slashes after it (`example.com:x`) is left alone.
+    if sl.contains('.') {
+        return None;
+    }
+    match sl.as_str() {
+        "http" | "https" if rest.starts_with("//") && rest.len() > 2 => None,
+        "http" | "https" => Some(format!("\"{s}\" is not a whole web address (it needs ://host after {scheme}:); nothing was loaded")),
+        "about" | "file" => None,
+        _ => {
+            let near = ["http", "https"].iter().any(|w| close(&sl, w));
+            if near {
+                Some(format!("\"{s}\" looks like a mistyped web address ({scheme}: is not http: or https:); nothing was loaded or searched"))
+            } else {
+                Some(format!("\"{s}\" is not a web address ({scheme}: addresses are not opened by lite); nothing was loaded or searched"))
+            }
+        }
+    }
+}
+
+/// Is `a` one typing slip (a letter left out, added or changed) from `b`?
+fn close(a: &str, b: &str) -> bool {
+    let (x, y): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
+    if x.len().abs_diff(y.len()) > 1 {
+        return false;
+    }
+    let (mut i, mut j, mut d) = (0, 0, 0);
+    while i < x.len() && j < y.len() {
+        if x[i] == y[j] {
+            i += 1;
+            j += 1;
+            continue;
+        }
+        d += 1;
+        if x.len() > y.len() { i += 1 } else if y.len() > x.len() { j += 1 } else { i += 1; j += 1 }
+    }
+    d + (x.len() - i) + (y.len() - j) <= 1
+}
+
+/// Turn what the user typed into a URL: keep URLs, add https:// to bare hosts,
+/// send everything else to a search page.
+pub fn to_url(s: &str) -> String {
+    let s = s.trim();
+    if s.contains("://") || s.starts_with("about:") || s.starts_with("file:") {
+        return s.to_string();
+    }
+    if !s.contains(' ') && (s.contains('.') || s.starts_with("localhost")) {
+        let scheme = if s.starts_with("localhost") || s.starts_with("127.") { "http" } else { "https" };
+        return format!("{scheme}://{s}");
+    }
+    format!("https://duckduckgo.com/html/?q={}", glib::Uri::escape_string(s, None, false))
+}
+
+/// Widgets for one tab: stack page (overlay with crash box) and strip button.
+pub fn tab_widgets(app: &App, id: u32) -> (gtk4::Overlay, gtk4::Box, gtk4::Box, gtk4::Label, gtk4::Box) {
+    let page = gtk4::Overlay::new();
+    let crash_box = gtk4::Box::new(gtk4::Orientation::Vertical, 12);
+    crash_box.add_css_class("crash");
+    crash_box.set_halign(gtk4::Align::Center);
+    crash_box.set_valign(gtk4::Align::Center);
+    crash_box.append(&gtk4::Label::new(Some("This page crashed.")));
+    let rb = gtk4::Button::with_label("Reload");
+    let me = app.me.clone();
+    rb.connect_clicked(move |_| {
+        if let Some(a) = me.upgrade() {
+            a.reload(id)
+        }
+    });
+    crash_box.append(&rb);
+    crash_box.set_visible(false);
+    page.add_overlay(&crash_box);
+
+    // Work item 2: shown when lite refused to send a form again.
+    let note_box = gtk4::Box::new(gtk4::Orientation::Vertical, 12);
+    note_box.add_css_class("crash");
+    note_box.set_halign(gtk4::Align::Center);
+    note_box.set_valign(gtk4::Align::Center);
+    note_box.append(&gtk4::Label::new(Some("This page is the answer to a form you sent.\nlite did not send the form again.")));
+    let row = gtk4::Box::new(gtk4::Orientation::Horizontal, 8);
+    let again = gtk4::Button::with_label("Send again");
+    let me = app.me.clone();
+    again.connect_clicked(move |_| {
+        if let Some(a) = me.upgrade() {
+            a.resend(id)
+        }
+    });
+    let hide = gtk4::Button::with_label("Close");
+    let nb = note_box.downgrade();
+    hide.connect_clicked(move |_| {
+        if let Some(b) = nb.upgrade() {
+            b.set_visible(false)
+        }
+    });
+    row.append(&again);
+    row.append(&hide);
+    note_box.append(&row);
+    note_box.set_visible(false);
+    page.add_overlay(&note_box);
+
+    // prod1 (problem 1): a bar along the top, shown when the page has stopped drawing
+    // (tabs.rs `show_stall` finds it by its widget name). It only explains; the page
+    // itself cannot be revived from inside lite.
+    let stall = gtk4::Box::new(gtk4::Orientation::Horizontal, 8);
+    stall.set_widget_name("lite-stall");
+    stall.add_css_class("crash");
+    stall.set_halign(gtk4::Align::Fill);
+    stall.set_valign(gtk4::Align::Start);
+    let msg = gtk4::Label::new(Some(
+        "This page has stopped drawing. It is a fault in WebKit, the page engine, that starts after a tab has been put to sleep. Closing lite and opening it again fixes it for a while.",
+    ));
+    msg.set_wrap(true);
+    msg.set_hexpand(true);
+    stall.append(&msg);
+    let ok = gtk4::Button::with_label("Hide");
+    let sb = stall.downgrade();
+    ok.connect_clicked(move |_| {
+        if let Some(b) = sb.upgrade() {
+            b.set_visible(false)
+        }
+    });
+    stall.append(&ok);
+    stall.set_visible(false);
+    page.add_overlay(&stall);
+
+    let button = gtk4::Box::new(gtk4::Orientation::Horizontal, 2);
+    button.add_css_class("tab");
+    let label = gtk4::Label::new(Some("…"));
+    label.set_width_chars(10);
+    label.set_max_width_chars(24);
+    label.set_ellipsize(gtk4::pango::EllipsizeMode::End);
+    let x = gtk4::Button::from_icon_name("window-close-symbolic");
+    x.add_css_class("flat");
+    let me = app.me.clone();
+    x.connect_clicked(move |_| {
+        if let Some(a) = me.upgrade() {
+            a.close(id);
+        }
+    });
+    button.append(&label);
+    button.append(&x);
+    let click = gtk4::GestureClick::new();
+    let me = app.me.clone();
+    click.connect_released(move |_, _, _, _| {
+        if let Some(a) = me.upgrade() {
+            a.show(id, None)
+        }
+    });
+    label.add_controller(click);
+    app.strip.append(&button);
+    (page, crash_box, button, label, note_box)
+}
+
+/// Round 3: ask before a mode change reloads a page with typed text. `done(true)` =
+/// reload. Cancel (the default, also Escape or closing) keeps the page as it is.
+/// LITE_TEST_ANSWER=cancel|reload presses that button after 300 ms (tests only).
+pub fn confirm_reload(parent: &gtk4::Window, done: impl Fn(bool) + 'static) {
+    let d = gtk4::Window::builder().transient_for(parent).modal(true).title("Reload this page?").resizable(false).build();
+    let col = gtk4::Box::new(gtk4::Orientation::Vertical, 12);
+    col.set_margin_top(16);
+    col.set_margin_bottom(16);
+    col.set_margin_start(16);
+    col.set_margin_end(16);
+    col.append(&gtk4::Label::new(Some("This page has text you typed.\nChanging the script mode reloads the page and the text will be lost.")));
+    let row = gtk4::Box::new(gtk4::Orientation::Horizontal, 8);
+    row.set_halign(gtk4::Align::End);
+    let cancel = gtk4::Button::with_label("Cancel");
+    let go = gtk4::Button::with_label("Reload");
+    go.add_css_class("destructive-action");
+    row.append(&cancel);
+    row.append(&go);
+    col.append(&row);
+    d.set_child(Some(&col));
+    d.set_default_widget(Some(&cancel));
+    let done = Rc::new(done);
+    let answered = Rc::new(std::cell::Cell::new(false));
+    for (b, val) in [(&cancel, false), (&go, true)] {
+        let (dd, done, answered) = (d.downgrade(), done.clone(), answered.clone());
+        b.connect_clicked(move |_| {
+            if !answered.replace(true) {
+                done(val);
+            }
+            if let Some(d) = dd.upgrade() {
+                d.close();
+            }
+        });
+    }
+    let (done2, answered2) = (done.clone(), answered.clone());
+    d.connect_close_request(move |_| {
+        if !answered2.replace(true) {
+            done2(false);
+        }
+        glib::Propagation::Proceed
+    });
+    d.present();
+    cancel.grab_focus();
+    if let Ok(ans) = std::env::var("LITE_TEST_ANSWER") {
+        let b = if ans == "reload" { go } else { cancel };
+        glib::timeout_add_local_once(std::time::Duration::from_millis(300), crate::control::g0("ui.rs:295", move || b.emit_clicked()));
+    }
+}
+
+/// Wire buttons, address bar and keys to the app.
+pub fn connect(app: &Rc<App>, ui_reload: &gtk4::Button, new_tab: &gtk4::Button) {
+    let me = Rc::downgrade(app);
+    app.back.connect_clicked(move |_| {
+        if let Some(v) = me.upgrade().and_then(|a| a.current_view()) {
+            v.go_back()
+        }
+    });
+    let me = Rc::downgrade(app);
+    app.fwd.connect_clicked(move |_| {
+        if let Some(a) = me.upgrade() {
+            if let Some(id) = a.current.get() {
+                a.person_nav(id, "Forward button");
+            }
+            if let Some(v) = a.current_view() {
+                v.go_forward()
+            }
+        }
+    });
+    let me = Rc::downgrade(app);
+    ui_reload.connect_clicked(move |_| {
+        if let Some(a) = me.upgrade() {
+            if let Some(id) = a.current.get() {
+                a.person_nav(id, "Reload button");
+                a.reload(id)
+            }
+        }
+    });
+    let me = Rc::downgrade(app);
+    new_tab.connect_clicked(move |_| {
+        if let Some(a) = me.upgrade() {
+            a.open(&crate::home::new_tab_url());
+            a.addr.grab_focus();
+        }
+    });
+    let me = Rc::downgrade(app);
+    app.mode_switch.connect_selected_notify(move |dd| {
+        let Some(a) = me.upgrade() else { return };
+        if !a.mode_sync.get() {
+            a.ui_switch_mode(crate::modes::Mode::from_index(dd.selected()));
+        }
+    });
+    let me = Rc::downgrade(app);
+    app.addr.connect_activate(move |e| {
+        let Some(a) = me.upgrade() else { return };
+        // prod1: one place for "go where the address bar says" (also used by suggestions).
+        submit(&a, &e.text());
+    });
+    // prod1 (problem 2): suggestions from history while typing, and the history window.
+    if crate::history::enabled() {
+        suggest_setup(app);
+        history_button(app);
+    }
+    // Keys: Ctrl+T new tab, Ctrl+W close, Ctrl+L address, Ctrl+M mute, F5 reload, Alt+Left/Right.
+    let keys = gtk4::EventControllerKey::new();
+    keys.set_propagation_phase(gtk4::PropagationPhase::Capture);
+    let me = Rc::downgrade(app);
+    keys.connect_key_pressed(move |_, key, _, mods| {
+        let Some(a) = me.upgrade() else { return glib::Propagation::Proceed };
+        // Mac: Command does what Ctrl does.
+        let ctrl = mods.contains(gdk::ModifierType::CONTROL_MASK) || (cfg!(target_os = "macos") && mods.contains(gdk::ModifierType::META_MASK));
+        let alt = mods.contains(gdk::ModifierType::ALT_MASK);
+        match key {
+            gdk::Key::t if ctrl => {
+                a.open(&crate::home::new_tab_url());
+                a.addr.grab_focus();
+            }
+            gdk::Key::w if ctrl => {
+                if let Some(id) = a.current.get() {
+                    a.close(id);
+                }
+            }
+            // prod9 (H2): Ctrl+L and Alt+D focus the bar with the whole address selected.
+            gdk::Key::l if ctrl => {
+                a.addr.grab_focus();
+                {
+                    a.addr.select_region(0, -1);
+                }
+            }
+            gdk::Key::d if alt => {
+                a.addr.grab_focus();
+                a.addr.select_region(0, -1);
+            }
+            // Round 9 (LITE_MUTE): Ctrl+M mutes or unmutes the shown tab.
+            gdk::Key::m if ctrl => {
+                if let (Some(id), Some(v)) = (a.current.get(), a.current_view()) {
+                    v.set_is_muted(!v.is_muted());
+                    a.refresh_label(id);
+                }
+            }
+            gdk::Key::F5 => {
+                if let Some(id) = a.current.get() {
+                    a.reload(id)
+                }
+            }
+            // prod1 (problem 2): Ctrl+H opens the history window.
+            gdk::Key::h if ctrl && crate::history::enabled() => history_window(&a),
+            gdk::Key::Left if alt => {
+                if let Some(v) = a.current_view() {
+                    v.go_back()
+                }
+            }
+            gdk::Key::Right if alt => {
+                if let Some(v) = a.current_view() {
+                    v.go_forward()
+                }
+            }
+            _ => return glib::Propagation::Proceed,
+        }
+        glib::Propagation::Stop
+    });
+    app.win.add_controller(keys);
+    let me = Rc::downgrade(app);
+    app.win.connect_close_request(move |_| {
+        if let Some(a) = me.upgrade() {
+            a.quit_soon();
+        }
+        glib::Propagation::Stop
+    });
+}
+
+// ---------------------------------------------------------------- prod1: history
+
+/// The words of a search, if `typed` is a search rather than an address (the same rule
+/// as `to_url`).
+pub fn search_words(typed: &str) -> Option<String> {
+    let s = typed.trim();
+    if s.is_empty() || !to_url(s).starts_with("https://duckduckgo.com/html/?q=") || s.contains("://") {
+        return None;
+    }
+    Some(s.to_string())
+}
+
+/// Go where the address bar text says, in the shown tab (or a new one). A search is
+/// also recorded in the history (prod1).
+fn submit(a: &App, typed: &str) {
+    if let Some(w) = search_words(typed) {
+        crate::history::search(&w);
+    } else if let Some(w) = crate::history::search_words_of(&to_url(typed)).filter(|_| crate::tabs::prod4("LITE_PROD4_SEARCHES")) {
+        // prod4 (fault 5Q): a search engine's results address pasted in the bar.
+        crate::history::search(&w);
+    }
+    hide_suggestions();
+    let u = to_url(typed);
+    // prod6: an agent session's tab loaded from the address bar: its session is told.
+    if let Some(id) = a.current.get() {
+        a.person_nav(id, "address bar");
+    }
+    match a.current_view() {
+        // prod8: a tab still queued for its first load gets this address as that load.
+        Some(v) => match a.current.get() {
+            Some(id) => a.load_in(id, &v, &u),
+            None => v.load_uri(&u),
+        },
+        None => {
+            a.open(&u);
+        }
+    }
+}
+
+/// The suggestion list under the address bar.
+struct Suggest {
+    pop: gtk4::Popover,
+    list: gtk4::ListBox,
+    items: Vec<crate::history::Suggestion>,
+    /// True once the person has typed into the bar (so the bar being filled in by lite
+    /// itself, after a page loads, never opens the list).
+    typed: bool,
+}
+
+thread_local! {
+    static SUGGEST: std::cell::RefCell<Option<Suggest>> = const { std::cell::RefCell::new(None) };
+}
+
+fn hide_suggestions() {
+    SUGGEST.with(|s| {
+        if let Some(s) = s.borrow_mut().as_mut() {
+            s.typed = false;
+            s.pop.popdown();
+        }
+    });
+}
+
+/// Build the suggestion popover and wire it to the address bar.
+fn suggest_setup(app: &Rc<App>) {
+    let pop = gtk4::Popover::new();
+    pop.set_parent(&app.addr);
+    // Not modal: typing goes on in the address bar while the list is open.
+    pop.set_autohide(false);
+    pop.set_has_arrow(false);
+    pop.set_position(gtk4::PositionType::Bottom);
+    pop.set_halign(gtk4::Align::Start);
+    pop.set_can_focus(false);
+    let list = gtk4::ListBox::new();
+    list.set_selection_mode(gtk4::SelectionMode::Single);
+    list.set_can_focus(false);
+    pop.set_child(Some(&list));
+    // A click on a suggestion goes there.
+    let me = app.me.clone();
+    list.connect_row_activated(move |_, row| {
+        if let Some(a) = me.upgrade() {
+            take_suggestion(&a, row.index());
+        }
+    });
+    SUGGEST.with(|s| *s.borrow_mut() = Some(Suggest { pop, list, items: vec![], typed: false }));
+
+    // Arrow keys, Enter and Escape, before the entry itself sees them.
+    let keys = gtk4::EventControllerKey::new();
+    keys.set_propagation_phase(gtk4::PropagationPhase::Capture);
+    let me = app.me.clone();
+    keys.connect_key_pressed(move |_, key, _, mods| {
+        let Some(a) = me.upgrade() else { return glib::Propagation::Proceed };
+        if suggest_key(&a, key, mods) {
+            glib::Propagation::Stop
+        } else {
+            glib::Propagation::Proceed
+        }
+    });
+    app.addr.add_controller(keys);
+    // Text changed: refresh the list (only for the person's own typing).
+    let me = app.me.clone();
+    app.addr.connect_changed(move |e| {
+        let Some(a) = me.upgrade() else { return };
+        let typed = SUGGEST.with(|s| s.borrow().as_ref().map(|s| s.typed).unwrap_or(false));
+        if typed && bar_focused(&a) {
+            fill_suggestions(&a, &e.text());
+        }
+    });
+    // Leaving the bar closes the list (a little later, so a click on a row still lands).
+    let focus = gtk4::EventControllerFocus::new();
+    let me = app.me.clone();
+    focus.connect_leave(move |_| {
+        let me = me.clone();
+        glib::timeout_add_local_once(std::time::Duration::from_millis(250), crate::control::g0("ui.rs:523", move || {
+            if let Some(a) = me.upgrade() {
+                if !bar_focused(&a) {
+                    hide_suggestions();
+                }
+            }
+        }));
+    });
+    app.addr.add_controller(focus);
+    click_selects_all(app);
+}
+
+/// prod9 (owner H2, LITE_ADDR_CLICK_ALL; `off` = as before): one click on the address bar
+/// when it is not focused focuses it AND selects the whole address, so typing replaces it.
+/// Before it took two clicks: GTK selects all on focus, then the button release of the
+/// same click places the caret and drops the selection. Here, in the capture phase, the
+/// press notes whether the bar was focused; the release of a press that found it
+/// unfocused selects everything (just after GTK's own handling). A click while it is
+/// focused places the caret as normal; a double click still selects a word.
+fn click_selects_all(app: &Rc<App>) {
+    
+    let click = gtk4::GestureClick::new();
+    click.set_propagation_phase(gtk4::PropagationPhase::Capture);
+    click.set_button(gdk::BUTTON_PRIMARY);
+    let was = Rc::new(std::cell::Cell::new(true));
+    let me = app.me.clone();
+    let w = was.clone();
+    click.connect_pressed(move |_, n, _, _| {
+        if let Some(a) = me.upgrade() {
+            w.set(bar_focused(&a) || n > 1);
+        }
+    });
+    let me = app.me.clone();
+    click.connect_released(move |_, n, _, _| {
+        if was.get() || n > 1 {
+            return;
+        }
+        let me = me.clone();
+        glib::idle_add_local_once(crate::control::g0("ui.rs click_selects_all", move || {
+            if let Some(a) = me.upgrade() {
+                a.addr.select_region(0, -1);
+            }
+        }));
+    });
+    app.addr.add_controller(click);
+}
+
+/// prod9 (owner H1, LITE_ADDR_EMPTY; `off` = as before): the text the address bar shows
+/// for address `u`. lite's own new-tab page (a file: address of home.html) and
+/// about:blank show nothing, so the bar is empty with its placeholder and ready to type.
+pub fn shown_addr(u: &str) -> String {
+    
+    let home = crate::home::url().map(|h| crate::tabs::same_addr(h, u)).unwrap_or(false);
+    if u.is_empty() || u == "about:blank" || home || (u.starts_with("file:") && u.ends_with("/home.html")) {
+        return String::new();
+    }
+    u.to_string()
+}
+
+/// Is the keyboard focus in the address bar? (An Entry passes focus to a text widget
+/// inside it, and `has_focus` is also false while the window is not the active one.)
+pub(crate) fn bar_focused(a: &App) -> bool {
+    gtk4::prelude::GtkWindowExt::focus(&a.win).map(|f| f == *a.addr.upcast_ref::<gtk4::Widget>() || f.is_ancestor(&a.addr)).unwrap_or(false)
+}
+
+/// Put the suggestions for `text` in the list and show it (or hide it when none).
+fn fill_suggestions(a: &App, text: &str) {
+    let items = crate::history::suggest(text, 8);
+    SUGGEST.with(|s| {
+        let mut b = s.borrow_mut();
+        let Some(s) = b.as_mut() else { return };
+        while let Some(r) = s.list.row_at_index(0) {
+            s.list.remove(&r);
+        }
+        for it in &items {
+            let (main, small) = match it {
+                crate::history::Suggestion::Page { url, title } => {
+                    (if title.is_empty() { url.clone() } else { title.clone() }, url.clone())
+                }
+                crate::history::Suggestion::Search { words } => (format!("Search: {words}"), "earlier search".to_string()),
+            };
+            let row = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
+            let l1 = gtk4::Label::new(Some(&main));
+            l1.set_xalign(0.0);
+            l1.set_ellipsize(gtk4::pango::EllipsizeMode::End);
+            l1.set_max_width_chars(80);
+            let l2 = gtk4::Label::new(Some(&small));
+            l2.set_xalign(0.0);
+            l2.set_ellipsize(gtk4::pango::EllipsizeMode::Middle);
+            l2.set_max_width_chars(80);
+            l2.add_css_class("dim-label");
+            row.append(&l1);
+            row.append(&l2);
+            s.list.append(&row);
+        }
+        s.list.unselect_all();
+        s.items = items;
+        if s.items.is_empty() {
+            s.pop.popdown();
+        } else {
+            s.pop.set_size_request(a.addr.width().max(300), -1);
+            s.pop.popup();
+        }
+    });
+}
+
+/// Handle a key in the address bar. Returns true when the suggestion list used it.
+/// Any other key marks the text as typed by the person.
+fn suggest_key(a: &App, key: gdk::Key, mods: gdk::ModifierType) -> bool {
+    let open = SUGGEST.with(|s| s.borrow().as_ref().map(|s| s.pop.is_visible() && !s.items.is_empty()).unwrap_or(false));
+    match key {
+        gdk::Key::Down | gdk::Key::Up if open => {
+            SUGGEST.with(|s| {
+                let b = s.borrow();
+                let s = b.as_ref().unwrap();
+                let n = s.items.len() as i32;
+                let cur = s.list.selected_row().map(|r| r.index()).unwrap_or(-1);
+                let next = if key == gdk::Key::Down { (cur + 1).min(n - 1) } else { cur - 1 };
+                match s.list.row_at_index(next) {
+                    Some(r) if next >= 0 => s.list.select_row(Some(&r)),
+                    _ => s.list.unselect_all(),
+                }
+            });
+            true
+        }
+        gdk::Key::Return | gdk::Key::KP_Enter if open => {
+            let sel = SUGGEST.with(|s| s.borrow().as_ref().and_then(|s| s.list.selected_row()).map(|r| r.index()));
+            match sel {
+                Some(i) => {
+                    take_suggestion(a, i);
+                    true
+                }
+                // Nothing chosen: the bar's own Enter (its text) goes ahead.
+                None => {
+                    hide_suggestions();
+                    false
+                }
+            }
+        }
+        gdk::Key::Escape if open => {
+            hide_suggestions();
+            true
+        }
+        _ => {
+            // Plain typing (not shortcuts) means the text is the person's.
+            if !mods.intersects(gdk::ModifierType::CONTROL_MASK | gdk::ModifierType::ALT_MASK) {
+                SUGGEST.with(|s| {
+                    if let Some(s) = s.borrow_mut().as_mut() {
+                        s.typed = true;
+                    }
+                });
+            }
+            false
+        }
+    }
+}
+
+/// Go to suggestion number `i`.
+fn take_suggestion(a: &App, i: i32) {
+    let it = SUGGEST.with(|s| s.borrow().as_ref().and_then(|s| s.items.get(i.max(0) as usize).cloned()));
+    let Some(it) = it else { return };
+    match it {
+        crate::history::Suggestion::Page { url, .. } => {
+            a.addr.set_text(&url);
+            submit(a, &url);
+        }
+        crate::history::Suggestion::Search { words } => {
+            a.addr.set_text(&words);
+            submit(a, &words);
+        }
+    }
+}
+
+/// A "History" button next to the memory figure.
+fn history_button(app: &Rc<App>) {
+    let b = gtk4::Button::from_icon_name("document-open-recent-symbolic");
+    b.set_tooltip_text(Some("History (Ctrl+H)"));
+    let me = app.me.clone();
+    b.connect_clicked(move |_| {
+        if let Some(a) = me.upgrade() {
+            history_window(&a)
+        }
+    });
+    if let Some(bar) = app.addr.parent().and_then(|p| p.downcast::<gtk4::Box>().ok()) {
+        bar.insert_child_after(&b, Some(&app.addr));
+    }
+}
+
+thread_local! {
+    static HISTORY_WIN: std::cell::RefCell<Option<(gtk4::Window, gtk4::ListBox, gtk4::SearchEntry)>> = const { std::cell::RefCell::new(None) };
+}
+
+/// The history window: a search box, "Clear all", and one row per page or search,
+/// newest first, each with "Remove". Clicking a row opens it in the shown tab.
+pub fn history_window(a: &App) {
+    let existing = HISTORY_WIN.with(|h| h.borrow().as_ref().map(|x| x.0.clone()));
+    if let Some(w) = existing {
+        refresh_history_window(a);
+        w.present();
+        return;
+    }
+    let w = gtk4::Window::builder().title("History").default_width(760).default_height(620).transient_for(&a.win).build();
+    let col = gtk4::Box::new(gtk4::Orientation::Vertical, 6);
+    col.set_margin_top(8);
+    col.set_margin_bottom(8);
+    col.set_margin_start(8);
+    col.set_margin_end(8);
+    let top = gtk4::Box::new(gtk4::Orientation::Horizontal, 6);
+    let find = gtk4::SearchEntry::new();
+    find.set_hexpand(true);
+    find.set_placeholder_text(Some("Find in history"));
+    let clear = gtk4::Button::with_label("Clear all");
+    top.append(&find);
+    top.append(&clear);
+    let note = gtk4::Label::new(Some("Kept only on this computer, in lite's profile folder. Pages older than 90 days, and beyond the newest 5,000, are dropped."));
+    note.set_wrap(true);
+    note.set_xalign(0.0);
+    note.add_css_class("dim-label");
+    let list = gtk4::ListBox::new();
+    list.set_selection_mode(gtk4::SelectionMode::None);
+    let scroll = gtk4::ScrolledWindow::builder().child(&list).vexpand(true).build();
+    col.append(&top);
+    col.append(&note);
+    col.append(&scroll);
+    w.set_child(Some(&col));
+    // Clear all asks once more on the button itself (no extra dialog).
+    let me = a.me.clone();
+    clear.connect_clicked(move |b| {
+        let Some(a) = me.upgrade() else { return };
+        if b.label().as_deref() == Some("Clear all") {
+            b.set_label("Click again to clear all");
+            let bw = b.downgrade();
+            glib::timeout_add_local_once(std::time::Duration::from_secs(4), crate::control::g0("ui.rs:707", move || {
+                if let Some(b) = bw.upgrade() {
+                    b.set_label("Clear all");
+                }
+            }));
+        } else {
+            crate::history::clear();
+            b.set_label("Clear all");
+            refresh_history_window(&a);
+        }
+    });
+    let me = a.me.clone();
+    find.connect_search_changed(move |_| {
+        if let Some(a) = me.upgrade() {
+            refresh_history_window(&a);
+        }
+    });
+    w.connect_close_request(|_| {
+        HISTORY_WIN.with(|h| *h.borrow_mut() = None);
+        glib::Propagation::Proceed
+    });
+    HISTORY_WIN.with(|h| *h.borrow_mut() = Some((w.clone(), list, find)));
+    refresh_history_window(a);
+    w.present();
+}
+
+/// Fill the history window's list again (after a change or a new search text).
+fn refresh_history_window(a: &App) {
+    let Some((_, list, find)) = HISTORY_WIN.with(|h| h.borrow().clone()) else { return };
+    while let Some(r) = list.row_at_index(0) {
+        list.remove(&r);
+    }
+    let words = find.text().to_string();
+    let mut rows: Vec<(u64, String, String, String)> = crate::history::pages(500, &words)
+        .into_iter()
+        .map(|p| (p.last, if p.title.is_empty() { p.url.clone() } else { p.title.clone() }, format!("{} · {} visit{} · {}", crate::history::when(p.last), p.visits, if p.visits == 1 { "" } else { "s" }, p.url), p.url))
+        .collect();
+    rows.extend(crate::history::searches(500, &words).into_iter().map(|s| {
+        (s.last, format!("Search: {}", s.words), format!("{} · searched {} time{}", crate::history::when(s.last), s.count, if s.count == 1 { "" } else { "s" }), s.words)
+    }));
+    rows.sort_by(|x, y| y.0.cmp(&x.0));
+    if rows.is_empty() {
+        list.append(&gtk4::Label::new(Some("Nothing in the history.")));
+    }
+    for (_, main, small, key) in rows {
+        let row = gtk4::Box::new(gtk4::Orientation::Horizontal, 6);
+        let text = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
+        text.set_hexpand(true);
+        let l1 = gtk4::Label::new(Some(&main));
+        l1.set_xalign(0.0);
+        l1.set_ellipsize(gtk4::pango::EllipsizeMode::End);
+        let l2 = gtk4::Label::new(Some(&small));
+        l2.set_xalign(0.0);
+        l2.set_ellipsize(gtk4::pango::EllipsizeMode::Middle);
+        l2.add_css_class("dim-label");
+        text.append(&l1);
+        text.append(&l2);
+        // The whole text part is a flat button: click to open.
+        let open = gtk4::Button::new();
+        open.set_child(Some(&text));
+        open.add_css_class("flat");
+        open.set_hexpand(true);
+        let (me, k) = (a.me.clone(), key.clone());
+        open.connect_clicked(move |_| {
+            if let Some(a) = me.upgrade() {
+                submit(&a, &k);
+            }
+        });
+        let rm = gtk4::Button::with_label("Remove");
+        let (me, k) = (a.me.clone(), key.clone());
+        rm.connect_clicked(move |_| {
+            if let Some(a) = me.upgrade() {
+                crate::history::remove(&k);
+                refresh_history_window(&a);
+            }
+        });
+        row.append(&open);
+        row.append(&rm);
+        list.append(&row);
+    }
+}
+
+/// Tests only (prod1): type `text` into the address bar as a person would (focus, mark
+/// as typed, set the text) and report the suggestion list.
+pub fn test_type(a: &App, text: &str) -> serde_json::Value {
+    a.addr.grab_focus();
+    SUGGEST.with(|s| {
+        if let Some(s) = s.borrow_mut().as_mut() {
+            s.typed = true;
+        }
+    });
+    a.addr.set_text(text);
+    test_state(a)
+}
+
+/// Tests only (prod1): press Down, Up, Return or Escape in the address bar (through the
+/// same function the real key handler calls; Return without a chosen suggestion does
+/// what the bar's own Enter does).
+pub fn test_key(a: &App, key: &str) -> serde_json::Value {
+    let k = match key {
+        "Down" => gdk::Key::Down,
+        "Up" => gdk::Key::Up,
+        "Return" => gdk::Key::Return,
+        "Escape" => gdk::Key::Escape,
+        _ => return serde_json::json!({"ok":false,"error":"key: Down, Up, Return or Escape"}),
+    };
+    let used = suggest_key(a, k, gdk::ModifierType::empty());
+    if k == gdk::Key::Return && !used {
+        submit(a, &a.addr.text());
+    }
+    let mut v = test_state(a);
+    v["used"] = used.into();
+    v
+}
+
+/// Tests only: what the suggestion list shows now.
+fn test_state(a: &App) -> serde_json::Value {
+    let _ = a;
+    SUGGEST.with(|s| match s.borrow().as_ref() {
+        None => serde_json::json!({"ok":true,"open":false,"items":[],"note":"suggestions off"}),
+        Some(s) => {
+            let items: Vec<String> = s
+                .items
+                .iter()
+                .map(|i| match i {
+                    crate::history::Suggestion::Page { url, .. } => url.clone(),
+                    crate::history::Suggestion::Search { words } => format!("search: {words}"),
+                })
+                .collect();
+            serde_json::json!({"ok":true,"open": s.pop.is_visible(),"items": items,
+                "selected": s.list.selected_row().map(|r| r.index()).unwrap_or(-1),"rows": s.list.observe_children().n_items()})
+        }
+    })
+}
+
+/// Tests only: open the history window (as Ctrl+H does) and report its rows.
+pub fn test_history_window(a: &App, action: Option<&str>) -> serde_json::Value {
+    if !crate::history::enabled() {
+        return serde_json::json!({"ok":false,"error":"history is off"});
+    }
+    history_window(a);
+    let Some((w, list, _)) = HISTORY_WIN.with(|h| h.borrow().clone()) else { return serde_json::json!({"ok":false}) };
+    if action == Some("close") {
+        w.close();
+        return serde_json::json!({"ok":true,"did":"closed"});
+    }
+    serde_json::json!({"ok":true,"open": w.is_visible(),"rows": list.observe_children().n_items()})
+}
+
+/// Tests only: click the toolbar's Back or Forward button.
+/// Tests only (prod9 H1/H2): the address bar's state.
+pub fn test_addr(a: &App) -> serde_json::Value {
+    let sel = a.addr.selection_bounds();
+    serde_json::json!({"ok":true,"text":a.addr.text().to_string(),"focused":bar_focused(a),
+        "selected":sel.map(|(s, e)| (s, e)),"len":a.addr.text().chars().count(),
+        "placeholder":a.addr.placeholder_text().map(|p| p.to_string()),
+        // prod9 (H5): the loading line's fraction (0 = hidden) and whether the polish is on.
+        "progress":a.addr.progress_fraction(),"polish":polish_on(),"classes":a.addr.css_classes().iter().map(|c| c.to_string()).collect::<Vec<_>>()})
+}
+
+/// Tests only (prod9 H2): one click on the address bar, as GTK does it without lite's
+/// handler (focus, which selects all; then the release places the caret, which drops the
+/// selection), followed by lite's own release handling when LITE_ADDR_CLICK_ALL is on.
+pub fn test_addr_click(a: &App, blur: bool) -> serde_json::Value {
+    if blur {
+        if let Some(v) = a.current_view() {
+            v.grab_focus();
+        }
+    }
+    let was = bar_focused(a);
+    a.addr.grab_focus();
+    a.addr.set_position(-1);
+    if !was {
+        a.addr.select_region(0, -1);
+    }
+    test_addr(a)
+}
+
+pub fn test_click(a: &App, which: &str) -> serde_json::Value {
+    match which {
+        "back" => a.back.emit_clicked(),
+        "forward" => a.fwd.emit_clicked(),
+        _ => return serde_json::json!({"ok":false,"error":"ui-click back|forward"}),
+    }
+    serde_json::json!({"ok":true,"back_sensitive": a.back.is_sensitive(),"forward_sensitive": a.fwd.is_sensitive()})
+}
+
+#[cfg(test)]
+mod prod6_addr {
+    use super::bad_address;
+    #[test]
+    fn addresses() {
+        assert!(bad_address("htp:/broken").is_some());
+        assert!(bad_address("javascript:alert(1)").is_some());
+        assert!(bad_address("http:/x").is_some());
+        assert!(bad_address("https://example.com").is_none());
+        assert!(bad_address("example.com").is_none());
+        assert!(bad_address("localhost:8080").is_none());
+        assert!(bad_address("127.0.0.1:18861/a").is_none());
+        assert!(bad_address("weather leeds").is_none());
+        assert!(bad_address("about:blank").is_none());
+    }
+}
+
+// ------------------------------------------------------------------ wheel (prod9, H3)
+
+/// prod9 (owner H3, LITE_WHEEL; `off` = WebKit's own wheel handling, as before): a mouse
+/// wheel notch scrolls LITE_WHEEL_STEP (default 120) CSS pixels at once, with no smooth-
+/// scroll animation. The owner found the wheel "snail like" on a plain news page.
+/// Only real wheel notches (GDK_SCROLL_UNIT_WHEEL) are taken; touchpad scrolling
+/// (surface units, kinetic) and Ctrl+wheel (zoom) go to WebKit unchanged. litectl's
+/// scroll commands do not pass through here.
+/// The page still sees a `wheel` event first (a map or carousel that handles the wheel
+/// itself and calls preventDefault is left alone); otherwise the nearest scrollable box
+/// under the pointer scrolls, else the page. With page scripts off ("No scripts") lite's
+/// script cannot run, so the notch goes to WebKit as before.
+pub fn wheel_setup(v: &webkit6::WebView) {
+    
+    let pos = Rc::new(std::cell::Cell::new((0.0f64, 0.0f64)));
+    let motion = gtk4::EventControllerMotion::new();
+    let p = pos.clone();
+    motion.connect_motion(move |_, x, y| p.set((x, y)));
+    v.add_controller(motion);
+    let sc = gtk4::EventControllerScroll::new(gtk4::EventControllerScrollFlags::BOTH_AXES);
+    sc.set_propagation_phase(gtk4::PropagationPhase::Capture);
+    let vw = v.downgrade();
+    sc.connect_scroll(move |c, dx, dy| {
+        let Some(v) = vw.upgrade() else { return glib::Propagation::Proceed };
+        if c.unit() != gdk::ScrollUnit::Wheel || c.current_event_state().contains(gdk::ModifierType::CONTROL_MASK) {
+            return glib::Propagation::Proceed;
+        }
+        if !webkit6::prelude::WebViewExt::settings(&v).map(|s| s.enables_javascript()).unwrap_or(false) {
+            return glib::Propagation::Proceed;
+        }
+        let (x, y) = pos.get();
+        wheel_scroll(&v, x, y, dx, dy);
+        glib::Propagation::Stop
+    });
+    v.add_controller(sc);
+}
+
+/// Scroll the page in view `v` for a wheel of (dx, dy) notches at widget point (x, y).
+/// Also used by the test hook `ui-wheel`.
+pub fn wheel_scroll(v: &webkit6::WebView, x: f64, y: f64, dx: f64, dy: f64) {
+    let step = crate::tabs::env_u64("LITE_WHEEL_STEP", 120) as f64;
+    let z = v.zoom_level().max(0.1);
+    let js = format!(
+        r#"(function(x,y,dx,dy){{
+  let el=document.elementFromPoint(x,y)||document.scrollingElement||document.documentElement;
+  const ev=new WheelEvent('wheel',{{deltaX:dx,deltaY:dy,deltaMode:0,clientX:x,clientY:y,bubbles:true,cancelable:true,composed:true}});
+  el.dispatchEvent(ev); if(ev.defaultPrevented) return 'page';
+  for(let e=el;e&&e!==document.documentElement;e=e.parentElement){{
+    const cs=getComputedStyle(e), sy=/(auto|scroll|overlay)/.test(cs.overflowY), sx=/(auto|scroll|overlay)/.test(cs.overflowX);
+    if((sy&&dy&&e.scrollHeight>e.clientHeight+1)||(sx&&dx&&e.scrollWidth>e.clientWidth+1)){{
+      const t=e.scrollTop,l=e.scrollLeft; e.scrollBy({{top:dy,left:dx,behavior:'instant'}});
+      if(e.scrollTop!==t||e.scrollLeft!==l) return 'box';
+    }}
+  }}
+  (document.scrollingElement||document.documentElement).scrollBy({{top:dy,left:dx,behavior:'instant'}}); return 'page-scroll';
+}})({},{},{},{})"#,
+        x / z, y / z, dx * step, dy * step
+    );
+    v.evaluate_javascript(&js, Some(crate::tabs::WORLD), None, None::<&gtk4::gio::Cancellable>, |_| {});
+}
+
+/// prod9 (H5, test hook `ui-shot PATH`): render the window as GTK draws it into a PNG.
+/// Only a path under the run's own LITE_RUNTIME_DIR or /tmp is accepted.
+pub fn test_shot(a: &crate::tabs::App, path: &str) -> serde_json::Value {
+    let rt = std::env::var("LITE_RUNTIME_DIR").unwrap_or_default();
+    let ok_path = path.ends_with(".png") && !path.contains("..")
+        && ((!rt.is_empty() && path.starts_with(&rt)) || path.starts_with("/tmp/"));
+    if !ok_path {
+        return serde_json::json!({"ok": false, "error": "path must be a .png under LITE_RUNTIME_DIR or /tmp"});
+    }
+    let win = a.addr.root().and_downcast::<gtk4::Window>();
+    let Some(win) = win else { return serde_json::json!({"ok": false, "error": "no window"}) };
+    let (w, h) = (win.width() as f32, win.height() as f32);
+    let paint = gtk4::WidgetPaintable::new(Some(&win));
+    let snap = gtk4::Snapshot::new();
+    gdk::prelude::PaintableExt::snapshot(&paint, &snap, w as f64, h as f64);
+    let Some(node) = snap.to_node() else { return serde_json::json!({"ok": false, "error": "nothing drawn"}) };
+    let Some(r) = gtk4::prelude::NativeExt::renderer(&win) else { return serde_json::json!({"ok": false, "error": "no renderer"}) };
+    let tex = r.render_texture(&node, Some(&gtk4::graphene::Rect::new(0.0, 0.0, w, h)));
+    match tex.save_to_png(path) {
+        Ok(()) => serde_json::json!({"ok": true, "path": path, "w": w, "h": h}),
+        Err(e) => serde_json::json!({"ok": false, "error": e.to_string()}),
+    }
+}

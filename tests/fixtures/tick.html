@@ -1,0 +1,10 @@
+<!doctype html><title>t0</title><h1>Ticker</h1><p id=n>0</p>
+<script>
+// Changes the title every 50 ms so a stall is visible from outside. With #burn it also
+// keeps the processor busy, so the tab's cgroup cpu.stat rises.
+let n = 0;
+setInterval(() => {
+  if (location.hash === '#burn') { const e = performance.now() + 30; while (performance.now() < e) {} }
+  n++; document.title = 't' + n; document.getElementById('n').textContent = n;
+}, 50);
+</script>

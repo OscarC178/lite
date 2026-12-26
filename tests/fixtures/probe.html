@@ -1,0 +1,14 @@
+<!doctype html><meta charset="utf-8"><title>Probe fixture</title>
+<!-- B-a: the PAGE looks for any sign of lite's agent script. Result is written to #out. -->
+<h1>Probe</h1><p id="out">not run</p>
+<script>
+addEventListener('load', () => setTimeout(() => {
+  const seen = [];
+  if (typeof window.__lite !== 'undefined') seen.push('window.__lite');
+  const mh = window.webkit && window.webkit.messageHandlers;
+  if (mh) for (const k of ['lite', 'liteconsole']) { try { if (mh[k]) seen.push('messageHandlers.' + k); } catch (_) {} }
+  for (const k of Object.getOwnPropertyNames(window)) if (/lite/i.test(k)) seen.push('window.' + k);
+  if (console.log.toString().indexOf('[native code]') < 0) seen.push('console.log wrapped');
+  document.getElementById('out').textContent = seen.length ? 'SEEN ' + seen.join(', ') : 'NOTHING SEEN';
+}, 300));
+</script>

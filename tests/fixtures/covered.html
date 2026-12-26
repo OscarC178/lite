@@ -1,0 +1,12 @@
+<!doctype html><meta charset="utf-8"><title>Covered fixture</title>
+<!-- B-c: the Buy button sits under a cookie banner. A click must be refused and name the banner. -->
+<style>#banner{position:fixed;inset:0;background:rgba(0,0,0,.6);display:flex;align-items:center;justify-content:center}
+#banner div{background:#fff;padding:20px}</style>
+<h1>Shop</h1>
+<p><button id="buy" type="button">Buy now</button></p>
+<p id="out">Not bought</p>
+<div id="banner"><div>We use cookies. <button id="accept" type="button">Accept cookies</button></div></div>
+<script>
+document.getElementById('buy').onclick = () => (document.getElementById('out').textContent = 'Bought');
+document.getElementById('accept').onclick = () => document.getElementById('banner').remove();
+</script>

@@ -1,0 +1,32 @@
+<!doctype html><meta charset="utf-8"><title>Dialog fixture</title>
+<!-- Round 6 (#135): a confirm box covers the Delete button inside the same fixed layer.
+     A click on Delete must be refused as covered in every case (?case=app|panel|shadow). -->
+<style>
+body{margin:0;font:16px sans-serif}
+#app{position:fixed;inset:0;background:#fff;padding:20px}
+#panel{position:fixed;right:10px;bottom:10px;width:320px;height:170px;background:#eef;padding:10px}
+.veil{position:absolute;inset:0;background:rgba(0,0,0,.4)}
+.box{position:absolute;left:10%;right:10%;top:20%;bottom:20%;background:#fff;padding:10px}
+</style>
+<p id="out">Nothing yet</p>
+<script>
+const c = new URLSearchParams(location.search).get('case') || 'app';
+const del = () => { document.getElementById('out').textContent = 'Account deleted'; };
+const make = (into) => {
+  into.innerHTML = '<h2>Settings</h2><p style="margin-top:40px"><button id="del" type="button">Delete account</button></p>';
+  into.querySelector('#del').onclick = del;
+};
+if (c === 'app') {
+  const a = document.createElement('div'); a.id = 'app'; document.body.append(a); make(a);
+  a.insertAdjacentHTML('beforeend', '<div class="veil"></div><div class="box"><p>Are you sure?</p><button>Cancel</button> <button>Confirm</button></div>');
+} else if (c === 'panel') {
+  const a = document.createElement('div'); a.id = 'panel'; document.body.append(a); make(a);
+  a.insertAdjacentHTML('beforeend', '<div class="box" style="inset:0"><p>Are you sure?</p><button>No</button> <button>Yes</button></div>');
+} else {
+  const h = document.createElement('div'); h.id = 'host'; document.body.append(h);
+  const sr = h.attachShadow({ mode: 'open' });
+  sr.innerHTML = '<style>.box{position:absolute;inset:0;background:#fff}</style><div style="position:fixed;right:10px;bottom:10px;width:320px;height:170px;background:#eef">' +
+    '<button id="del" type="button">Delete account</button><div class="box" role="dialog"><p>Are you sure? Press Enter to go on.</p></div></div>';
+  sr.getElementById('del').onclick = del;
+}
+</script>

@@ -1,0 +1,839 @@
+<!DOCTYPE html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- No network: only inline styles and scripts, nothing loaded from anywhere. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; form-action 'none'; base-uri 'none'">
+<meta name="color-scheme" content="light dark">
+<title>New tab</title>
+<style>
+/* ---------- Colours: light by default, dark when the system asks ---------- */
+:root {
+  --bg: #f6f7f9; --panel: #ffffff; --ink: #1b1f24; --muted: #59636e; --line: #dde1e6;
+  --accent: #0b7a75; --accent-ink: #ffffff; --focus: #1a5fd0;
+  --chromium: #4a6fa5; --webkit: #8a4fb8; --lite: #0b7a75;
+  --good: #1d7a3a; --good-bg: #e3f4e8; --bad: #b3361b; --bad-bg: #fbe7e2;
+  --same: #59636e; --same-bg: #eceff2; --warn-bg: #fff4c7; --warn-ink: #5c4400;
+  --radius: 0.75rem;
+  font-family: system-ui, -apple-system, "Segoe UI", Cantarell, "Noto Sans", sans-serif;
+  font-size: 100%; line-height: 1.5;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #14171b; --panel: #1d2127; --ink: #e8ebef; --muted: #a3adb8; --line: #333a43;
+    --accent: #3cc2ba; --accent-ink: #0b1414; --focus: #7fb0ff;
+    --chromium: #7d9fd4; --webkit: #c08ae6; --lite: #3cc2ba;
+    --good: #6fd38c; --good-bg: #173322; --bad: #ff8d73; --bad-bg: #3a1d16;
+    --same: #a3adb8; --same-bg: #262b32; --warn-bg: #3b3210; --warn-ink: #ffe08a;
+  }
+}
+@media (prefers-contrast: more) {
+  :root { --line: currentColor; --muted: var(--ink); }
+  .panel, .site, .round { border-width: 2px !important; }
+}
+
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink); }
+/* Narrow windows: tables scroll inside their own box, the page never sideways. */
+.table-scroll { overflow-x: auto; max-width: 100%; }
+a { color: var(--accent); }
+:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; border-radius: 0.25rem; }
+.skip { position: absolute; left: -999px; top: 0.5rem; background: var(--panel); padding: 0.5rem 1rem; }
+.skip:focus { left: 0.5rem; z-index: 10; }
+.wrap { max-width: 72rem; margin: 0 auto; padding: 1.5rem 1.5rem 3rem; }
+h1, h2, h3 { line-height: 1.15; letter-spacing: -0.02em; margin: 0; }
+h1 { font-size: 1.6rem; }
+h2 { font-size: 1.2rem; margin-bottom: 0.25rem; scroll-margin-top: 1rem; }
+h3 { font-size: 1rem; letter-spacing: -0.01em; }
+p { margin: 0.25rem 0; }
+.muted { color: var(--muted); }
+.small { font-size: 0.875rem; }
+
+/* ---------- Header and address box ---------- */
+header.top { display: flex; align-items: center; gap: 1rem; margin-bottom: 1rem; }
+.logo { width: 2.5rem; height: 2.5rem; flex: none; }
+form.go { flex: 1; display: flex; gap: 0.5rem; }
+form.go input {
+  flex: 1; min-height: 2.75rem; font: inherit; font-size: 1.05rem; padding: 0 1rem;
+  border: 1px solid var(--line); border-radius: 999px; background: var(--panel); color: var(--ink);
+}
+button, .btn {
+  font: inherit; min-height: 2.75rem; padding: 0 1.1rem; border-radius: 999px; cursor: pointer;
+  border: 1px solid var(--accent); background: var(--accent); color: var(--accent-ink); font-weight: 600;
+  transition: transform 120ms ease-out, opacity 120ms ease-out;
+}
+button:active { transform: scale(0.97); }
+button.quiet { background: transparent; color: var(--ink); border-color: var(--line); font-weight: 500; }
+.go-error { color: var(--bad); font-size: 0.875rem; min-height: 1.3em; margin: 0.25rem 0 0 4.5rem; }
+
+.banner {
+  background: var(--warn-bg); color: var(--warn-ink); border: 2px dashed currentColor;
+  border-radius: var(--radius); padding: 0.6rem 1rem; margin-bottom: 1rem; font-weight: 600;
+}
+
+/* ---------- Layout ---------- */
+.grid { display: grid; grid-template-columns: 1fr; gap: 1rem; }
+@media (min-width: 1000px) { .grid.two { grid-template-columns: 1fr 1fr; } }
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 1rem 1.25rem; }
+.panel + .panel, .grid + .panel, .panel + .grid { margin-top: 1rem; }
+.head-row { display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; flex-wrap: wrap; }
+
+/* ---------- Live memory ---------- */
+.mem-figure { font-size: 2rem; font-weight: 700; letter-spacing: -0.02em; line-height: 1.1; }
+.mem-figure.na { font-size: 1.1rem; font-weight: 600; color: var(--muted); }
+.spark { width: 100%; height: 3rem; display: block; margin-top: 0.5rem; }
+.spark path { fill: none; stroke: var(--lite); stroke-width: 2; vector-effect: non-scaling-stroke; }
+
+/* ---------- Top sites ---------- */
+.sites { display: grid; grid-template-columns: repeat(auto-fill, minmax(8.5rem, 1fr)); gap: 0.6rem; margin-top: 0.6rem; }
+.site { position: relative; border: 1px solid var(--line); border-radius: var(--radius); }
+.site a { display: flex; align-items: center; gap: 0.6rem; padding: 0.6rem 2.4rem 0.6rem 0.6rem; min-height: 3.25rem; color: var(--ink); text-decoration: none; overflow: hidden; }
+.site a span.name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tile { flex: none; width: 2rem; height: 2rem; border-radius: 0.5rem; display: grid; place-items: center; color: #fff; font-weight: 700; }
+.site .remove {
+  position: absolute; right: 0.3rem; top: 50%; transform: translateY(-50%);
+  min-height: 2.25rem; width: 2.25rem; padding: 0; border-radius: 0.5rem;
+  background: transparent; border: 1px solid transparent; color: var(--muted); font-size: 1.1rem; font-weight: 400;
+}
+.site .remove:hover, .site .remove:focus-visible { border-color: var(--line); color: var(--ink); }
+.site .remove:active { transform: translateY(-50%) scale(0.95); }
+.tip {
+  position: absolute; right: 0; bottom: calc(100% + 0.3rem); white-space: nowrap; pointer-events: none;
+  background: var(--ink); color: var(--panel); font-size: 0.8rem; padding: 0.2rem 0.5rem; border-radius: 0.35rem;
+  opacity: 0; transition: opacity 120ms ease-out; z-index: 2;
+}
+.site .remove:hover + .tip, .site .remove:focus-visible + .tip { opacity: 1; }
+
+.toast { margin-top: 0.6rem; display: flex; gap: 0.6rem; align-items: center; min-height: 1.5rem; }
+
+/* ---------- Scorecard ---------- */
+.controls { display: flex; gap: 0.6rem; align-items: center; }
+select { font: inherit; min-height: 2.75rem; padding: 0 0.75rem; border-radius: 0.5rem; border: 1px solid var(--line); background: var(--panel); color: var(--ink); }
+.legend { display: flex; gap: 1.25rem; flex-wrap: wrap; margin: 0.5rem 0 0.75rem; font-size: 0.9rem; }
+.legend i { display: inline-block; width: 0.8rem; height: 0.8rem; border-radius: 0.2rem; margin-right: 0.35rem; vertical-align: -0.05rem; }
+table.score { width: 100%; border-collapse: collapse; font-size: 0.92rem; }
+table.score caption { text-align: left; font-weight: 700; padding: 0.9rem 0 0.3rem; font-size: 1rem; }
+table.score th, table.score td { text-align: left; vertical-align: top; padding: 0.5rem 0.5rem; border-top: 1px solid var(--line); }
+table.score thead th { color: var(--muted); font-weight: 600; font-size: 0.82rem; border-top: 0; }
+td.num { font-variant-numeric: tabular-nums; min-width: 7.5rem; }
+td.num .val { font-weight: 600; }
+td.num .na { color: var(--muted); font-style: italic; }
+.bar { display: block; height: 0.4rem; border-radius: 0.2rem; margin-top: 0.3rem; transform-origin: left center; }
+.bar.chromium { background: var(--chromium); } .bar.webkit { background: var(--webkit); } .bar.lite { background: var(--lite); }
+.verdict { display: inline-block; padding: 0.15rem 0.55rem; border-radius: 0.4rem; font-weight: 600; }
+.verdict.better { background: var(--good-bg); color: var(--good); }
+.verdict.worse { background: var(--bad-bg); color: var(--bad); }
+.verdict.same, .verdict.none { background: var(--same-bg); color: var(--same); }
+.dir { color: var(--muted); font-size: 0.82rem; }
+
+/* ---------- Rounds ---------- */
+.rounds { display: grid; grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr)); gap: 0.75rem; margin-top: 0.6rem; }
+.round { border: 1px solid var(--line); border-radius: var(--radius); padding: 0.75rem; }
+.round svg { width: 100%; height: 0.9rem; display: block; margin: 0.5rem 0 0.3rem; border-radius: 0.3rem; }
+.seg-better { fill: var(--good); } .seg-worse { fill: var(--bad); } .seg-none { fill: var(--line); } .seg-same { fill: var(--same); }
+
+/* ---------- Log ---------- */
+ul.log { list-style: none; padding: 0; margin: 0.5rem 0 0; }
+ul.log li { padding: 0.5rem 0; border-top: 1px solid var(--line); }
+ul.log li:first-child { border-top: 0; }
+.tag { font-size: 0.78rem; font-weight: 700; padding: 0.05rem 0.4rem; border-radius: 0.3rem; margin-right: 0.4rem; }
+.tag.kept { background: var(--good-bg); color: var(--good); }
+.tag.optional { background: var(--same-bg); color: var(--ink); }
+.tag.dropped, .tag.failed { background: var(--bad-bg); color: var(--bad); }
+
+/* ---------- Gentle motion: rise in once, bars grow. Paused while hidden. ---------- */
+.enter { animation: rise 360ms ease-out both; }
+.grow { animation: grow 520ms cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+@keyframes rise { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+@keyframes grow { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+.fade { animation: fade 240ms ease-out both; }
+@keyframes fade { from { opacity: 0.35; } to { opacity: 1; } }
+html.hidden * { animation-play-state: paused !important; }
+@media (prefers-reduced-motion: reduce) {
+  /* A short cross-fade instead of movement. */
+  .enter, .grow { animation: fade 160ms ease-out both; }
+  button, .tip { transition: opacity 120ms ease-out; }
+  button:active, .site .remove:active { transform: none; }
+  .site .remove:active { transform: translateY(-50%); }
+}
+</style>
+</head>
+<body>
+<a class="skip" href="#score">Skip to the scorecard</a>
+<div class="wrap">
+  <header class="top">
+    <svg class="logo" viewBox="0 0 40 40" aria-hidden="true">
+      <rect x="2" y="2" width="36" height="36" rx="10" fill="var(--lite)"/>
+      <path d="M13 11v18h14" fill="none" stroke="var(--accent-ink)" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+    </svg>
+    <form class="go" id="go" novalidate>
+      <label for="addr" class="skip">Address or search</label>
+      <input id="addr" name="q" type="text" inputmode="url" autocomplete="off" spellcheck="false"
+             placeholder="Type an address or search…" aria-describedby="go-error" autofocus>
+      <button type="submit">Go</button>
+    </form>
+  </header>
+  <p class="go-error" id="go-error" aria-live="polite"></p>
+
+  <div id="banner" class="banner" role="status" hidden>Sample data. These figures are fake and only test the page.</div>
+
+  <div class="grid two">
+    <section class="panel enter" aria-labelledby="mem-h">
+      <h2 id="mem-h">Memory right now</h2>
+      <p class="muted small">All of Lite’s processes in this session. Lower is better.</p>
+      <p id="mem-figure" class="mem-figure na" aria-live="polite">Not measured yet</p>
+      <p id="mem-note" class="muted small"></p>
+      <svg id="spark" class="spark" viewBox="0 0 100 30" preserveAspectRatio="none" aria-hidden="true"></svg>
+    </section>
+
+    <section class="panel enter" aria-labelledby="sites-h">
+      <h2 id="sites-h">Your top sites</h2>
+      <p class="muted small">Kept on this laptop only. Grows as you use the box above.</p>
+      <div id="sites" class="sites"></div>
+      <div id="toast" class="toast small" aria-live="polite"></div>
+    </section>
+  </div>
+
+  <section class="panel enter" id="score" aria-labelledby="score-h">
+    <div class="head-row">
+      <div>
+        <h2 id="score-h">Before and after</h2>
+        <p class="muted small">Same laptop, same pages. Median of the runs; the worst run is shown underneath.</p>
+      </div>
+      <div class="controls">
+        <label for="round">Round</label>
+        <select id="round"></select>
+      </div>
+    </div>
+    <div class="legend" aria-hidden="true">
+      <span><i style="background:var(--chromium)"></i>Chromium (before)</span>
+      <span><i style="background:var(--webkit)"></i>Plain WebKit</span>
+      <span><i style="background:var(--lite)"></i>Lite (after)</span>
+    </div>
+    <p id="score-summary" class="small"></p>
+    <div id="tables"></div>
+  </section>
+
+  <section class="panel enter" aria-labelledby="rounds-h">
+    <h2 id="rounds-h">Progress by round</h2>
+    <p class="muted small">How Lite compared with Chromium in each round: green better, red worse, grey not measured.</p>
+    <div id="rounds" class="rounds"></div>
+  </section>
+
+  <div class="grid two">
+    <section class="panel enter" aria-labelledby="worked-h">
+      <h2 id="worked-h">What worked</h2>
+      <p class="muted small" id="worked-sub"></p>
+      <ul class="log" id="worked"></ul>
+    </section>
+    <section class="panel enter" aria-labelledby="failed-h">
+      <h2 id="failed-h">What failed</h2>
+      <p class="muted small" id="failed-sub"></p>
+      <ul class="log" id="failed"></ul>
+    </section>
+  </div>
+</div>
+
+<!-- ===================================================================
+     Data code. Pure functions, no DOM. Tested in node (see check.mjs).
+     Every figure on this page comes from the object the app injects.
+     =================================================================== -->
+<script id="data-code">
+"use strict";
+var LiteData = (function () {
+  var BROWSERS = ["chromium", "webkit", "lite"];
+  var OUTCOMES = ["kept", "optional", "dropped", "failed"];
+  var MAX_TEXT = 300, MAX_ROWS = 5000, MAX_LOG = 500, MAX_ROUNDS = 200, MAX_SITES = 24;
+
+  // Scorecard metric names and which direction is better. Labels only: no figures.
+  var METRICS = [
+    ["Memory", "memory.tabs1", "Memory, 1 tab settled", "lower", "MB"],
+    ["Memory", "memory.tabs5", "Memory, 5 tabs settled", "lower", "MB"],
+    ["Memory", "memory.tabs15", "Memory, 15 tabs settled", "lower", "MB"],
+    ["Memory", "memory.peak", "Memory peak while loading", "lower", "MB"],
+    ["Memory", "memory.idle10", "Memory after 10 minutes idle", "lower", "MB"],
+    ["Start", "start.cold", "Cold start to usable window", "lower", "ms"],
+    ["Start", "start.warm", "Warm start to usable window", "lower", "ms"],
+    ["Start", "start.firstpaint", "Start to first page painted", "lower", "ms"],
+    ["Page speed", "page.lcp", "Largest content painted (LCP)", "lower", "ms"],
+    ["Page speed", "page.cls", "Layout shift (CLS)", "lower", ""],
+    ["Page speed", "page.load", "Time to load", "lower", "ms"],
+    ["Page speed", "page.click", "Click to response", "lower", "ms"],
+    ["Engine speed", "engine.speedometer", "Speedometer 3.1 score", "higher", "score"],
+    ["Smoothness", "smooth.median", "Scroll frame time, median", "lower", "ms"],
+    ["Smoothness", "smooth.p95", "Scroll frame time, p95", "lower", "ms"],
+    ["Smoothness", "smooth.over33", "Frames over 33 ms", "lower", "%"],
+    ["Tabs", "tabs.awake", "Switch to an awake tab", "lower", "ms"],
+    ["Tabs", "tabs.frozen", "Switch to a frozen tab", "lower", "ms"],
+    ["Tabs", "tabs.asleep", "Switch to an asleep tab", "lower", "ms"],
+    ["Stability", "stability.crashes", "Page crashes per 100 loads", "lower", ""],
+    ["Stability", "stability.orphans", "Orphan processes left", "lower", ""],
+    ["Compatibility", "compat.sites", "Sites usable from the 30-site list", "higher", "%"],
+    ["Power", "power.cpu", "CPU seconds, 5 minutes idle, 15 tabs", "lower", "s"],
+    ["Privacy", "privacy.idle", "Connections in 5 minutes idle, blank page", "lower", ""],
+    ["Privacy", "privacy.thirdparty", "Third-party hosts per page", "lower", ""],
+    ["AI use", "ai.success", "AI tasks that succeeded", "higher", "%"],
+    ["AI use", "ai.chars", "AI output characters", "lower", ""],
+    ["AI use", "ai.seconds", "AI task time", "lower", "s"],
+    ["Adoption", "adoption.reopened", "Pages reopened in Chromium", "lower", ""],
+    ["Adoption", "adoption.days", "Days used", "higher", ""]
+  ];
+
+  function own(o, k) { return Object.prototype.hasOwnProperty.call(o, k); }
+  function isObj(v) { return v !== null && typeof v === "object" && !Array.isArray(v); }
+  // Short plain string or "" (never a function, object or markup that runs: text only).
+  function str(v, max) {
+    if (typeof v === "number" && isFinite(v)) v = String(v);
+    if (typeof v !== "string") return "";
+    v = v.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, "").trim();
+    var m = max || MAX_TEXT;
+    return v.length > m ? v.slice(0, m - 1) + "…" : v;
+  }
+  function num(v) { return typeof v === "number" && isFinite(v) ? v : null; }
+  function int(v) { var n = num(v); return n !== null && n >= 0 && n === Math.floor(n) && n < 1e6 ? n : null; }
+  function key(v) { var s = str(v, 80); return /^[A-Za-z0-9_.\-]+$/.test(s) && s !== "__proto__" && s !== "constructor" && s !== "prototype" ? s : ""; }
+
+  // Turn whatever the app injected into a clean, bounded object. Never throws.
+  function normalise(input) {
+    try { return normaliseInner(input); }
+    catch (e) { return withDefaults({ ok: false, sample: false, generated: "", metrics: [], rows: [], rounds: [], log: [], memory: null, topSites: [], problems: ["Data could not be read."] }); }
+  }
+  function normaliseInner(input) {
+    var out = { ok: false, sample: false, generated: "", metrics: [], rows: [], rounds: [], log: [], memory: null, topSites: [], problems: [] };
+    var d = input;
+    if (typeof d === "string" && !d.trim()) d = undefined;
+    if (typeof d === "string") { try { d = JSON.parse(d); } catch (e) { out.problems.push("Data could not be read."); return withDefaults(out); } }
+    if (!isObj(d)) { if (d !== undefined && d !== null) out.problems.push("Data was not an object."); return withDefaults(out); }
+    out.ok = true;
+    out.generated = str(d.generated, 40);
+
+    // Metric labels: built-in list, plus any extra the data defines.
+    var seen = Object.create(null);
+    METRICS.forEach(function (m) {
+      seen[m[1]] = { area: m[0], id: m[1], label: m[2], better: m[3], unit: m[4] };
+      out.metrics.push(seen[m[1]]);
+    });
+    if (Array.isArray(d.metrics)) d.metrics.slice(0, 200).forEach(function (m) {
+      if (!isObj(m)) return;
+      var id = key(m.id); if (!id) return;
+      var better = ["lower", "higher", "mixed"].indexOf(m.better) >= 0 ? m.better : null;
+      var def = seen[id];
+      if (def) {
+        if (str(m.label)) def.label = str(m.label, 120);
+        if (better) def.better = better;
+        if (typeof m.unit === "string") def.unit = str(m.unit, 20);
+        if (str(m.area)) def.area = str(m.area, 60);
+      } else {
+        def = { area: str(m.area, 60) || "Other", id: id, label: str(m.label, 120) || id, better: better || "mixed", unit: str(m.unit, 20) };
+        seen[id] = def; out.metrics.push(def);
+      }
+    });
+
+    if (Array.isArray(d.rows)) d.rows.slice(0, MAX_ROWS).forEach(function (r) {
+      if (!isObj(r)) return;
+      var b = str(r.browser, 20).toLowerCase();
+      var id = key(r.metric), round = int(r.round);
+      if (BROWSERS.indexOf(b) < 0 || !id || round === null) return;
+      if (!seen[id]) { seen[id] = { area: "Other", id: id, label: id, better: "mixed", unit: "" }; out.metrics.push(seen[id]); }
+      out.rows.push({
+        metric: id, browser: b, round: round,
+        median: num(r.median), worst: num(r.worst), runs: int(r.runs),
+        unit: typeof r.unit === "string" ? str(r.unit, 20) : seen[id].unit,
+        date: str(r.date, 40), script: str(r.script, 200), note: str(r.note, 200)
+      });
+    });
+
+    if (Array.isArray(d.rounds)) d.rounds.slice(0, MAX_ROUNDS).forEach(function (r) {
+      if (!isObj(r) || int(r.round) === null) return;
+      out.rounds.push({ round: int(r.round), date: str(r.date, 40), title: str(r.title, 120), summary: str(r.summary, 300) });
+    });
+
+    if (Array.isArray(d.log)) d.log.slice(0, MAX_LOG).forEach(function (e) {
+      if (!isObj(e)) return;
+      var o = str(e.outcome, 20).toLowerCase();
+      if (OUTCOMES.indexOf(o) < 0 || !str(e.title)) return;
+      out.log.push({ round: int(e.round), outcome: o, title: str(e.title, 160), detail: str(e.detail, 400) });
+    });
+
+    out.memory = normaliseMemory(d.memory);
+    if (Array.isArray(d.topSites)) out.topSites = d.topSites.slice(0, MAX_SITES).map(normaliseSite).filter(Boolean);
+    out.sample = d.sample === true || looksSample(out);
+    return withDefaults(out);
+  }
+  function withDefaults(out) {
+    if (!out.metrics.length) out.metrics = METRICS.map(function (m) { return { area: m[0], id: m[1], label: m[2], better: m[3], unit: m[4] }; });
+    return out;
+  }
+  // Any label saying SAMPLE also switches the banner on.
+  function looksSample(o) {
+    var t = [];
+    o.rounds.forEach(function (r) { t.push(r.title, r.summary); });
+    o.log.forEach(function (e) { t.push(e.title); });
+    o.rows.forEach(function (r) { t.push(r.note, r.script); });
+    return t.some(function (s) { return /\bSAMPLE\b/.test(s || ""); });
+  }
+  function normaliseMemory(m) {
+    if (!isObj(m)) return null;
+    var mb = num(m.mb);
+    if (mb === null || mb < 0 || mb > 1e6) return null;
+    return { mb: mb, tabs: int(m.tabs), awake: int(m.awake), at: str(m.at, 40) };
+  }
+
+  // Only web addresses may become links. Never javascript:, data: or anything else.
+  function safeUrl(u) {
+    var s = str(u, 2000);
+    if (!/^https?:\/\/[^\s"'<>\\]+$/i.test(s)) return "";
+    return s;
+  }
+  function normaliseSite(s) {
+    if (!isObj(s)) return null;
+    var url = safeUrl(s.url); if (!url) return null;
+    var c = int(s.count);
+    return { url: url, title: str(s.title, 80), count: c === null ? 1 : c };
+  }
+  function hostOf(url) { var m = /^https?:\/\/([^\/?#:]+)/i.exec(url); return m ? m[1].toLowerCase().replace(/^www\./, "") : url; }
+
+  // Same rules as to_url() in src/ui.rs, but only web addresses are allowed out.
+  function toUrl(typed) {
+    var s = str(typed, 2000);
+    if (!s) return { error: "Type an address or something to search for." };
+    if (/^[a-z][a-z0-9+.\-]*:/i.test(s) && !/^[^\s:]+\.[^\s:]+:\d/.test(s) && !/^localhost:\d/i.test(s)) {
+      if (/^https?:\/\//i.test(s) && safeUrl(s)) return { url: s };
+      if (/^about:blank$/i.test(s)) return { url: "about:blank" };
+      return { error: "Only web addresses (http or https) can be opened from here." };
+    }
+    if (!/\s/.test(s) && (s.indexOf(".") >= 0 || /^localhost/i.test(s))) {
+      var scheme = /^(localhost|127\.)/i.test(s) ? "http" : "https";
+      var u = scheme + "://" + s;
+      return safeUrl(u) ? { url: u } : { error: "That address has characters that cannot be opened." };
+    }
+    return { url: "https://duckduckgo.com/html/?q=" + encodeURIComponent(s), search: true };
+  }
+
+  function roundsIn(d) {
+    var set = Object.create(null);
+    d.rows.forEach(function (r) { set[r.round] = true; });
+    d.rounds.forEach(function (r) { set[r.round] = true; });
+    d.log.forEach(function (e) { if (e.round !== null) set[e.round] = true; });
+    return Object.keys(set).map(Number).sort(function (a, b) { return a - b; });
+  }
+
+  // Figure for one browser in a round. Lite must be from that round; the
+  // baselines may come from the latest earlier round (marked "from round N").
+  function pick(d, metric, browser, round) {
+    var best = null;
+    d.rows.forEach(function (r) {
+      if (r.metric !== metric || r.browser !== browser || r.median === null) return;
+      if (browser === "lite" ? r.round !== round : r.round > round) return;
+      if (!best || r.round > best.round) best = r;
+    });
+    return best;
+  }
+
+  // Compare a with base for one metric. Says which is better in words.
+  function compare(def, a, base) {
+    if (!a || !base) return { kind: "none", text: "Not measured yet" };
+    if (def.better === "mixed") return { kind: "none", text: "No single better direction: read the figures" };
+    if ((a.unit || "") !== (base.unit || "")) return { kind: "none", text: "Units differ, so not compared" };
+    var diff = a.median - base.median;
+    var lowerWins = def.better === "lower";
+    var pct = base.median !== 0 ? Math.abs(diff) / Math.abs(base.median) * 100 : null;
+    if (diff === 0 || (pct !== null && pct < 2)) return { kind: "same", text: "About the same", pct: pct };
+    var better = lowerWins ? diff < 0 : diff > 0;
+    var amount = pct !== null ? fmt(pct, 0) + "%" : fmt(Math.abs(diff)) + (a.unit ? " " + a.unit : "");
+    return {
+      kind: better ? "better" : "worse", pct: pct,
+      text: (better ? "Better by " : "Worse by ") + amount + (lowerWins ? (better ? " (lower)" : " (higher)") : (better ? " (higher)" : " (lower)"))
+    };
+  }
+
+  function fmt(n, digits) {
+    if (n === null || n === undefined) return "";
+    var d = digits === undefined ? (Math.abs(n) >= 100 ? 0 : Math.abs(n) >= 10 ? 1 : 2) : digits;
+    try { return n.toLocaleString("en-GB", { maximumFractionDigits: d }); } catch (e) { return String(Math.round(n * 100) / 100); }
+  }
+
+  // One table's worth of rows for a round, grouped by area in scorecard order.
+  function view(d, round) {
+    var areas = [], byArea = Object.create(null);
+    d.metrics.forEach(function (def) {
+      var cells = {};
+      BROWSERS.forEach(function (b) { cells[b] = pick(d, def.id, b, round); });
+      var row = {
+        def: def, cells: cells,
+        vsChromium: compare(def, cells.lite, cells.chromium),
+        vsWebkit: compare(def, cells.lite, cells.webkit)
+      };
+      if (!byArea[def.area]) { byArea[def.area] = []; areas.push(def.area); }
+      byArea[def.area].push(row);
+    });
+    return areas.map(function (a) { return { area: a, rows: byArea[a] }; });
+  }
+
+  // Counts for one round: how Lite did against Chromium.
+  function tally(d, round) {
+    var t = { round: round, better: 0, worse: 0, same: 0, none: 0, total: 0 };
+    view(d, round).forEach(function (g) {
+      g.rows.forEach(function (r) {
+        if (r.def.better === "mixed") return;
+        t.total++; t[r.vsChromium.kind]++;
+      });
+    });
+    return t;
+  }
+
+  return {
+    BROWSERS: BROWSERS, normalise: normalise, normaliseMemory: normaliseMemory, normaliseSite: normaliseSite,
+    safeUrl: safeUrl, toUrl: toUrl, hostOf: hostOf, roundsIn: roundsIn, view: view, tally: tally,
+    compare: compare, fmt: fmt, str: str
+  };
+})();
+if (typeof module !== "undefined") module.exports = LiteData;
+</script>
+
+<!-- ===================================================================
+     Page code. Builds the page with textContent only: injected text is
+     never parsed as HTML, so a page title or log line cannot run as code.
+     =================================================================== -->
+<script id="ui-code">
+"use strict";
+(function () {
+  if (typeof document === "undefined") return;
+  var D = LiteData;
+  var $ = function (id) { return document.getElementById(id); };
+  var SITES_KEY = "lite.home.topSites.v1";
+  var data = D.normalise(window.__LITE_HOME__);
+  var memHistory = [];
+  var pendingMemory = null;
+  var dirty = false;
+
+  // Small element builder. Text is always set with textContent.
+  function el(tag, cls, text) {
+    var e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text !== undefined && text !== null) e.textContent = String(text);
+    return e;
+  }
+  function svg(tag, attrs) {
+    var e = document.createElementNS("http://www.w3.org/2000/svg", tag);
+    for (var k in attrs) if (Object.prototype.hasOwnProperty.call(attrs, k)) e.setAttribute(k, String(attrs[k]));
+    return e;
+  }
+  function clear(node) { while (node.firstChild) node.removeChild(node.firstChild); }
+
+  // ---------- Selected round lives in the address (#round=N) ----------
+  function roundFromHash() { var m = /round=(\d+)/.exec(location.hash); return m ? Number(m[1]) : null; }
+  function currentRound() {
+    var rs = D.roundsIn(data), r = roundFromHash();
+    if (r !== null && rs.indexOf(r) >= 0) return r;
+    return rs.length ? rs[rs.length - 1] : null;
+  }
+
+  // ---------- Live memory ----------
+  function renderMemory() {
+    var m = data.memory, fig = $("mem-figure"), note = $("mem-note");
+    if (!m) {
+      fig.className = "mem-figure na"; fig.textContent = "Not measured yet";
+      note.textContent = "The browser has not reported its memory to this page.";
+      clear($("spark")); return;
+    }
+    fig.className = "mem-figure fade";
+    fig.textContent = D.fmt(m.mb, 0) + " MB";
+    var bits = [];
+    if (m.tabs !== null) bits.push(m.tabs + (m.tabs === 1 ? " tab open" : " tabs open"));
+    if (m.awake !== null) bits.push(m.awake + " awake");
+    if (m.at) bits.push("as of " + m.at);
+    note.textContent = bits.join(" · ");
+    var s = $("spark"); clear(s);
+    if (memHistory.length > 1) {
+      var max = Math.max.apply(null, memHistory), min = Math.min.apply(null, memHistory), span = (max - min) || 1;
+      var dPath = memHistory.map(function (v, i) {
+        var x = (i / (memHistory.length - 1)) * 100, y = 28 - ((v - min) / span) * 26;
+        return (i ? "L" : "M") + x.toFixed(2) + " " + y.toFixed(2);
+      }).join(" ");
+      s.appendChild(svg("path", { d: dPath }));
+    }
+  }
+
+  // ---------- Top sites (localStorage, plus any the app supplies) ----------
+  function loadSites() {
+    var mine = [];
+    try { var raw = localStorage.getItem(SITES_KEY); if (raw) mine = JSON.parse(raw); } catch (e) { mine = []; }
+    if (!Array.isArray(mine)) mine = [];
+    mine = mine.map(D.normaliseSite).filter(Boolean);
+    var byHost = Object.create(null), out = [];
+    mine.concat(data.topSites).forEach(function (s) {
+      var h = D.hostOf(s.url);
+      if (byHost[h]) { byHost[h].count = Math.max(byHost[h].count, s.count); return; }
+      byHost[h] = s; out.push(s);
+    });
+    return out.sort(function (a, b) { return b.count - a.count; }).slice(0, 12);
+  }
+  function saveSites(list) {
+    try { localStorage.setItem(SITES_KEY, JSON.stringify(list.slice(0, 24))); return true; } catch (e) { return false; }
+  }
+  function storedSites() {
+    try { var l = JSON.parse(localStorage.getItem(SITES_KEY) || "[]"); return Array.isArray(l) ? l.map(D.normaliseSite).filter(Boolean) : []; } catch (e) { return []; }
+  }
+  function remember(url, title) {
+    if (!D.safeUrl(url) || /duckduckgo\.com\/html/.test(url)) return;
+    var list = storedSites(), h = D.hostOf(url), found = null;
+    list.forEach(function (s) { if (D.hostOf(s.url) === h) found = s; });
+    if (found) found.count++; else list.push({ url: url, title: title || h, count: 1 });
+    list.sort(function (a, b) { return b.count - a.count; });
+    saveSites(list);
+  }
+  var undoItem = null;
+  function removeSite(site) {
+    var list = storedSites().filter(function (s) { return D.hostOf(s.url) !== D.hostOf(site.url); });
+    saveSites(list);
+    hiddenHosts[D.hostOf(site.url)] = true;
+    undoItem = site;
+    renderSites();
+    var t = $("toast"); clear(t);
+    t.appendChild(el("span", "", "Removed " + D.hostOf(site.url) + " from top sites."));
+    var u = el("button", "quiet", "Undo");
+    u.type = "button";
+    u.addEventListener("click", function () {
+      if (!undoItem) return;
+      var l = storedSites(); l.push(undoItem); saveSites(l);
+      delete hiddenHosts[D.hostOf(undoItem.url)];
+      var name = D.hostOf(undoItem.url); undoItem = null;
+      renderSites(); clear(t); t.appendChild(el("span", "", "Put " + name + " back in top sites."));
+    });
+    t.appendChild(u);
+    u.focus();
+  }
+  var hiddenHosts = Object.create(null);
+  var TILE = ["#0b7a75", "#4a6fa5", "#8a4fb8", "#b5541c", "#2f7d32", "#a33a6b", "#5b6b12", "#2d6f8f"];
+  function renderSites() {
+    var box = $("sites"); clear(box);
+    var list = loadSites().filter(function (s) { return !hiddenHosts[D.hostOf(s.url)]; });
+    if (!list.length) {
+      box.appendChild(el("p", "muted small", "No sites yet. Open a site from the box above and it will appear here."));
+      return;
+    }
+    list.forEach(function (s) {
+      var host = D.hostOf(s.url);
+      var card = el("div", "site");
+      var a = el("a");
+      a.href = s.url;
+      a.addEventListener("click", function () { remember(s.url, s.title); });
+      var h = 0; for (var i = 0; i < host.length; i++) h = (h * 31 + host.charCodeAt(i)) >>> 0;
+      var tile = el("span", "tile", (host[0] || "?").toUpperCase());
+      tile.style.background = TILE[h % TILE.length];
+      tile.setAttribute("aria-hidden", "true");
+      a.appendChild(tile);
+      a.appendChild(el("span", "name", s.title && s.title !== host ? s.title : host));
+      card.appendChild(a);
+      var rm = el("button", "remove", "×");
+      rm.type = "button";
+      rm.setAttribute("aria-label", "Remove " + host + " from top sites");
+      rm.addEventListener("click", function () { removeSite(s); });
+      card.appendChild(rm);
+      var tip = el("span", "tip", "Remove " + host);
+      tip.setAttribute("aria-hidden", "true");
+      card.appendChild(tip);
+      box.appendChild(card);
+    });
+  }
+
+  // ---------- Scorecard ----------
+  function cell(row, browser, maxes) {
+    var td = el("td", "num"), c = row.cells[browser];
+    if (!c) { td.appendChild(el("span", "na", "not measured yet")); return td; }
+    var unit = c.unit ? " " + c.unit : "";
+    td.appendChild(el("span", "val", D.fmt(c.median) + unit));
+    var extra = [];
+    if (c.worst !== null) extra.push("worst " + D.fmt(c.worst) + unit);
+    if (c.runs !== null) extra.push(c.runs + (c.runs === 1 ? " run" : " runs") + (c.runs < 3 ? " (fewer than 3)" : ""));
+    if (browser !== "lite" && c.round !== row.round) extra.push("from round " + c.round);
+    if (extra.length) td.appendChild(el("div", "dir", extra.join(" · ")));
+    var max = maxes[row.def.id];
+    if (max > 0 && c.median >= 0) {
+      var b = el("span", "bar grow " + browser);
+      b.style.width = Math.max(2, (c.median / max) * 100).toFixed(1) + "%";
+      b.setAttribute("aria-hidden", "true");
+      td.appendChild(b);
+    }
+    return td;
+  }
+  function renderScore() {
+    var round = currentRound(), sel = $("round"), rs = D.roundsIn(data);
+    clear(sel);
+    if (!rs.length) {
+      var o = el("option", "", "No rounds yet"); o.value = ""; sel.appendChild(o); sel.disabled = true;
+    } else {
+      sel.disabled = false;
+      rs.forEach(function (r) {
+        var info = data.rounds.filter(function (x) { return x.round === r; })[0];
+        var op = el("option", "", "Round " + r + (info && info.title ? ": " + info.title : ""));
+        op.value = String(r); if (r === round) op.selected = true; sel.appendChild(op);
+      });
+    }
+    var tables = $("tables"); clear(tables);
+    var groups = D.view(data, round === null ? -1 : round);
+    var t = D.tally(data, round === null ? -1 : round);
+    $("score-summary").textContent = round === null
+      ? "Nothing measured yet. Each figure below says “not measured yet” until a run reports it."
+      : "Round " + round + ": Lite is better than Chromium on " + t.better + ", worse on " + t.worse +
+        ", about the same on " + t.same + ", and not measured on " + t.none + " of " + t.total + " measures.";
+    groups.forEach(function (g) {
+      var maxes = {};
+      g.rows.forEach(function (r) {
+        r.round = round;
+        var m = 0;
+        D.BROWSERS.forEach(function (b) { var c = r.cells[b]; if (c && c.median > m) m = c.median; });
+        // Bars only when all shown figures share one unit.
+        var units = D.BROWSERS.map(function (b) { return r.cells[b] ? r.cells[b].unit : null; }).filter(function (u) { return u !== null; });
+        maxes[r.def.id] = units.every(function (u) { return u === units[0]; }) ? m : 0;
+      });
+      var table = el("table", "score");
+      table.appendChild(el("caption", "", g.area));
+      var thead = el("thead"), hr = el("tr");
+      ["Measure", "Chromium (before)", "Plain WebKit", "Lite (after)", "Lite against Chromium"].forEach(function (h) {
+        var th = el("th", "", h); th.scope = "col"; hr.appendChild(th);
+      });
+      thead.appendChild(hr); table.appendChild(thead);
+      var tb = el("tbody");
+      g.rows.forEach(function (r) {
+        var tr = el("tr");
+        var th = el("th"); th.scope = "row";
+        th.appendChild(el("div", "", r.def.label));
+        th.appendChild(el("div", "dir", r.def.better === "lower" ? "Lower is better" : r.def.better === "higher" ? "Higher is better" : "Neither direction is simply better"));
+        tr.appendChild(th);
+        D.BROWSERS.forEach(function (b) { tr.appendChild(cell(r, b, maxes)); });
+        var v = el("td");
+        var mark = r.vsChromium.kind === "better" ? "▲ " : r.vsChromium.kind === "worse" ? "▼ " : "";
+        v.appendChild(el("span", "verdict " + r.vsChromium.kind, mark + r.vsChromium.text));
+        if (r.vsWebkit.kind !== "none") v.appendChild(el("div", "dir", "Against plain WebKit: " + r.vsWebkit.text.toLowerCase()));
+        tr.appendChild(v);
+        tb.appendChild(tr);
+      });
+      table.appendChild(tb);
+      var box = el("div", "table-scroll");
+      box.setAttribute("tabindex", "0");
+      box.setAttribute("role", "region");
+      box.setAttribute("aria-label", g.area + " table");
+      box.appendChild(table);
+      tables.appendChild(box);
+    });
+  }
+
+  // ---------- Rounds ----------
+  function renderRounds() {
+    var box = $("rounds"); clear(box);
+    var rs = D.roundsIn(data);
+    if (!rs.length) { box.appendChild(el("p", "muted small", "No rounds measured yet.")); return; }
+    rs.forEach(function (r) {
+      var t = D.tally(data, r), info = data.rounds.filter(function (x) { return x.round === r; })[0];
+      var card = el("div", "round");
+      card.appendChild(el("h3", "", "Round " + r + (info && info.title ? ": " + info.title : "")));
+      if (info && info.date) card.appendChild(el("p", "muted small", info.date));
+      var bar = svg("svg", { viewBox: "0 0 100 10", preserveAspectRatio: "none", "aria-hidden": "true" });
+      var x = 0;
+      [["better", t.better], ["same", t.same], ["worse", t.worse], ["none", t.none]].forEach(function (p) {
+        if (!t.total || !p[1]) return;
+        var w = p[1] / t.total * 100;
+        bar.appendChild(svg("rect", { x: x.toFixed(2), y: 0, width: w.toFixed(2), height: 10, "class": "seg-" + p[0] }));
+        x += w;
+      });
+      card.appendChild(bar);
+      card.appendChild(el("p", "small", "Better " + t.better + " · worse " + t.worse + " · same " + t.same + " · not measured " + t.none));
+      var kept = data.log.filter(function (e) { return e.round === r && (e.outcome === "kept" || e.outcome === "optional"); }).length;
+      var lost = data.log.filter(function (e) { return e.round === r && (e.outcome === "dropped" || e.outcome === "failed"); }).length;
+      if (kept || lost) card.appendChild(el("p", "muted small", kept + " changes kept, " + lost + " dropped or failed"));
+      if (info && info.summary) card.appendChild(el("p", "small", info.summary));
+      box.appendChild(card);
+    });
+  }
+
+  // ---------- What worked / what failed ----------
+  function renderLog() {
+    var round = currentRound();
+    var items = data.log.filter(function (e) { return round === null || e.round === round || e.round === null; });
+    var worked = items.filter(function (e) { return e.outcome === "kept" || e.outcome === "optional"; });
+    var failed = items.filter(function (e) { return e.outcome === "dropped" || e.outcome === "failed"; });
+    var label = round === null ? "" : "Round " + round + ". ";
+    $("worked-sub").textContent = label + (worked.length ? "Changes kept, or kept as a per-site setting." : "Nothing logged yet.");
+    $("failed-sub").textContent = label + (failed.length ? "Changes dropped because something got worse, or that broke." : "Nothing logged yet.");
+    [["worked", worked], ["failed", failed]].forEach(function (p) {
+      var ul = $(p[0]); clear(ul);
+      p[1].forEach(function (e) {
+        var li = el("li");
+        var tagText = { kept: "Kept", optional: "Per-site", dropped: "Dropped", failed: "Failed" }[e.outcome];
+        li.appendChild(el("span", "tag " + e.outcome, tagText));
+        li.appendChild(el("strong", "", e.title));
+        if (e.detail) li.appendChild(el("p", "muted small", e.detail));
+        ul.appendChild(li);
+      });
+    });
+  }
+
+  function renderAll() {
+    $("banner").hidden = !data.sample;
+    if (data.problems.length) { $("banner").hidden = false; $("banner").textContent = data.problems.join(" "); }
+    else if (data.sample) $("banner").textContent = "Sample data. These figures are fake and only test the page.";
+    renderMemory(); renderSites(); renderScore(); renderRounds(); renderLog();
+    dirty = false;
+  }
+
+  // ---------- Address box ----------
+  $("go").addEventListener("submit", function (ev) {
+    ev.preventDefault();
+    var r = D.toUrl($("addr").value);
+    if (r.error) { $("go-error").textContent = r.error; $("addr").focus(); return; }
+    $("go-error").textContent = "";
+    if (!r.search) remember(r.url, "");
+    location.href = r.url;
+  });
+  $("addr").addEventListener("input", function () { if ($("go-error").textContent) $("go-error").textContent = ""; });
+
+  $("round").addEventListener("change", function () {
+    var v = this.value;
+    if (v) history.replaceState(null, "", "#round=" + encodeURIComponent(v));
+    renderScore(); renderLog();
+  });
+  window.addEventListener("hashchange", function () { if (!document.hidden) { renderScore(); renderLog(); } });
+
+  // ---------- No work while hidden ----------
+  function onVisibility() {
+    document.documentElement.classList.toggle("hidden", document.hidden);
+    if (document.hidden) return;
+    if (pendingMemory) { applyMemory(pendingMemory); pendingMemory = null; }
+    if (dirty) renderAll();
+    else renderSites(); // top sites may have changed in another tab
+  }
+  document.addEventListener("visibilitychange", onVisibility);
+
+  function applyMemory(m) {
+    data.memory = m;
+    memHistory.push(m.mb); if (memHistory.length > 60) memHistory.shift();
+    renderMemory();
+  }
+
+  // ---------- What the app may call ----------
+  // liteHome.setMemory({mb, tabs, awake, at}): live figure. Ignored work while hidden.
+  // liteHome.load(object or JSON string): replace all data.
+  window.liteHome = Object.freeze({
+    setMemory: function (m) {
+      var n = D.normaliseMemory(m); if (!n) return false;
+      if (document.hidden) { pendingMemory = n; return true; }
+      applyMemory(n); return true;
+    },
+    load: function (obj) {
+      data = D.normalise(obj);
+      if (data.memory) memHistory = [data.memory.mb];
+      if (document.hidden) { dirty = true; return; }
+      renderAll();
+    }
+  });
+
+  if (data.memory) memHistory.push(data.memory.mb);
+  document.documentElement.classList.toggle("hidden", document.hidden);
+  renderAll();
+})();
+</script>
+</body>
+</html>

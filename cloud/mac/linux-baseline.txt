@@ -1,0 +1,14 @@
+Linux baseline for the Mac comparison. Cloud container, x86-64, software rendering.
+Source: commit e6e8315 merged with the Linux work (the merge commit that adds this file). 2026-12-26
+
+unit tests: 34 of 34 and 4 of 4
+recipes: 8 of 8 in 17 s
+recipes2: 8 of 8 in 15 s
+
+bench.py, two runs (median ms):
+{"label": "linux", "ms": {"small look": 165, "small snapshot": 4, "small read": 3, "small find": 3, "small query": 4, "small click no-op": 53, "small click change": 53, "small fill": 56, "small steps x5": 258, "big look": 235, "big snapshot": 31, "big read": 11, "big find": 5, "big query": 14, "big click no-op": 113, "big click change": 128, "big fill": 142, "big steps x5": 616}}
+{"label": "linux", "ms": {"small look": 167, "small snapshot": 4, "small read": 4, "small find": 4, "small query": 4, "small click no-op": 54, "small click change": 53, "small fill": 56, "small steps x5": 258, "big look": 230, "big snapshot": 33, "big read": 10, "big find": 5, "big query": 13, "big click no-op": 114, "big click change": 126, "big fill": 139, "big steps x5": 637}}
+
+checks (commit f7b61ed, before the QA fixes to Mac-only code): 371 of 382 over 39 files
+failing: fix10 14/15, fix5 26/27, fix6b 3/4, prod3_mem 3/4, prod3_session 7/11, prod3_targets 16/17, prod4_replies 23/24, prod6_sessions 5/6
+not run here (need coredumpctl, a laptop tool): prod5_abort, prod9_abort, prod9_mem

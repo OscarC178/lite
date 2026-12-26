@@ -1,0 +1,2 @@
+<!doctype html><title>Churn</title><h1>Churn</h1><div id=c></div><button id=b onclick="document.title='clicked'">Go</button><script>
+let k=0;setInterval(()=>{k++;c.innerHTML='';for(let i=0;i<20;i++){const b=document.createElement('button');b.textContent='Btn '+((k+i)%40);b.onclick=()=>{document.getElementById('log').textContent+='CLICKED Btn '+((k+i)%40)+'\n'};c.appendChild(b);}},300);</script><pre id=log></pre>

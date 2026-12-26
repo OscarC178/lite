@@ -1,0 +1,12 @@
+<!doctype html><meta charset="utf-8"><title>Split text</title>
+<h1>Shop</h1>
+<button id="b">Place order</button>
+<div id="out"></div>
+<script>
+document.getElementById('b').addEventListener('click', () => setTimeout(() => {
+  document.getElementById('out').innerHTML =
+    '<p>Order <b>pla</b>ced</p>' +
+    '<div style="position:absolute;left:-9999px">Secret goal</div>' +
+    '<span style="display:inline-block;width:0;height:0;overflow:hidden">Tiny goal</span>';
+}, 300));
+</script>

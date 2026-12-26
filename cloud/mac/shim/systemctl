@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# The `systemctl --user` calls the tests make, for lites started by cloud/mac/run.sh:
+# show -p MainPID|ActiveState|ControlGroup --value UNIT, is-active UNIT, stop UNIT,
+# kill -s SIGNAL UNIT.
+set -u
+verb=""; prop=""; unit=""; sig=TERM
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -p) prop="$2"; shift 2 ;;
+    -s) sig="$2"; shift 2 ;;
+    -*) shift ;;
+    *) if [ -z "$verb" ]; then verb="$1"; else unit="$1"; fi; shift ;;
+  esac
+done
+. "$(cd "$(dirname "$0")/.." && pwd)/units.sh"
+pid=$(cat "$units/${unit%.service}.pid" 2>/dev/null || true)
+alive() { [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; }
+case "$verb" in
+  show) case "$prop" in
+      MainPID) if alive; then echo "$pid"; else echo 0; fi ;;
+      ActiveState) if alive; then echo active; else echo inactive; fi ;;
+      *) echo ;;
+    esac ;;
+  is-active) if alive; then echo active; else echo inactive; exit 3; fi ;;
+  stop) alive || exit 0
+    kill -TERM "$pid"
+    for _ in $(seq 30); do alive || exit 0; sleep 0.1; done
+    kill -KILL "$pid" ;;
+  kill) alive && kill "-$sig" "$pid" ;;
+  *) echo "systemctl shim: not supported: $verb" >&2; exit 1 ;;
+esac

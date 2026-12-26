@@ -1,0 +1,9 @@
+<!doctype html><title>Big list</title>
+<!-- Round 9 fix: a long list with no headings, every item matching "needle" (red team: look --for ran quadratic). -->
+<body><ul id="l"></ul>
+<script>
+const n = +(location.search.slice(1) || 3000), ul = document.getElementById('l');
+const f = document.createDocumentFragment();
+for (let i = 1; i <= n; i++) { const li = document.createElement('li'); li.textContent = `Item ${i}: a needle in row ${i} with some filler words`; f.appendChild(li); }
+ul.appendChild(f);
+</script></body>

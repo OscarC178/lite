@@ -1,0 +1,35 @@
+1798142615.474152900	1798142618.641282417	0	steps open\ https://www.buzzfeed.com/deliciousorca30/which-character-are-you-most-like-in-arthur-christmas snapshot 
+1798142621.574258236	1798142621.605380958	1	steps click\ 20 snapshot\ --from\ 19 
+1798142623.821577523	1798142624.966726259	0	steps try\ click\ \"Tidying\ up\ the\ house\ for\ the\ holidays.\" query\ \'label\'\ --attrs 
+1798142630.200348396	1798142632.965582147	0	steps press\ Space\ 44 press\ Tab press\ Space 
+1798142634.910265677	1798142634.933524404	0	snapshot --from 43 
+1798142641.210008750	1798142641.227471050	0	scripts 
+1798142644.705539515	1798142645.961769803	0	click December\ 1st. 
+1798142649.686930406	1798142650.965450788	0	click Of\ course\! 
+1798142653.142671267	1798142653.962261498	0	click Fruit\ cake\! 
+1798142655.385148587	1798142655.963677149	0	click Santa\ suit\! 
+1798142657.633451241	1798142657.968380009	0	click I\ sure\ hope\ so\! 
+1798142659.031804079	1798142659.971351757	0	click Cookies\! 
+1798142661.709739120	1798142662.964010099	0	click Steve 
+1798142662.974774844	1798142662.997187077	0	find You\ got 
+1798142666.360501162	1798142668.818068153	0	look https://www.buzzfeed.com/blueasteroid36/are-you-more-michael-buble-or-mariah-carey-this-christmas --limit 3000 
+1798142673.776509156	1798142673.810587871	1	steps click\ \"Curled\ up\ by\ the\ fireplace\ with\ eggnog\" click\ \"Red\ velvet\ gown\ with\ fur\ trim\" click\ \"Classic\ mulled\ wine\" click\ \"Santa\ Baby\" click\ \"A\ real\ pine\ with\ homemade\ decorations\" click\ \"Neat\ brown\ paper\ tied\ with\ twine\" click\ \"Grandma\'s\ apple\ pie\" read\ --all 
+1798142677.897491215	1798142678.224287900	0	steps try\ click\ \"Curled\ up\ by\ the\ fireplace\ with\ eggnog\" query\ \'\[class\*=answerTile\]\' 
+1798142682.292424734	1798142682.306127248	1	steps click\ 89 click\ 93 click\ 97 click\ 101 click\ 105 click\ 109 click\ 113 click\ 117 click\ 121 click\ 125 click\ 129 click\ 133 click\ 137 
+1798142685.681407108	1798142685.698506287	1	steps query\ \'\[class\*=answerTile\]\' click\ 89 click\ 93 click\ 97 click\ 101 click\ 105 click\ 109 click\ 113 click\ 117 click\ 121 click\ 125 click\ 129 click\ 133 click\ 137 
+1798142690.644125033	1798142690.660950242	1	steps query\ \'\[class\*=answerTile\]\' click\ 141 
+1798142693.178085650	1798142694.964988599	0	steps snapshot click\ 89 click\ 93 
+1798142697.537300330	1798142707.967541751	0	steps click\ 97 click\ 101 click\ 105 click\ 109 click\ 113 click\ 117 click\ 121 click\ 125 click\ 129 click\ 133 click\ 137 
+1798142709.610437697	1798142709.967148878	0	click Skip 
+1798142713.607941863	1798142715.172362724	0	steps open\ https://www.buzzfeed.com/hummusapiens/which-member-of-the-family-stone-are-you-brace-yourself-its- snapshot query\ \'\[class\*=answerTile\]\' 
+1798142717.925348408	1798142725.971401791	0	steps click\ 103 click\ 111 click\ 119 click\ 127 click\ 135 click\ 143 click\ 151 click\ 159 
+1798142729.023030049	1798142729.969813676	0	click Skip 
+1798142729.980865717	1798142731.213442146	0	steps open\ https://www.buzzfeed.com/henrydansicker/do-you-mog snapshot query\ \'\[class\*=answerTile\]\' 
+1798142737.765602250	1798142747.967493241	0	steps click\ 40 query\ \'\[class\*=answerTile\]\'\ --from\ 500 click\ 48 query\ \'\[class\*=answerTile\]\'\ --from\ 500 click\ 56 query\ \'\[class\*=answerTile\]\'\ --from\ 500 click\ 64 query\ \'\[class\*=answerTile\]\'\ --from\ 500 click\ 72 query\ \'\[class\*=answerTile\]\'\ --from\ 500 click\ 80 query\ \'\[class\*=answerTile\]\'\ --from\ 500 click\ 88 query\ \'\[class\*=answerTile\]\'\ --from\ 500 click\ 96 query\ \'\[class\*=answerTile\]\'\ --from\ 500 click\ 104 query\ \'\[class\*=answerTile\]\'\ --from\ 500 click\ 112 query\ \'\[class\*=answerTile\]\'\ --from\ 500 
+1798142750.652940613	1798142753.995623168	1	steps click\ 120 query\ \'\[class\*=answerTile\]\'\ --from\ 500 click\ 128 query\ \'\[class\*=answerTile\]\'\ --from\ 500 click\ 136 query\ \'\[class\*=answerTile\]\'\ --from\ 500 click\ 144 query\ \'\[class\*=answerTile\]\'\ --from\ 500 click\ 152 query\ \'\[class\*=answerTile\]\'\ --from\ 500 click\ 160 query\ \'\[class\*=answerTile\]\'\ --from\ 500 click\ 168 query\ \'\[class\*=answerTile\]\'\ --from\ 500 click\ 176 query\ \'\[class\*=answerTile\]\'\ --from\ 500 
+1798142756.407164344	1798142756.965103299	0	click Skip 
+1798142756.975410676	1798142758.570068566	0	steps open\ https://www.buzzfeed.com/michelelbird/whats-your-holiday-cheer-percentage snapshot query\ \'\[class\*=answerTile\]\' 
+1798142763.328065681	1798142763.347106207	0	steps query\ \':first-child\ \>\ \[class\*=answerTile__ISLCq\]\' query\ \':first-child\ \>\ \*\ \>\ \[class\*=answerTile__ISLCq\]\' 
+1798142766.682531988	1798142778.977158499	0	steps click\ 233 click\ 239 click\ 245 click\ 257 click\ 269 click\ 281 click\ 293 click\ 299 click\ 305 click\ 317 click\ 329 click\ 347 
+1798142778.986068795	1798142779.036539956	0	steps if\ text\ Skip:\ click\ Skip find\ \"You\ got\" 
+1798142781.439855367	1798142781.468212720	0	steps find\ \"Guess\ Your\" query\ \'input\[type=radio\]:checked\' query\ \'\[class\*=result\ i\]\' outline 

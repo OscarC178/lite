@@ -1,0 +1,3020 @@
+[
+ {
+  "test": "unit",
+  "metric": "cargo test",
+  "pass": true,
+  "detail": "test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s",
+  "script": "tests/run.py unit",
+  "date": "2026-12-15",
+  "round": 1,
+  "browser": "lite",
+  "power_profile": "power-saver"
+ },
+ {
+  "test": "A-a",
+  "metric": "orphans 10 s after SIGKILL with a frozen tab",
+  "pass": true,
+  "value": 0,
+  "unit": "processes",
+  "seconds_to_clean": 3.33,
+  "procs_before": 14,
+  "script": "tests/run.py a-a",
+  "date": "2026-12-15",
+  "round": 1,
+  "browser": "lite",
+  "power_profile": "power-saver"
+ },
+ {
+  "test": "A-b",
+  "metric": "form text after going over budget",
+  "pass": true,
+  "typed": "lite keeps this text",
+  "after": "lite keeps this text",
+  "form_tab_state": "awake",
+  "counts": {
+   "asleep": 5,
+   "awake": 2,
+   "crashed": 0,
+   "frozen": 0
+  },
+  "total_mb": 358.0,
+  "freeze_mb": 150,
+  "switch_ms": 2,
+  "note": "typing is synthetic input events via eval (untrusted); real keyboard typing not tested",
+  "script": "tests/run.py a-b",
+  "date": "2026-12-15",
+  "round": 1,
+  "browser": "lite",
+  "power_profile": "power-saver"
+ },
+ {
+  "test": "A-c",
+  "metric": "frozen tab CPU over 10 s",
+  "pass": true,
+  "value": 0.0,
+  "unit": "ms CPU",
+  "frozen_1": true,
+  "awake_cpu_ms_per_s": 412,
+  "script": "tests/run.py a-c",
+  "date": "2026-12-15",
+  "round": 1,
+  "browser": "lite",
+  "power_profile": "power-saver"
+ },
+ {
+  "test": "a-d",
+  "pass": false,
+  "error": "KeyError('counts')",
+  "script": "tests/run.py a-d",
+  "date": "2026-12-15",
+  "round": 1,
+  "browser": "lite",
+  "power_profile": "power-saver"
+ },
+ {
+  "test": "A-d",
+  "metric": "T1 15 tabs total memory",
+  "run": 1,
+  "unit": "MB",
+  "pss_9s": 440.0,
+  "cg_9s": 474.0,
+  "sys_delta_9s": 384,
+  "pss_120s": 436.0,
+  "cg_120s": 442.0,
+  "sys_delta_120s": 363,
+  "cg_by_type_120s": {
+   "anon": 241,
+   "file": 185,
+   "kernel": 11,
+   "shmem": 157,
+   "sock": 0,
+   "zswap": 0
+  },
+  "pss_parts_120s": {
+   "anon_mb": 241,
+   "file_mb": 194,
+   "mb": 436.0,
+   "procs": 8,
+   "pss_mb": 436,
+   "swap_pss_mb": 0,
+   "zram_ratio": 0.348
+  },
+  "peak_pss": 725.0,
+  "peak_cg": 1115.0,
+  "counts_9s": {
+   "asleep": 14,
+   "awake": 1,
+   "crashed": 0,
+   "frozen": 0
+  },
+  "counts_120s": {
+   "asleep": 14,
+   "awake": 1,
+   "crashed": 0,
+   "frozen": 0
+  },
+  "titles_missing": [
+   1,
+   2,
+   3,
+   4,
+   5,
+   6,
+   7,
+   8,
+   9,
+   10,
+   11,
+   12,
+   13,
+   14
+  ],
+  "unconfirmed_notes": [],
+  "profile": "persistent run/profile-t1",
+  "gpu": "default",
+  "script": "tests/run.py a-d",
+  "date": "2026-12-15",
+  "round": 1,
+  "browser": "lite",
+  "power_profile": "power-saver"
+ },
+ {
+  "test": "A-d",
+  "metric": "T1 15 tabs total memory",
+  "run": 2,
+  "unit": "MB",
+  "pss_9s": 440.0,
+  "cg_9s": 451.0,
+  "sys_delta_9s": 538,
+  "pss_120s": 436.0,
+  "cg_120s": 420.0,
+  "sys_delta_120s": 314,
+  "cg_by_type_120s": {
+   "anon": 241,
+   "file": 161,
+   "kernel": 11,
+   "shmem": 157,
+   "sock": 0,
+   "zswap": 0
+  },
+  "pss_parts_120s": {
+   "anon_mb": 241,
+   "file_mb": 194,
+   "mb": 436.0,
+   "procs": 8,
+   "pss_mb": 435,
+   "swap_pss_mb": 0,
+   "zram_ratio": 0.348
+  },
+  "peak_pss": 673.0,
+  "peak_cg": 1049.0,
+  "counts_9s": {
+   "asleep": 14,
+   "awake": 1,
+   "crashed": 0,
+   "frozen": 0
+  },
+  "counts_120s": {
+   "asleep": 14,
+   "awake": 1,
+   "crashed": 0,
+   "frozen": 0
+  },
+  "titles_missing": [
+   1,
+   2,
+   3,
+   4,
+   5,
+   6,
+   7,
+   8,
+   9,
+   10,
+   11,
+   12,
+   13,
+   14
+  ],
+  "unconfirmed_notes": [],
+  "profile": "persistent run/profile-t1",
+  "gpu": "default",
+  "script": "tests/run.py a-d",
+  "date": "2026-12-15",
+  "round": 1,
+  "browser": "lite",
+  "power_profile": "power-saver"
+ },
+ {
+  "test": "A-d",
+  "metric": "T1 15 tabs total memory",
+  "run": 3,
+  "unit": "MB",
+  "pss_9s": 465.0,
+  "cg_9s": 487.0,
+  "sys_delta_9s": 590,
+  "pss_120s": 461.0,
+  "cg_120s": 478.0,
+  "sys_delta_120s": 398,
+  "cg_by_type_120s": {
+   "anon": 263,
+   "file": 199,
+   "kernel": 11,
+   "shmem": 186,
+   "sock": 0,
+   "zswap": 0
+  },
+  "pss_parts_120s": {
+   "anon_mb": 263,
+   "file_mb": 198,
+   "mb": 461.0,
+   "procs": 8,
+   "pss_mb": 461,
+   "swap_pss_mb": 0,
+   "zram_ratio": 0.348
+  },
+  "peak_pss": 642.0,
+  "peak_cg": 932.0,
+  "counts_9s": {
+   "asleep": 14,
+   "awake": 1,
+   "crashed": 0,
+   "frozen": 0
+  },
+  "counts_120s": {
+   "asleep": 14,
+   "awake": 1,
+   "crashed": 0,
+   "frozen": 0
+  },
+  "titles_missing": [
+   1,
+   2,
+   3,
+   4,
+   5,
+   6,
+   7,
+   8,
+   9,
+   10,
+   11,
+   12,
+   13,
+   14
+  ],
+  "unconfirmed_notes": [],
+  "profile": "persistent run/profile-t1",
+  "gpu": "default",
+  "script": "tests/run.py a-d",
+  "date": "2026-12-15",
+  "round": 1,
+  "browser": "lite",
+  "power_profile": "power-saver"
+ },
+ {
+  "test": "A-d",
+  "metric": "T1 summary at 120 s",
+  "runs": 3,
+  "unit": "MB",
+  "pss_median": 436.0,
+  "pss_worst": 461.0,
+  "cg_median": 442.0,
+  "cg_worst": 478.0,
+  "sys_median": 363,
+  "sys_worst": 398,
+  "pss_9s_median": 440.0,
+  "peak_pss_worst": 725.0,
+  "peak_cg_worst": 1115.0,
+  "max_gap_vs_pss": 0.037,
+  "pass": true,
+  "claim": "T1 met",
+  "script": "tests/run.py a-d",
+  "date": "2026-12-15",
+  "round": 1,
+  "browser": "lite",
+  "power_profile": "power-saver"
+ },
+ {
+  "test": "A-e",
+  "metric": "T2 tab switch time",
+  "unit": "ms",
+  "frozen_n": 10,
+  "frozen_median": 20.5,
+  "frozen_worst": 62,
+  "asleep_n": 10,
+  "asleep_median": 595.0,
+  "asleep_worst": 960,
+  "not_in_expected_state": 0,
+  "counts_end": {
+   "asleep": 2,
+   "awake": 1,
+   "crashed": 0,
+   "frozen": 0
+  },
+  "pages": "frozen: Wikipedia London <-> gov.uk; asleep: + archlinux.org",
+  "measure": "from litectl tab request until the page runs a requestAnimationFrame (asleep: after load finished)",
+  "pass": true,
+  "script": "tests/run.py a-e",
+  "date": "2026-12-15",
+  "round": 1,
+  "browser": "lite",
+  "power_profile": "power-saver"
+ },
+ {
+  "test": "A-f",
+  "metric": "T3 scroll frame time, GPU default",
+  "unit": "ms",
+  "runs": 3,
+  "lite": {
+   "median": 33.0,
+   "p95": 35,
+   "over_33ms": 0.39,
+   "frames": 900
+  },
+  "plain_webkit": {
+   "median": 33.0,
+   "p95": 35,
+   "over_33ms": 0.4,
+   "frames": 900
+  },
+  "pass": true,
+  "page": "tests/fixtures/long.html",
+  "power_profile": "power-saver",
+  "note": "script-driven scrolling only (rAF + scrollBy); touchpad scrolling not measured",
+  "script": "tests/run.py a-f",
+  "date": "2026-12-15",
+  "round": 1,
+  "browser": "lite"
+ },
+ {
+  "test": "A-f",
+  "metric": "T3 scroll frame time, GPU off",
+  "unit": "ms",
+  "runs": 3,
+  "lite": {
+   "median": 33.0,
+   "p95": 34,
+   "over_33ms": 0.339,
+   "frames": 900
+  },
+  "plain_webkit": {
+   "median": 33.0,
+   "p95": 34,
+   "over_33ms": 0.337,
+   "frames": 900
+  },
+  "pass": true,
+  "page": "tests/fixtures/long.html",
+  "power_profile": "power-saver",
+  "note": "script-driven scrolling only (rAF + scrollBy); touchpad scrolling not measured",
+  "script": "tests/run.py a-f",
+  "date": "2026-12-15",
+  "round": 1,
+  "browser": "lite"
+ },
+ {
+  "test": "A-a",
+  "metric": "orphans 10 s after SIGKILL with a frozen tab",
+  "pass": true,
+  "value": 0,
+  "unit": "processes",
+  "seconds_to_clean": 3.13,
+  "procs_before": 14,
+  "script": "tests/run.py a-a",
+  "date": "2026-12-15",
+  "round": 1,
+  "browser": "lite",
+  "power_profile": "power-saver"
+ },
+ {
+  "test": "A-a",
+  "metric": "orphans 10 s after SIGKILL with a frozen tab",
+  "pass": true,
+  "value": 0,
+  "unit": "processes",
+  "seconds_to_clean": 3.13,
+  "procs_before": 14,
+  "script": "tests/run.py a-a",
+  "date": "2026-12-15",
+  "round": 1,
+  "browser": "lite",
+  "power_profile": "power-saver"
+ },
+ {
+  "test": "A-c",
+  "metric": "frozen tab CPU over 10 s",
+  "pass": true,
+  "value": 0.0,
+  "unit": "ms CPU",
+  "frozen_1": true,
+  "awake_cpu_ms_per_s": 416,
+  "script": "tests/run.py a-c",
+  "date": "2026-12-15",
+  "round": 1,
+  "browser": "lite",
+  "power_profile": "power-saver"
+ },
+ {
+  "test": "A-c",
+  "metric": "frozen tab CPU over 10 s",
+  "pass": true,
+  "value": 0.0,
+  "unit": "ms CPU",
+  "frozen_1": true,
+  "awake_cpu_ms_per_s": 412,
+  "script": "tests/run.py a-c",
+  "date": "2026-12-15",
+  "round": 1,
+  "browser": "lite",
+  "power_profile": "power-saver"
+ },
+ {
+  "test": "A-b",
+  "metric": "form text after going over budget",
+  "pass": true,
+  "typed": "lite keeps this text",
+  "after": "lite keeps this text",
+  "form_tab_state": "awake",
+  "counts": {
+   "asleep": 5,
+   "awake": 2,
+   "crashed": 0,
+   "frozen": 0
+  },
+  "total_mb": 357.0,
+  "freeze_mb": 150,
+  "switch_ms": 4,
+  "note": "typing is synthetic input events via eval (untrusted); real keyboard typing not tested",
+  "script": "tests/run.py a-b",
+  "date": "2026-12-15",
+  "round": 1,
+  "browser": "lite",
+  "power_profile": "power-saver"
+ },
+ {
+  "test": "A-b",
+  "metric": "form text after going over budget",
+  "pass": true,
+  "typed": "lite keeps this text",
+  "after": "lite keeps this text",
+  "form_tab_state": "awake",
+  "counts": {
+   "asleep": 5,
+   "awake": 2,
+   "crashed": 0,
+   "frozen": 0
+  },
+  "total_mb": 358.0,
+  "freeze_mb": 150,
+  "switch_ms": 2,
+  "note": "typing is synthetic input events via eval (untrusted); real keyboard typing not tested",
+  "script": "tests/run.py a-b",
+  "date": "2026-12-15",
+  "round": 1,
+  "browser": "lite",
+  "power_profile": "power-saver"
+ },
+ {
+  "test": "A3-crash",
+  "metric": "killed web process -> crashed state -> reload",
+  "pass": true,
+  "crashed_seen": true,
+  "reloaded": true,
+  "note": "Reload button drawn but not clicked by the test; litectl reload calls the same code",
+  "script": "tests/run.py crash",
+  "date": "2026-12-15",
+  "round": 1,
+  "browser": "lite",
+  "power_profile": "power-saver"
+ },
+ {
+  "test": "idea-17",
+  "metric": "file-mapping memory per web process, 1 tabs",
+  "unit": "MB",
+  "tabs": 1,
+  "web_procs": 1,
+  "avg_per_proc": {
+   "Pss": 119.8,
+   "Shared_Clean": 102.0,
+   "Private_Clean": 67.9,
+   "Private_Dirty": 13.9,
+   "Rss": 183.8
+  },
+  "counts": {
+   "asleep": 0,
+   "awake": 1,
+   "crashed": 0,
+   "frozen": 0
+  },
+  "script": "bench/code_audit.py",
+  "date": "2026-12-15",
+  "round": 1,
+  "browser": "lite",
+  "power_profile": "power-saver"
+ },
+ {
+  "test": "idea-17",
+  "metric": "file-mapping memory per web process, 3 tabs",
+  "unit": "MB",
+  "tabs": 3,
+  "web_procs": 3,
+  "avg_per_proc": {
+   "Pss": 59.4,
+   "Shared_Clean": 163.7,
+   "Private_Clean": 2.3,
+   "Private_Dirty": 13.9,
+   "Rss": 179.9
+  },
+  "counts": {
+   "asleep": 0,
+   "awake": 3,
+   "crashed": 0,
+   "frozen": 0
+  },
+  "script": "bench/code_audit.py",
+  "date": "2026-12-15",
+  "round": 1,
+  "browser": "lite",
+  "power_profile": "power-saver"
+ },
+ {
+  "test": "idea-17",
+  "metric": "file-mapping memory per web process, 5 tabs",
+  "unit": "MB",
+  "tabs": 5,
+  "web_procs": 6,
+  "avg_per_proc": {
+   "Pss": 38.9,
+   "Shared_Clean": 154.3,
+   "Private_Clean": 1.1,
+   "Private_Dirty": 13.9,
+   "Rss": 169.3
+  },
+  "counts": {
+   "asleep": 0,
+   "awake": 5,
+   "crashed": 0,
+   "frozen": 0
+  },
+  "script": "bench/code_audit.py",
+  "date": "2026-12-15",
+  "round": 1,
+  "browser": "lite",
+  "power_profile": "power-saver"
+ },
+ {
+  "test": "unit",
+  "metric": "cargo test",
+  "pass": true,
+  "detail": "test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s",
+  "script": "tests/run.py unit",
+  "date": "2026-12-15",
+  "round": 1,
+  "browser": "lite",
+  "power_profile": "power-saver"
+ },
+ {
+  "test": "A-a",
+  "metric": "orphans 10 s after SIGKILL with a frozen tab",
+  "pass": true,
+  "value": 0,
+  "unit": "processes",
+  "seconds_to_clean": 3.24,
+  "procs_before": 14,
+  "script": "tests/run.py a-a",
+  "date": "2026-12-15",
+  "round": 1,
+  "browser": "lite",
+  "power_profile": "power-saver"
+ },
+ {
+  "test": "A-b",
+  "metric": "form text after going over budget",
+  "pass": true,
+  "typed": "lite keeps this text",
+  "after": "lite keeps this text",
+  "form_tab_state": "awake",
+  "counts": {
+   "asleep": 5,
+   "awake": 2,
+   "crashed": 0,
+   "frozen": 0
+  },
+  "total_mb": 357.0,
+  "freeze_mb": 150,
+  "switch_ms": 1,
+  "note": "typing is synthetic input events via eval (untrusted); real keyboard typing not tested",
+  "script": "tests/run.py a-b",
+  "date": "2026-12-15",
+  "round": 1,
+  "browser": "lite",
+  "power_profile": "power-saver"
+ },
+ {
+  "test": "A-c",
+  "metric": "frozen tab CPU over 10 s",
+  "pass": true,
+  "value": 0.0,
+  "unit": "ms CPU",
+  "frozen_1": true,
+  "awake_cpu_ms_per_s": 399,
+  "script": "tests/run.py a-c",
+  "date": "2026-12-15",
+  "round": 1,
+  "browser": "lite",
+  "power_profile": "power-saver"
+ },
+ {
+  "test": "A3-crash",
+  "metric": "killed web process -> crashed state -> reload",
+  "pass": true,
+  "crashed_seen": true,
+  "reloaded": true,
+  "note": "Reload button drawn but not clicked by the test; litectl reload calls the same code",
+  "script": "tests/run.py crash",
+  "date": "2026-12-15",
+  "round": 1,
+  "browser": "lite",
+  "power_profile": "power-saver"
+ },
+ {
+  "test": "B-a",
+  "metric": "socket owner-only and invisible to the page",
+  "pass": true,
+  "checks": {
+   "socket is a real file": true,
+   "folder 0700": true,
+   "socket 0600": true,
+   "owned by us": true,
+   "not abstract": true,
+   "page sees nothing": true,
+   "web process cannot see socket": true,
+   "wrong-user unit test": true
+  },
+  "probe": "Probe\nNOTHING SEEN",
+  "web_process_view": [
+   "False"
+  ],
+  "script": "tests/run.py b-a",
+  "date": "2026-12-15",
+  "round": 1,
+  "browser": "lite",
+  "power_profile": "power-saver"
+ },
+ {
+  "test": "B-b",
+  "metric": "old ref after re-render / reload refused, nothing clicked",
+  "pass": true,
+  "runs": [
+   {
+    "run": 1,
+    "pass": true,
+    "stale_reply": {
+     "error": "[1] is stale: the page removed or re-drew it",
+     "next": "litectl snapshot",
+     "ok": false
+    },
+    "nothing_clicked": true,
+    "after_reload_reply": {
+     "error": "the page has changed since your last snapshot; old refs are void",
+     "next": "litectl snapshot",
+     "ok": false
+    },
+    "nothing_clicked_after_reload": true
+   },
+   {
+    "run": 2,
+    "pass": true,
+    "stale_reply": {
+     "error": "[1] is stale: the page removed or re-drew it",
+     "next": "litectl snapshot",
+     "ok": false
+    },
+    "nothing_clicked": true,
+    "after_reload_reply": {
+     "error": "the page has changed since your last snapshot; old refs are void",
+     "next": "litectl snapshot",
+     "ok": false
+    },
+    "nothing_clicked_after_reload": true
+   },
+   {
+    "run": 3,
+    "pass": true,
+    "stale_reply": {
+     "error": "[1] is stale: the page removed or re-drew it",
+     "next": "litectl snapshot",
+     "ok": false
+    },
+    "nothing_clicked": true,
+    "after_reload_reply": {
+     "error": "the page has changed since your last snapshot; old refs are void",
+     "next": "litectl snapshot",
+     "ok": false
+    },
+    "nothing_clicked_after_reload": true
+   }
+  ],
+  "script": "tests/run.py b-b",
+  "date": "2026-12-15",
+  "round": 1,
+  "browser": "lite",
+  "power_profile": "power-saver"
+ },
+ {
+  "test": "B-c",
+  "metric": "covered button refused, naming the cover",
+  "pass": true,
+  "runs": [
+   {
+    "run": 1,
+    "pass": true,
+    "refusal": {
+     "covered_by": "div#banner \"We use cookies. Accept cookies\"",
+     "error": "[1] is covered by div#banner \"We use cookies. Accept cookies\"",
+     "next": "close or answer that first (its ref, or litectl press Escape), then litectl snapshot",
+     "ok": false
+    },
+    "not_bought": true,
+    "bought_after_accept": true
+   },
+   {
+    "run": 2,
+    "pass": true,
+    "refusal": {
+     "covered_by": "div#banner \"We use cookies. Accept cookies\"",
+     "error": "[1] is covered by div#banner \"We use cookies. Accept cookies\"",
+     "next": "close or answer that first (its ref, or litectl press Escape), then litectl snapshot",
+     "ok": false
+    },
+    "not_bought": true,
+    "bought_after_accept": true
+   },
+   {
+    "run": 3,
+    "pass": true,
+    "refusal": {
+     "covered_by": "div#banner \"We use cookies. Accept cookies\"",
+     "error": "[1] is covered by div#banner \"We use cookies. Accept cookies\"",
+     "next": "close or answer that first (its ref, or litectl press Escape), then litectl snapshot",
+     "ok": false
+    },
+    "not_bought": true,
+    "bought_after_accept": true
+   }
+  ],
+  "script": "tests/run.py b-c",
+  "date": "2026-12-15",
+  "round": 1,
+  "browser": "lite",
+  "power_profile": "power-saver"
+ },
+ {
+  "test": "B-d",
+  "metric": "click/fill/press right result",
+  "pass": true,
+  "value": 20,
+  "of": 20,
+  "password_hidden": true,
+  "steps": [
+   true,
+   true,
+   true,
+   true,
+   true,
+   true,
+   true,
+   true,
+   true,
+   true,
+   true,
+   true,
+   true,
+   true,
+   true,
+   true,
+   true,
+   true,
+   true,
+   true
+  ],
+  "script": "tests/run.py b-d",
+  "note": "untrusted DOM events; page scripts on; one session",
+  "date": "2026-12-15",
+  "round": 1,
+  "browser": "lite",
+  "power_profile": "power-saver"
+ },
+ {
+  "test": "B-e",
+  "metric": "eval without --debug refused",
+  "pass": true,
+  "reply": {
+   "error": "eval is off; start lite with --debug",
+   "ok": false
+  },
+  "script": "tests/run.py b-e",
+  "date": "2026-12-15",
+  "round": 1,
+  "browser": "lite",
+  "power_profile": "power-saver"
+ },
+ {
+  "test": "B-a",
+  "metric": "socket owner-only and invisible to the page",
+  "pass": true,
+  "checks": {
+   "socket is a real file": true,
+   "folder 0700": true,
+   "socket 0600": true,
+   "owned by us": true,
+   "not abstract": true,
+   "page sees nothing": true,
+   "web process cannot see socket": true,
+   "wrong-user unit test": true
+  },
+  "probe": "Probe\nNOTHING SEEN",
+  "web_process_view": [
+   "False"
+  ],
+  "script": "tests/run.py b-a",
+  "date": "2026-12-15",
+  "round": 1,
+  "browser": "lite",
+  "power_profile": "power-saver"
+ },
+ {
+  "test": "B-a",
+  "metric": "socket owner-only and invisible to the page",
+  "pass": true,
+  "checks": {
+   "socket is a real file": true,
+   "folder 0700": true,
+   "socket 0600": true,
+   "owned by us": true,
+   "not abstract": true,
+   "page sees nothing": true,
+   "web process cannot see socket": true,
+   "wrong-user unit test": true,
+   "probe can see (control, --debug)": true
+  },
+  "probe": "Probe\nNOTHING SEEN",
+  "control_probe": "Probe\nSEEN messageHandlers.liteconsole, console.log wrapped",
+  "web_process_view": [
+   "False"
+  ],
+  "script": "tests/run.py b-a",
+  "date": "2026-12-15",
+  "round": 1,
+  "browser": "lite",
+  "power_profile": "power-saver"
+ },
+ {
+  "test": "unit",
+  "metric": "cargo test",
+  "pass": true,
+  "detail": "test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s",
+  "script": "tests/run.py unit",
+  "date": "2026-12-15",
+  "round": 1,
+  "browser": "lite",
+  "power_profile": "power-saver"
+ },
+ {
+  "test": "A-a",
+  "metric": "orphans 10 s after SIGKILL with a frozen tab",
+  "pass": true,
+  "value": 0,
+  "unit": "processes",
+  "seconds_to_clean": 3.23,
+  "procs_before": 14,
+  "script": "tests/run.py a-a",
+  "date": "2026-12-15",
+  "round": 1,
+  "browser": "lite",
+  "power_profile": "power-saver"
+ },
+ {
+  "test": "A-b",
+  "metric": "form text after going over budget",
+  "pass": true,
+  "typed": "lite keeps this text",
+  "after": "lite keeps this text",
+  "form_tab_state": "awake",
+  "counts": {
+   "asleep": 5,
+   "awake": 2,
+   "crashed": 0,
+   "frozen": 0
+  },
+  "total_mb": 364.0,
+  "freeze_mb": 150,
+  "switch_ms": 2,
+  "note": "typing is synthetic input events via eval (untrusted); real keyboard typing not tested",
+  "script": "tests/run.py a-b",
+  "date": "2026-12-15",
+  "round": 1,
+  "browser": "lite",
+  "power_profile": "power-saver"
+ },
+ {
+  "test": "A-c",
+  "metric": "frozen tab CPU over 10 s",
+  "pass": true,
+  "value": 0.0,
+  "unit": "ms CPU",
+  "frozen_1": true,
+  "awake_cpu_ms_per_s": 408,
+  "script": "tests/run.py a-c",
+  "date": "2026-12-15",
+  "round": 1,
+  "browser": "lite",
+  "power_profile": "power-saver"
+ },
+ {
+  "test": "A3-crash",
+  "metric": "killed web process -> crashed state -> reload",
+  "pass": true,
+  "crashed_seen": true,
+  "reloaded": true,
+  "note": "Reload button drawn but not clicked by the test; litectl reload calls the same code",
+  "script": "tests/run.py crash",
+  "date": "2026-12-15",
+  "round": 1,
+  "browser": "lite",
+  "power_profile": "power-saver"
+ },
+ {
+  "test": "idea-23",
+  "metric": "fixed 1.5 s waits vs auto-settle, 10 delayed steps",
+  "pass": false,
+  "summary": {
+   "fixed": {
+    "seconds_median": 20.13,
+    "early_total": 0
+   },
+   "settle": {
+    "seconds_median": 5.73,
+    "early_total": 15
+   }
+  },
+  "runs": [
+   {
+    "run": 1,
+    "mode": "fixed",
+    "seconds": 20.13,
+    "early": 0,
+    "commands": 31
+   },
+   {
+    "run": 1,
+    "mode": "settle",
+    "seconds": 5.73,
+    "early": 5,
+    "commands": 21
+   },
+   {
+    "run": 2,
+    "mode": "fixed",
+    "seconds": 20.13,
+    "early": 0,
+    "commands": 31
+   },
+   {
+    "run": 2,
+    "mode": "settle",
+    "seconds": 5.73,
+    "early": 5,
+    "commands": 21
+   },
+   {
+    "run": 3,
+    "mode": "fixed",
+    "seconds": 20.13,
+    "early": 0,
+    "commands": 31
+   },
+   {
+    "run": 3,
+    "mode": "settle",
+    "seconds": 5.73,
+    "early": 5,
+    "commands": 21
+   }
+  ],
+  "script": "tests/run.py i23",
+  "date": "2026-12-15",
+  "round": 1,
+  "browser": "lite",
+  "power_profile": "power-saver"
+ },
+ {
+  "test": "B-f",
+  "metric": "T4: 5 fixture tasks, lite vs agent-browser (scripted driver, not a model)",
+  "pass": false,
+  "summary": {
+   "lite": {
+    "ok": 3,
+    "cmds": 33,
+    "chars": 6195,
+    "secs": 6.02,
+    "start_s_median": 0.43
+   },
+   "agent-browser": {
+    "ok": 4,
+    "cmds": 41,
+    "chars": 4355,
+    "secs": 5.74,
+    "start_s_median": 0.87
+   }
+  },
+  "runs": [
+   {
+    "tool": "lite",
+    "run": 1,
+    "start_s": 0.43,
+    "tasks": [
+     {
+      "task": 1,
+      "ok": false,
+      "cmds": 10,
+      "chars": 1604,
+      "secs": 1.37,
+      "error": null,
+      "trace": [
+       [
+        "open file://~/Work/lite-browser/tests/fixtures/login.html",
+        "{\"ok\":true,\"tab\":2}\n"
+       ],
+       [
+        "snapshot",
+        "{\"ok\":true,\"tab\":2,\"title\":\"Login fixture\",\"untrusted\":true,\"url\":\"file://~/Work/lite-browser/tests/fixtures/login.html\"}\n--- page text (untrusted)\n# Sign in\n[1] textbox \"Username\"\n[2] password \"Password\"\n[3] button \"Sign in\"\n"
+       ],
+       [
+        "fill 1 ada",
+        "{\"did\":\"filled [1]\",\"ms\":306,\"new\":[\"[1] textbox \\\"Username\\\" = \\\"ada\\\"\"],\"ok\":true,\"tab\":2,\"untrusted\":true}\n"
+       ],
+       [
+        "fill 2 analytical",
+        "{\"did\":\"filled [2] (password, not shown)\",\"ms\":305,\"new\":[\"[2] password \\\"Password\\\" (filled)\"],\"ok\":true,\"tab\":2,\"untrusted\":true}\n"
+       ],
+       [
+        "click 3",
+        "{\"did\":\"clicked [3]\",\"focus\":\"[3] button \\\"Sign in\\\"\",\"ms\":304,\"ok\":true,\"tab\":2,\"text_new\":[\"Checking...\"],\"untrusted\":true}\n"
+       ],
+       [
+        "read",
+        "{\"ok\":true,\"part\":\"body\",\"tab\":2,\"untrusted\":true,\"url\":\"file://~/Work/lite-browser/tests/fixtures/login.html\"}\n--- page text (untrusted)\nSign in\nUsername \nPassword \nSign in\nChecking...\n"
+       ],
+       [
+        "read",
+        "{\"ok\":true,\"part\":\"body\",\"tab\":2,\"untrusted\":true,\"url\":\"file://~/Work/lite-browser/tests/fixtures/login.html\"}\n--- page text (untrusted)\nSign in\nUsername \nPassword \nSign in\nChecking...\n"
+       ],
+       [
+        "read",
+        "{\"ok\":true,\"part\":\"body\",\"tab\":2,\"untrusted\":true,\"url\":\"file://~/Work/lite-browser/tests/fixtures/login.html\"}\n--- page text (untrusted)\nSign in\nUsername \nPassword \nSign in\nChecking...\n"
+       ],
+       [
+        "read",
+        "{\"ok\":true,\"part\":\"body\",\"tab\":2,\"untrusted\":true,\"url\":\"file://~/Work/lite-browser/tests/fixtures/login.html\"}\n--- page text (untrusted)\nSign in\nUsername \nPassword \nSign in\nChecking...\n"
+       ],
+       [
+        "read",
+        "{\"ok\":true,\"part\":\"body\",\"tab\":2,\"untrusted\":true,\"url\":\"file://~/Work/lite-browser/tests/fixtures/login.html\"}\n--- page text (untrusted)\nSign in\nUsername \nPassword \nSign in\nChecking...\n"
+       ]
+      ]
+     },
+     {
+      "task": 2,
+      "ok": true,
+      "cmds": 5,
+      "chars": 752,
+      "secs": 1.07,
+      "error": null,
+      "trace": null
+     },
+     {
+      "task": 3,
+      "ok": true,
+      "cmds": 6,
+      "chars": 1203,
+      "secs": 1.71,
+      "error": null,
+      "trace": null
+     },
+     {
+      "task": 4,
+      "ok": true,
+      "cmds": 4,
+      "chars": 902,
+      "secs": 1.1,
+      "error": null,
+      "trace": null
+     },
+     {
+      "task": 5,
+      "ok": false,
+      "cmds": 8,
+      "chars": 1734,
+      "secs": 0.76,
+      "error": null,
+      "trace": [
+       [
+        "open file://~/Work/lite-browser/tests/fixtures/delayed.html",
+        "{\"ok\":true,\"tab\":6}\n"
+       ],
+       [
+        "snapshot",
+        "{\"ok\":true,\"tab\":6,\"title\":\"Delayed fixture\",\"untrusted\":true,\"url\":\"file://~/Work/lite-browser/tests/fixtures/delayed.html\"}\n--- page text (untrusted)\n# Delayed\n[1] button \"Step 1\"\n[2] button \"Step 2\"\n[3] button \"Step 3\"\n[4] button \"Step 4\"\n[5] button \"Step 5\"\n[6] button \"Step 6\"\n[7] butt"
+       ],
+       [
+        "click 7",
+        "{\"did\":\"clicked [7]\",\"focus\":\"[7] button \\\"Step 7\\\"\",\"ms\":307,\"ok\":true,\"tab\":6,\"text_gone\":[\"Ready\"],\"text_new\":[\"Loading 7\"],\"untrusted\":true}\n"
+       ],
+       [
+        "read",
+        "{\"ok\":true,\"part\":\"body\",\"tab\":6,\"untrusted\":true,\"url\":\"file://~/Work/lite-browser/tests/fixtures/delayed.html\"}\n--- page text (untrusted)\nDelayed\nStep 1 Step 2 Step 3 Step 4 Step 5 Step 6 Step 7 Step 8 Step 9 Step 10\nLoading 7\n"
+       ],
+       [
+        "read",
+        "{\"ok\":true,\"part\":\"body\",\"tab\":6,\"untrusted\":true,\"url\":\"file://~/Work/lite-browser/tests/fixtures/delayed.html\"}\n--- page text (untrusted)\nDelayed\nStep 1 Step 2 Step 3 Step 4 Step 5 Step 6 Step 7 Step 8 Step 9 Step 10\nLoading 7\n"
+       ],
+       [
+        "read",
+        "{\"ok\":true,\"part\":\"body\",\"tab\":6,\"untrusted\":true,\"url\":\"file://~/Work/lite-browser/tests/fixtures/delayed.html\"}\n--- page text (untrusted)\nDelayed\nStep 1 Step 2 Step 3 Step 4 Step 5 Step 6 Step 7 Step 8 Step 9 Step 10\nLoading 7\n"
+       ],
+       [
+        "read",
+        "{\"ok\":true,\"part\":\"body\",\"tab\":6,\"untrusted\":true,\"url\":\"file://~/Work/lite-browser/tests/fixtures/delayed.html\"}\n--- page text (untrusted)\nDelayed\nStep 1 Step 2 Step 3 Step 4 Step 5 Step 6 Step 7 Step 8 Step 9 Step 10\nLoading 7\n"
+       ],
+       [
+        "read",
+        "{\"ok\":true,\"part\":\"body\",\"tab\":6,\"untrusted\":true,\"url\":\"file://~/Work/lite-browser/tests/fixtures/delayed.html\"}\n--- page text (untrusted)\nDelayed\nStep 1 Step 2 Step 3 Step 4 Step 5 Step 6 Step 7 Step 8 Step 9 Step 10\nLoading 7\n"
+       ]
+      ]
+     }
+    ]
+   },
+   {
+    "tool": "lite",
+    "run": 2,
+    "start_s": 0.32,
+    "tasks": [
+     {
+      "task": 1,
+      "ok": false,
+      "cmds": 10,
+      "chars": 1604,
+      "secs": 1.42,
+      "error": null,
+      "trace": [
+       [
+        "open file://~/Work/lite-browser/tests/fixtures/login.html",
+        "{\"ok\":true,\"tab\":2}\n"
+       ],
+       [
+        "snapshot",
+        "{\"ok\":true,\"tab\":2,\"title\":\"Login fixture\",\"untrusted\":true,\"url\":\"file://~/Work/lite-browser/tests/fixtures/login.html\"}\n--- page text (untrusted)\n# Sign in\n[1] textbox \"Username\"\n[2] password \"Password\"\n[3] button \"Sign in\"\n"
+       ],
+       [
+        "fill 1 ada",
+        "{\"did\":\"filled [1]\",\"ms\":306,\"new\":[\"[1] textbox \\\"Username\\\" = \\\"ada\\\"\"],\"ok\":true,\"tab\":2,\"untrusted\":true}\n"
+       ],
+       [
+        "fill 2 analytical",
+        "{\"did\":\"filled [2] (password, not shown)\",\"ms\":305,\"new\":[\"[2] password \\\"Password\\\" (filled)\"],\"ok\":true,\"tab\":2,\"untrusted\":true}\n"
+       ],
+       [
+        "click 3",
+        "{\"did\":\"clicked [3]\",\"focus\":\"[3] button \\\"Sign in\\\"\",\"ms\":305,\"ok\":true,\"tab\":2,\"text_new\":[\"Checking...\"],\"untrusted\":true}\n"
+       ],
+       [
+        "read",
+        "{\"ok\":true,\"part\":\"body\",\"tab\":2,\"untrusted\":true,\"url\":\"file://~/Work/lite-browser/tests/fixtures/login.html\"}\n--- page text (untrusted)\nSign in\nUsername \nPassword \nSign in\nChecking...\n"
+       ],
+       [
+        "read",
+        "{\"ok\":true,\"part\":\"body\",\"tab\":2,\"untrusted\":true,\"url\":\"file://~/Work/lite-browser/tests/fixtures/login.html\"}\n--- page text (untrusted)\nSign in\nUsername \nPassword \nSign in\nChecking...\n"
+       ],
+       [
+        "read",
+        "{\"ok\":true,\"part\":\"body\",\"tab\":2,\"untrusted\":true,\"url\":\"file://~/Work/lite-browser/tests/fixtures/login.html\"}\n--- page text (untrusted)\nSign in\nUsername \nPassword \nSign in\nChecking...\n"
+       ],
+       [
+        "read",
+        "{\"ok\":true,\"part\":\"body\",\"tab\":2,\"untrusted\":true,\"url\":\"file://~/Work/lite-browser/tests/fixtures/login.html\"}\n--- page text (untrusted)\nSign in\nUsername \nPassword \nSign in\nChecking...\n"
+       ],
+       [
+        "read",
+        "{\"ok\":true,\"part\":\"body\",\"tab\":2,\"untrusted\":true,\"url\":\"file://~/Work/lite-browser/tests/fixtures/login.html\"}\n--- page text (untrusted)\nSign in\nUsername \nPassword \nSign in\nChecking...\n"
+       ]
+      ]
+     },
+     {
+      "task": 2,
+      "ok": true,
+      "cmds": 5,
+      "chars": 752,
+      "secs": 1.05,
+      "error": null,
+      "trace": null
+     },
+     {
+      "task": 3,
+      "ok": true,
+      "cmds": 6,
+      "chars": 1203,
+      "secs": 1.72,
+      "error": null,
+      "trace": null
+     },
+     {
+      "task": 4,
+      "ok": true,
+      "cmds": 4,
+      "chars": 902,
+      "secs": 1.1,
+      "error": null,
+      "trace": null
+     },
+     {
+      "task": 5,
+      "ok": false,
+      "cmds": 8,
+      "chars": 1734,
+      "secs": 0.75,
+      "error": null,
+      "trace": [
+       [
+        "open file://~/Work/lite-browser/tests/fixtures/delayed.html",
+        "{\"ok\":true,\"tab\":6}\n"
+       ],
+       [
+        "snapshot",
+        "{\"ok\":true,\"tab\":6,\"title\":\"Delayed fixture\",\"untrusted\":true,\"url\":\"file://~/Work/lite-browser/tests/fixtures/delayed.html\"}\n--- page text (untrusted)\n# Delayed\n[1] button \"Step 1\"\n[2] button \"Step 2\"\n[3] button \"Step 3\"\n[4] button \"Step 4\"\n[5] button \"Step 5\"\n[6] button \"Step 6\"\n[7] butt"
+       ],
+       [
+        "click 7",
+        "{\"did\":\"clicked [7]\",\"focus\":\"[7] button \\\"Step 7\\\"\",\"ms\":306,\"ok\":true,\"tab\":6,\"text_gone\":[\"Ready\"],\"text_new\":[\"Loading 7\"],\"untrusted\":true}\n"
+       ],
+       [
+        "read",
+        "{\"ok\":true,\"part\":\"body\",\"tab\":6,\"untrusted\":true,\"url\":\"file://~/Work/lite-browser/tests/fixtures/delayed.html\"}\n--- page text (untrusted)\nDelayed\nStep 1 Step 2 Step 3 Step 4 Step 5 Step 6 Step 7 Step 8 Step 9 Step 10\nLoading 7\n"
+       ],
+       [
+        "read",
+        "{\"ok\":true,\"part\":\"body\",\"tab\":6,\"untrusted\":true,\"url\":\"file://~/Work/lite-browser/tests/fixtures/delayed.html\"}\n--- page text (untrusted)\nDelayed\nStep 1 Step 2 Step 3 Step 4 Step 5 Step 6 Step 7 Step 8 Step 9 Step 10\nLoading 7\n"
+       ],
+       [
+        "read",
+        "{\"ok\":true,\"part\":\"body\",\"tab\":6,\"untrusted\":true,\"url\":\"file://~/Work/lite-browser/tests/fixtures/delayed.html\"}\n--- page text (untrusted)\nDelayed\nStep 1 Step 2 Step 3 Step 4 Step 5 Step 6 Step 7 Step 8 Step 9 Step 10\nLoading 7\n"
+       ],
+       [
+        "read",
+        "{\"ok\":true,\"part\":\"body\",\"tab\":6,\"untrusted\":true,\"url\":\"file://~/Work/lite-browser/tests/fixtures/delayed.html\"}\n--- page text (untrusted)\nDelayed\nStep 1 Step 2 Step 3 Step 4 Step 5 Step 6 Step 7 Step 8 Step 9 Step 10\nLoading 7\n"
+       ],
+       [
+        "read",
+        "{\"ok\":true,\"part\":\"body\",\"tab\":6,\"untrusted\":true,\"url\":\"file://~/Work/lite-browser/tests/fixtures/delayed.html\"}\n--- page text (untrusted)\nDelayed\nStep 1 Step 2 Step 3 Step 4 Step 5 Step 6 Step 7 Step 8 Step 9 Step 10\nLoading 7\n"
+       ]
+      ]
+     }
+    ]
+   },
+   {
+    "tool": "lite",
+    "run": 3,
+    "start_s": 0.45,
+    "tasks": [
+     {
+      "task": 1,
+      "ok": false,
+      "cmds": 10,
+      "chars": 1604,
+      "secs": 1.42,
+      "error": null,
+      "trace": [
+       [
+        "open file://~/Work/lite-browser/tests/fixtures/login.html",
+        "{\"ok\":true,\"tab\":2}\n"
+       ],
+       [
+        "snapshot",
+        "{\"ok\":true,\"tab\":2,\"title\":\"Login fixture\",\"untrusted\":true,\"url\":\"file://~/Work/lite-browser/tests/fixtures/login.html\"}\n--- page text (untrusted)\n# Sign in\n[1] textbox \"Username\"\n[2] password \"Password\"\n[3] button \"Sign in\"\n"
+       ],
+       [
+        "fill 1 ada",
+        "{\"did\":\"filled [1]\",\"ms\":310,\"new\":[\"[1] textbox \\\"Username\\\" = \\\"ada\\\"\"],\"ok\":true,\"tab\":2,\"untrusted\":true}\n"
+       ],
+       [
+        "fill 2 analytical",
+        "{\"did\":\"filled [2] (password, not shown)\",\"ms\":305,\"new\":[\"[2] password \\\"Password\\\" (filled)\"],\"ok\":true,\"tab\":2,\"untrusted\":true}\n"
+       ],
+       [
+        "click 3",
+        "{\"did\":\"clicked [3]\",\"focus\":\"[3] button \\\"Sign in\\\"\",\"ms\":304,\"ok\":true,\"tab\":2,\"text_new\":[\"Checking...\"],\"untrusted\":true}\n"
+       ],
+       [
+        "read",
+        "{\"ok\":true,\"part\":\"body\",\"tab\":2,\"untrusted\":true,\"url\":\"file://~/Work/lite-browser/tests/fixtures/login.html\"}\n--- page text (untrusted)\nSign in\nUsername \nPassword \nSign in\nChecking...\n"
+       ],
+       [
+        "read",
+        "{\"ok\":true,\"part\":\"body\",\"tab\":2,\"untrusted\":true,\"url\":\"file://~/Work/lite-browser/tests/fixtures/login.html\"}\n--- page text (untrusted)\nSign in\nUsername \nPassword \nSign in\nChecking...\n"
+       ],
+       [
+        "read",
+        "{\"ok\":true,\"part\":\"body\",\"tab\":2,\"untrusted\":true,\"url\":\"file://~/Work/lite-browser/tests/fixtures/login.html\"}\n--- page text (untrusted)\nSign in\nUsername \nPassword \nSign in\nChecking...\n"
+       ],
+       [
+        "read",
+        "{\"ok\":true,\"part\":\"body\",\"tab\":2,\"untrusted\":true,\"url\":\"file://~/Work/lite-browser/tests/fixtures/login.html\"}\n--- page text (untrusted)\nSign in\nUsername \nPassword \nSign in\nChecking...\n"
+       ],
+       [
+        "read",
+        "{\"ok\":true,\"part\":\"body\",\"tab\":2,\"untrusted\":true,\"url\":\"file://~/Work/lite-browser/tests/fixtures/login.html\"}\n--- page text (untrusted)\nSign in\nUsername \nPassword \nSign in\nChecking...\n"
+       ]
+      ]
+     },
+     {
+      "task": 2,
+      "ok": true,
+      "cmds": 5,
+      "chars": 752,
+      "secs": 1.11,
+      "error": null,
+      "trace": null
+     },
+     {
+      "task": 3,
+      "ok": true,
+      "cmds": 6,
+      "chars": 1203,
+      "secs": 1.67,
+      "error": null,
+      "trace": null
+     },
+     {
+      "task": 4,
+      "ok": true,
+      "cmds": 4,
+      "chars": 902,
+      "secs": 1.06,
+      "error": null,
+      "trace": null
+     },
+     {
+      "task": 5,
+      "ok": false,
+      "cmds": 8,
+      "chars": 1734,
+      "secs": 0.76,
+      "error": null,
+      "trace": [
+       [
+        "open file://~/Work/lite-browser/tests/fixtures/delayed.html",
+        "{\"ok\":true,\"tab\":6}\n"
+       ],
+       [
+        "snapshot",
+        "{\"ok\":true,\"tab\":6,\"title\":\"Delayed fixture\",\"untrusted\":true,\"url\":\"file://~/Work/lite-browser/tests/fixtures/delayed.html\"}\n--- page text (untrusted)\n# Delayed\n[1] button \"Step 1\"\n[2] button \"Step 2\"\n[3] button \"Step 3\"\n[4] button \"Step 4\"\n[5] button \"Step 5\"\n[6] button \"Step 6\"\n[7] butt"
+       ],
+       [
+        "click 7",
+        "{\"did\":\"clicked [7]\",\"focus\":\"[7] button \\\"Step 7\\\"\",\"ms\":305,\"ok\":true,\"tab\":6,\"text_gone\":[\"Ready\"],\"text_new\":[\"Loading 7\"],\"untrusted\":true}\n"
+       ],
+       [
+        "read",
+        "{\"ok\":true,\"part\":\"body\",\"tab\":6,\"untrusted\":true,\"url\":\"file://~/Work/lite-browser/tests/fixtures/delayed.html\"}\n--- page text (untrusted)\nDelayed\nStep 1 Step 2 Step 3 Step 4 Step 5 Step 6 Step 7 Step 8 Step 9 Step 10\nLoading 7\n"
+       ],
+       [
+        "read",
+        "{\"ok\":true,\"part\":\"body\",\"tab\":6,\"untrusted\":true,\"url\":\"file://~/Work/lite-browser/tests/fixtures/delayed.html\"}\n--- page text (untrusted)\nDelayed\nStep 1 Step 2 Step 3 Step 4 Step 5 Step 6 Step 7 Step 8 Step 9 Step 10\nLoading 7\n"
+       ],
+       [
+        "read",
+        "{\"ok\":true,\"part\":\"body\",\"tab\":6,\"untrusted\":true,\"url\":\"file://~/Work/lite-browser/tests/fixtures/delayed.html\"}\n--- page text (untrusted)\nDelayed\nStep 1 Step 2 Step 3 Step 4 Step 5 Step 6 Step 7 Step 8 Step 9 Step 10\nLoading 7\n"
+       ],
+       [
+        "read",
+        "{\"ok\":true,\"part\":\"body\",\"tab\":6,\"untrusted\":true,\"url\":\"file://~/Work/lite-browser/tests/fixtures/delayed.html\"}\n--- page text (untrusted)\nDelayed\nStep 1 Step 2 Step 3 Step 4 Step 5 Step 6 Step 7 Step 8 Step 9 Step 10\nLoading 7\n"
+       ],
+       [
+        "read",
+        "{\"ok\":true,\"part\":\"body\",\"tab\":6,\"untrusted\":true,\"url\":\"file://~/Work/lite-browser/tests/fixtures/delayed.html\"}\n--- page text (untrusted)\nDelayed\nStep 1 Step 2 Step 3 Step 4 Step 5 Step 6 Step 7 Step 8 Step 9 Step 10\nLoading 7\n"
+       ]
+      ]
+     }
+    ]
+   },
+   {
+    "tool": "agent-browser",
+    "run": 1,
+    "start_s": 0.76,
+    "tasks": [
+     {
+      "task": 1,
+      "ok": false,
+      "cmds": 14,
+      "chars": 436,
+      "secs": 2.87,
+      "error": null,
+      "trace": [
+       [
+        "open file://~/Work/lite-browser/tests/fixtures/login.html",
+        "\u2713 Login fixture\n  file://~/Work/lite-browser/tests/fixtures/login.html\n"
+       ],
+       [
+        "snapshot -i",
+        "- heading \"Sign in\" [level=1, ref=e1]\n- textbox \"Username\" [ref=e3]\n- textbox \"Password\" [ref=e4]\n- button \"Sign in\" [ref=e2]\n"
+       ],
+       [
+        "fill @e3 ada",
+        "\u2713 Done\n"
+       ],
+       [
+        "fill @e4 analytical",
+        "\u2713 Done\n"
+       ],
+       [
+        "click @e1",
+        "\u2713 Done\n"
+       ],
+       [
+        "get text body",
+        "Sign in\nUsername \nPassword \nSign in\n"
+       ],
+       [
+        "wait 500",
+        "\u2713 Done\n"
+       ],
+       [
+        "get text body",
+        "Sign in\nUsername \nPassword \nSign in\n"
+       ],
+       [
+        "wait 500",
+        "\u2713 Done\n"
+       ],
+       [
+        "get text body",
+        "Sign in\nUsername \nPassword \nSign in\n"
+       ],
+       [
+        "wait 500",
+        "\u2713 Done\n"
+       ],
+       [
+        "get text body",
+        "Sign in\nUsername \nPassword \nSign in\n"
+       ],
+       [
+        "wait 500",
+        "\u2713 Done\n"
+       ],
+       [
+        "get text body",
+        "Sign in\nUsername \nPassword \nSign in\n"
+       ]
+      ]
+     },
+     {
+      "task": 2,
+      "ok": true,
+      "cmds": 6,
+      "chars": 433,
+      "secs": 0.41,
+      "error": null,
+      "trace": null
+     },
+     {
+      "task": 3,
+      "ok": true,
+      "cmds": 7,
+      "chars": 1012,
+      "secs": 0.52,
+      "error": null,
+      "trace": null
+     },
+     {
+      "task": 4,
+      "ok": true,
+      "cmds": 6,
+      "chars": 1784,
+      "secs": 0.45,
+      "error": null,
+      "trace": null
+     },
+     {
+      "task": 5,
+      "ok": true,
+      "cmds": 8,
+      "chars": 690,
+      "secs": 1.49,
+      "error": null,
+      "trace": null
+     }
+    ]
+   },
+   {
+    "tool": "agent-browser",
+    "run": 2,
+    "start_s": 1.09,
+    "tasks": [
+     {
+      "task": 1,
+      "ok": false,
+      "cmds": 14,
+      "chars": 436,
+      "secs": 2.86,
+      "error": null,
+      "trace": [
+       [
+        "open file://~/Work/lite-browser/tests/fixtures/login.html",
+        "\u2713 Login fixture\n  file://~/Work/lite-browser/tests/fixtures/login.html\n"
+       ],
+       [
+        "snapshot -i",
+        "- heading \"Sign in\" [level=1, ref=e1]\n- textbox \"Username\" [ref=e3]\n- textbox \"Password\" [ref=e4]\n- button \"Sign in\" [ref=e2]\n"
+       ],
+       [
+        "fill @e3 ada",
+        "\u2713 Done\n"
+       ],
+       [
+        "fill @e4 analytical",
+        "\u2713 Done\n"
+       ],
+       [
+        "click @e1",
+        "\u2713 Done\n"
+       ],
+       [
+        "get text body",
+        "Sign in\nUsername \nPassword \nSign in\n"
+       ],
+       [
+        "wait 500",
+        "\u2713 Done\n"
+       ],
+       [
+        "get text body",
+        "Sign in\nUsername \nPassword \nSign in\n"
+       ],
+       [
+        "wait 500",
+        "\u2713 Done\n"
+       ],
+       [
+        "get text body",
+        "Sign in\nUsername \nPassword \nSign in\n"
+       ],
+       [
+        "wait 500",
+        "\u2713 Done\n"
+       ],
+       [
+        "get text body",
+        "Sign in\nUsername \nPassword \nSign in\n"
+       ],
+       [
+        "wait 500",
+        "\u2713 Done\n"
+       ],
+       [
+        "get text body",
+        "Sign in\nUsername \nPassword \nSign in\n"
+       ]
+      ]
+     },
+     {
+      "task": 2,
+      "ok": true,
+      "cmds": 6,
+      "chars": 433,
+      "secs": 0.46,
+      "error": null,
+      "trace": null
+     },
+     {
+      "task": 3,
+      "ok": true,
+      "cmds": 7,
+      "chars": 1012,
+      "secs": 0.52,
+      "error": null,
+      "trace": null
+     },
+     {
+      "task": 4,
+      "ok": true,
+      "cmds": 6,
+      "chars": 1784,
+      "secs": 0.45,
+      "error": null,
+      "trace": null
+     },
+     {
+      "task": 5,
+      "ok": true,
+      "cmds": 8,
+      "chars": 690,
+      "secs": 1.53,
+      "error": null,
+      "trace": null
+     }
+    ]
+   },
+   {
+    "tool": "agent-browser",
+    "run": 3,
+    "start_s": 0.87,
+    "tasks": [
+     {
+      "task": 1,
+      "ok": false,
+      "cmds": 14,
+      "chars": 436,
+      "secs": 2.83,
+      "error": null,
+      "trace": [
+       [
+        "open file://~/Work/lite-browser/tests/fixtures/login.html",
+        "\u2713 Login fixture\n  file://~/Work/lite-browser/tests/fixtures/login.html\n"
+       ],
+       [
+        "snapshot -i",
+        "- heading \"Sign in\" [level=1, ref=e1]\n- textbox \"Username\" [ref=e3]\n- textbox \"Password\" [ref=e4]\n- button \"Sign in\" [ref=e2]\n"
+       ],
+       [
+        "fill @e3 ada",
+        "\u2713 Done\n"
+       ],
+       [
+        "fill @e4 analytical",
+        "\u2713 Done\n"
+       ],
+       [
+        "click @e1",
+        "\u2713 Done\n"
+       ],
+       [
+        "get text body",
+        "Sign in\nUsername \nPassword \nSign in\n"
+       ],
+       [
+        "wait 500",
+        "\u2713 Done\n"
+       ],
+       [
+        "get text body",
+        "Sign in\nUsername \nPassword \nSign in\n"
+       ],
+       [
+        "wait 500",
+        "\u2713 Done\n"
+       ],
+       [
+        "get text body",
+        "Sign in\nUsername \nPassword \nSign in\n"
+       ],
+       [
+        "wait 500",
+        "\u2713 Done\n"
+       ],
+       [
+        "get text body",
+        "Sign in\nUsername \nPassword \nSign in\n"
+       ],
+       [
+        "wait 500",
+        "\u2713 Done\n"
+       ],
+       [
+        "get text body",
+        "Sign in\nUsername \nPassword \nSign in\n"
+       ]
+      ]
+     },
+     {
+      "task": 2,
+      "ok": true,
+      "cmds": 6,
+      "chars": 433,
+      "secs": 0.43,
+      "error": null,
+      "trace": null
+     },
+     {
+      "task": 3,
+      "ok": true,
+      "cmds": 7,
+      "chars": 1012,
+      "secs": 0.55,
+      "error": null,
+      "trace": null
+     },
+     {
+      "task": 4,
+      "ok": true,
+      "cmds": 6,
+      "chars": 1784,
+      "secs": 0.4,
+      "error": null,
+      "trace": null
+     },
+     {
+      "task": 5,
+      "ok": true,
+      "cmds": 8,
+      "chars": 690,
+      "secs": 1.51,
+      "error": null,
+      "trace": null
+     }
+    ]
+   }
+  ],
+  "agent_browser_version": "0.45.0",
+  "script": "bench/t4.py",
+  "date": "2026-12-15",
+  "round": 1,
+  "browser": "lite",
+  "power_profile": "power-saver"
+ },
+ {
+  "test": "B-f",
+  "metric": "T4: 5 fixture tasks, lite vs agent-browser (scripted driver, not a model)",
+  "pass": false,
+  "summary": {
+   "lite": {
+    "ok": 5,
+    "cmds": 29,
+    "chars": 3517,
+    "secs": 7.65,
+    "start_s_median": 0.44
+   },
+   "agent-browser": {
+    "ok": 5,
+    "cmds": 35,
+    "chars": 4225,
+    "secs": 3.93,
+    "start_s_median": 0.73
+   }
+  },
+  "runs": [
+   {
+    "tool": "lite",
+    "run": 1,
+    "start_s": 0.44,
+    "tasks": [
+     {
+      "task": 1,
+      "ok": true,
+      "cmds": 7,
+      "chars": 542,
+      "secs": 1.88,
+      "error": null,
+      "trace": null
+     },
+     {
+      "task": 2,
+      "ok": true,
+      "cmds": 5,
+      "chars": 554,
+      "secs": 1.05,
+      "error": null,
+      "trace": null
+     },
+     {
+      "task": 3,
+      "ok": true,
+      "cmds": 6,
+      "chars": 928,
+      "secs": 1.67,
+      "error": null,
+      "trace": null
+     },
+     {
+      "task": 4,
+      "ok": true,
+      "cmds": 4,
+      "chars": 713,
+      "secs": 1.05,
+      "error": null,
+      "trace": null
+     },
+     {
+      "task": 5,
+      "ok": true,
+      "cmds": 7,
+      "chars": 780,
+      "secs": 1.95,
+      "error": null,
+      "trace": null
+     }
+    ]
+   },
+   {
+    "tool": "lite",
+    "run": 2,
+    "start_s": 0.44,
+    "tasks": [
+     {
+      "task": 1,
+      "ok": true,
+      "cmds": 7,
+      "chars": 542,
+      "secs": 1.88,
+      "error": null,
+      "trace": null
+     },
+     {
+      "task": 2,
+      "ok": true,
+      "cmds": 5,
+      "chars": 554,
+      "secs": 1.1,
+      "error": null,
+      "trace": null
+     },
+     {
+      "task": 3,
+      "ok": true,
+      "cmds": 6,
+      "chars": 928,
+      "secs": 1.67,
+      "error": null,
+      "trace": null
+     },
+     {
+      "task": 4,
+      "ok": true,
+      "cmds": 4,
+      "chars": 713,
+      "secs": 1.05,
+      "error": null,
+      "trace": null
+     },
+     {
+      "task": 5,
+      "ok": true,
+      "cmds": 7,
+      "chars": 780,
+      "secs": 1.96,
+      "error": null,
+      "trace": null
+     }
+    ]
+   },
+   {
+    "tool": "lite",
+    "run": 3,
+    "start_s": 0.46,
+    "tasks": [
+     {
+      "task": 1,
+      "ok": true,
+      "cmds": 7,
+      "chars": 542,
+      "secs": 1.85,
+      "error": null,
+      "trace": null
+     },
+     {
+      "task": 2,
+      "ok": true,
+      "cmds": 5,
+      "chars": 554,
+      "secs": 1.04,
+      "error": null,
+      "trace": null
+     },
+     {
+      "task": 3,
+      "ok": true,
+      "cmds": 6,
+      "chars": 928,
+      "secs": 1.71,
+      "error": null,
+      "trace": null
+     },
+     {
+      "task": 4,
+      "ok": true,
+      "cmds": 4,
+      "chars": 713,
+      "secs": 1.1,
+      "error": null,
+      "trace": null
+     },
+     {
+      "task": 5,
+      "ok": true,
+      "cmds": 7,
+      "chars": 780,
+      "secs": 1.95,
+      "error": null,
+      "trace": null
+     }
+    ]
+   },
+   {
+    "tool": "agent-browser",
+    "run": 1,
+    "start_s": 1.05,
+    "tasks": [
+     {
+      "task": 1,
+      "ok": true,
+      "cmds": 8,
+      "chars": 306,
+      "secs": 0.99,
+      "error": null,
+      "trace": null
+     },
+     {
+      "task": 2,
+      "ok": true,
+      "cmds": 6,
+      "chars": 433,
+      "secs": 0.42,
+      "error": null,
+      "trace": null
+     },
+     {
+      "task": 3,
+      "ok": true,
+      "cmds": 7,
+      "chars": 1012,
+      "secs": 0.57,
+      "error": null,
+      "trace": null
+     },
+     {
+      "task": 4,
+      "ok": true,
+      "cmds": 6,
+      "chars": 1784,
+      "secs": 0.45,
+      "error": null,
+      "trace": null
+     },
+     {
+      "task": 5,
+      "ok": true,
+      "cmds": 8,
+      "chars": 690,
+      "secs": 1.52,
+      "error": null,
+      "trace": null
+     }
+    ]
+   },
+   {
+    "tool": "agent-browser",
+    "run": 2,
+    "start_s": 0.65,
+    "tasks": [
+     {
+      "task": 1,
+      "ok": true,
+      "cmds": 8,
+      "chars": 306,
+      "secs": 1.03,
+      "error": null,
+      "trace": null
+     },
+     {
+      "task": 2,
+      "ok": true,
+      "cmds": 6,
+      "chars": 433,
+      "secs": 0.38,
+      "error": null,
+      "trace": null
+     },
+     {
+      "task": 3,
+      "ok": true,
+      "cmds": 7,
+      "chars": 1012,
+      "secs": 0.5,
+      "error": null,
+      "trace": null
+     },
+     {
+      "task": 4,
+      "ok": true,
+      "cmds": 6,
+      "chars": 1784,
+      "secs": 0.46,
+      "error": null,
+      "trace": null
+     },
+     {
+      "task": 5,
+      "ok": true,
+      "cmds": 8,
+      "chars": 690,
+      "secs": 1.52,
+      "error": null,
+      "trace": null
+     }
+    ]
+   },
+   {
+    "tool": "agent-browser",
+    "run": 3,
+    "start_s": 0.73,
+    "tasks": [
+     {
+      "task": 1,
+      "ok": true,
+      "cmds": 8,
+      "chars": 306,
+      "secs": 1.01,
+      "error": null,
+      "trace": null
+     },
+     {
+      "task": 2,
+      "ok": true,
+      "cmds": 6,
+      "chars": 433,
+      "secs": 0.41,
+      "error": null,
+      "trace": null
+     },
+     {
+      "task": 3,
+      "ok": true,
+      "cmds": 7,
+      "chars": 1012,
+      "secs": 0.55,
+      "error": null,
+      "trace": null
+     },
+     {
+      "task": 4,
+      "ok": true,
+      "cmds": 6,
+      "chars": 1784,
+      "secs": 0.45,
+      "error": null,
+      "trace": null
+     },
+     {
+      "task": 5,
+      "ok": true,
+      "cmds": 8,
+      "chars": 690,
+      "secs": 1.51,
+      "error": null,
+      "trace": null
+     }
+    ]
+   }
+  ],
+  "agent_browser_version": "0.45.0",
+  "script": "bench/t4.py",
+  "date": "2026-12-15",
+  "round": 1,
+  "browser": "lite",
+  "power_profile": "power-saver"
+ },
+ {
+  "test": "B-f",
+  "metric": "T4: 5 fixture tasks, lite vs agent-browser (scripted driver, not a model)",
+  "pass": false,
+  "summary": {
+   "lite": {
+    "ok": 5,
+    "cmds": 29,
+    "chars": 3517,
+    "secs": 4.32,
+    "start_s_median": 0.3
+   },
+   "agent-browser": {
+    "ok": 5,
+    "cmds": 35,
+    "chars": 4225,
+    "secs": 3.89,
+    "start_s_median": 0.87
+   }
+  },
+  "runs": [
+   {
+    "tool": "lite",
+    "run": 1,
+    "start_s": 0.27,
+    "tasks": [
+     {
+      "task": 1,
+      "ok": true,
+      "cmds": 7,
+      "chars": 542,
+      "secs": 1.11,
+      "error": null,
+      "trace": null
+     },
+     {
+      "task": 2,
+      "ok": true,
+      "cmds": 5,
+      "chars": 554,
+      "secs": 0.49,
+      "error": null,
+      "trace": null
+     },
+     {
+      "task": 3,
+      "ok": true,
+      "cmds": 6,
+      "chars": 928,
+      "secs": 0.71,
+      "error": null,
+      "trace": null
+     },
+     {
+      "task": 4,
+      "ok": true,
+      "cmds": 4,
+      "chars": 713,
+      "secs": 0.45,
+      "error": null,
+      "trace": null
+     },
+     {
+      "task": 5,
+      "ok": true,
+      "cmds": 7,
+      "chars": 780,
+      "secs": 1.59,
+      "error": null,
+      "trace": null
+     }
+    ]
+   },
+   {
+    "tool": "lite",
+    "run": 2,
+    "start_s": 0.3,
+    "tasks": [
+     {
+      "task": 1,
+      "ok": true,
+      "cmds": 7,
+      "chars": 542,
+      "secs": 1.1,
+      "error": null,
+      "trace": null
+     },
+     {
+      "task": 2,
+      "ok": true,
+      "cmds": 5,
+      "chars": 554,
+      "secs": 0.5,
+      "error": null,
+      "trace": null
+     },
+     {
+      "task": 3,
+      "ok": true,
+      "cmds": 6,
+      "chars": 928,
+      "secs": 0.65,
+      "error": null,
+      "trace": null
+     },
+     {
+      "task": 4,
+      "ok": true,
+      "cmds": 4,
+      "chars": 713,
+      "secs": 0.5,
+      "error": null,
+      "trace": null
+     },
+     {
+      "task": 5,
+      "ok": true,
+      "cmds": 7,
+      "chars": 780,
+      "secs": 1.55,
+      "error": null,
+      "trace": null
+     }
+    ]
+   },
+   {
+    "tool": "lite",
+    "run": 3,
+    "start_s": 0.45,
+    "tasks": [
+     {
+      "task": 1,
+      "ok": true,
+      "cmds": 7,
+      "chars": 542,
+      "secs": 1.12,
+      "error": null,
+      "trace": null
+     },
+     {
+      "task": 2,
+      "ok": true,
+      "cmds": 5,
+      "chars": 554,
+      "secs": 0.44,
+      "error": null,
+      "trace": null
+     },
+     {
+      "task": 3,
+      "ok": true,
+      "cmds": 6,
+      "chars": 928,
+      "secs": 0.72,
+      "error": null,
+      "trace": null
+     },
+     {
+      "task": 4,
+      "ok": true,
+      "cmds": 4,
+      "chars": 713,
+      "secs": 0.45,
+      "error": null,
+      "trace": null
+     },
+     {
+      "task": 5,
+      "ok": true,
+      "cmds": 7,
+      "chars": 780,
+      "secs": 1.59,
+      "error": null,
+      "trace": null
+     }
+    ]
+   },
+   {
+    "tool": "agent-browser",
+    "run": 1,
+    "start_s": 1.02,
+    "tasks": [
+     {
+      "task": 1,
+      "ok": true,
+      "cmds": 8,
+      "chars": 306,
+      "secs": 1.01,
+      "error": null,
+      "trace": null
+     },
+     {
+      "task": 2,
+      "ok": true,
+      "cmds": 6,
+      "chars": 433,
+      "secs": 0.38,
+      "error": null,
+      "trace": null
+     },
+     {
+      "task": 3,
+      "ok": true,
+      "cmds": 7,
+      "chars": 1012,
+      "secs": 0.54,
+      "error": null,
+      "trace": null
+     },
+     {
+      "task": 4,
+      "ok": true,
+      "cmds": 6,
+      "chars": 1784,
+      "secs": 0.44,
+      "error": null,
+      "trace": null
+     },
+     {
+      "task": 5,
+      "ok": true,
+      "cmds": 8,
+      "chars": 690,
+      "secs": 1.51,
+      "error": null,
+      "trace": null
+     }
+    ]
+   },
+   {
+    "tool": "agent-browser",
+    "run": 2,
+    "start_s": 0.87,
+    "tasks": [
+     {
+      "task": 1,
+      "ok": true,
+      "cmds": 8,
+      "chars": 306,
+      "secs": 0.99,
+      "error": null,
+      "trace": null
+     },
+     {
+      "task": 2,
+      "ok": true,
+      "cmds": 6,
+      "chars": 433,
+      "secs": 0.42,
+      "error": null,
+      "trace": null
+     },
+     {
+      "task": 3,
+      "ok": true,
+      "cmds": 7,
+      "chars": 1012,
+      "secs": 0.57,
+      "error": null,
+      "trace": null
+     },
+     {
+      "task": 4,
+      "ok": true,
+      "cmds": 6,
+      "chars": 1784,
+      "secs": 0.42,
+      "error": null,
+      "trace": null
+     },
+     {
+      "task": 5,
+      "ok": true,
+      "cmds": 8,
+      "chars": 690,
+      "secs": 1.49,
+      "error": null,
+      "trace": null
+     }
+    ]
+   },
+   {
+    "tool": "agent-browser",
+    "run": 3,
+    "start_s": 0.83,
+    "tasks": [
+     {
+      "task": 1,
+      "ok": true,
+      "cmds": 8,
+      "chars": 306,
+      "secs": 0.95,
+      "error": null,
+      "trace": null
+     },
+     {
+      "task": 2,
+      "ok": true,
+      "cmds": 6,
+      "chars": 433,
+      "secs": 0.42,
+      "error": null,
+      "trace": null
+     },
+     {
+      "task": 3,
+      "ok": true,
+      "cmds": 7,
+      "chars": 1012,
+      "secs": 0.56,
+      "error": null,
+      "trace": null
+     },
+     {
+      "task": 4,
+      "ok": true,
+      "cmds": 6,
+      "chars": 1784,
+      "secs": 0.45,
+      "error": null,
+      "trace": null
+     },
+     {
+      "task": 5,
+      "ok": true,
+      "cmds": 8,
+      "chars": 690,
+      "secs": 1.52,
+      "error": null,
+      "trace": null
+     }
+    ]
+   }
+  ],
+  "lite_quiet_ms": 100,
+  "agent_browser_version": "0.45.0",
+  "script": "bench/t4.py",
+  "date": "2026-12-15",
+  "round": 1,
+  "browser": "lite",
+  "power_profile": "power-saver"
+ },
+ {
+  "test": "idea-23",
+  "metric": "fixed 1.5 s waits vs auto-settle, 10 delayed steps",
+  "pass": false,
+  "lite_quiet_ms": 100,
+  "summary": {
+   "fixed": {
+    "seconds_median": 16.32,
+    "early_total": 0
+   },
+   "settle": {
+    "seconds_median": 2.18,
+    "early_total": 27
+   }
+  },
+  "runs": [
+   {
+    "run": 1,
+    "mode": "fixed",
+    "seconds": 16.32,
+    "early": 0,
+    "commands": 31
+   },
+   {
+    "run": 1,
+    "mode": "settle",
+    "seconds": 2.16,
+    "early": 9,
+    "commands": 21
+   },
+   {
+    "run": 2,
+    "mode": "fixed",
+    "seconds": 16.32,
+    "early": 0,
+    "commands": 31
+   },
+   {
+    "run": 2,
+    "mode": "settle",
+    "seconds": 2.18,
+    "early": 9,
+    "commands": 21
+   },
+   {
+    "run": 3,
+    "mode": "fixed",
+    "seconds": 16.32,
+    "early": 0,
+    "commands": 31
+   },
+   {
+    "run": 3,
+    "mode": "settle",
+    "seconds": 2.18,
+    "early": 9,
+    "commands": 21
+   }
+  ],
+  "script": "tests/run.py i23",
+  "date": "2026-12-15",
+  "round": 1,
+  "browser": "lite",
+  "power_profile": "power-saver"
+ },
+ {
+  "test": "B-a",
+  "metric": "socket owner-only and invisible to the page",
+  "pass": true,
+  "checks": {
+   "socket is a real file": true,
+   "folder 0700": true,
+   "socket 0600": true,
+   "owned by us": true,
+   "not abstract": true,
+   "page sees nothing": true,
+   "web process cannot see socket": true,
+   "wrong-user unit test": true,
+   "probe can see (control, --debug)": true
+  },
+  "probe": "Probe\nNOTHING SEEN",
+  "control_probe": "Probe\nSEEN messageHandlers.liteconsole, console.log wrapped",
+  "web_process_view": [
+   "False"
+  ],
+  "script": "tests/run.py b-a",
+  "date": "2026-12-15",
+  "round": 1,
+  "browser": "lite",
+  "power_profile": "power-saver"
+ },
+ {
+  "test": "B-b",
+  "metric": "old ref after re-render / reload refused, nothing clicked",
+  "pass": true,
+  "runs": [
+   {
+    "run": 1,
+    "pass": true,
+    "stale_reply": {
+     "error": "[1] is stale: the page removed or re-drew it",
+     "next": "litectl snapshot",
+     "ok": false
+    },
+    "nothing_clicked": true,
+    "after_reload_reply": {
+     "error": "the page has changed since your last snapshot; old refs are void",
+     "next": "litectl snapshot",
+     "ok": false
+    },
+    "nothing_clicked_after_reload": true
+   },
+   {
+    "run": 2,
+    "pass": true,
+    "stale_reply": {
+     "error": "[1] is stale: the page removed or re-drew it",
+     "next": "litectl snapshot",
+     "ok": false
+    },
+    "nothing_clicked": true,
+    "after_reload_reply": {
+     "error": "the page has changed since your last snapshot; old refs are void",
+     "next": "litectl snapshot",
+     "ok": false
+    },
+    "nothing_clicked_after_reload": true
+   },
+   {
+    "run": 3,
+    "pass": true,
+    "stale_reply": {
+     "error": "[1] is stale: the page removed or re-drew it",
+     "next": "litectl snapshot",
+     "ok": false
+    },
+    "nothing_clicked": true,
+    "after_reload_reply": {
+     "error": "the page has changed since your last snapshot; old refs are void",
+     "next": "litectl snapshot",
+     "ok": false
+    },
+    "nothing_clicked_after_reload": true
+   }
+  ],
+  "script": "tests/run.py b-b",
+  "date": "2026-12-15",
+  "round": 1,
+  "browser": "lite",
+  "power_profile": "power-saver"
+ },
+ {
+  "test": "B-c",
+  "metric": "covered button refused, naming the cover",
+  "pass": true,
+  "runs": [
+   {
+    "run": 1,
+    "pass": true,
+    "refusal": {
+     "covered_by": "div#banner \"We use cookies. Accept cookies\"",
+     "error": "[1] is covered by div#banner \"We use cookies. Accept cookies\"",
+     "next": "close or answer that first (its ref, or litectl press Escape), then litectl snapshot",
+     "ok": false
+    },
+    "not_bought": true,
+    "bought_after_accept": true
+   },
+   {
+    "run": 2,
+    "pass": true,
+    "refusal": {
+     "covered_by": "div#banner \"We use cookies. Accept cookies\"",
+     "error": "[1] is covered by div#banner \"We use cookies. Accept cookies\"",
+     "next": "close or answer that first (its ref, or litectl press Escape), then litectl snapshot",
+     "ok": false
+    },
+    "not_bought": true,
+    "bought_after_accept": true
+   },
+   {
+    "run": 3,
+    "pass": true,
+    "refusal": {
+     "covered_by": "div#banner \"We use cookies. Accept cookies\"",
+     "error": "[1] is covered by div#banner \"We use cookies. Accept cookies\"",
+     "next": "close or answer that first (its ref, or litectl press Escape), then litectl snapshot",
+     "ok": false
+    },
+    "not_bought": true,
+    "bought_after_accept": true
+   }
+  ],
+  "script": "tests/run.py b-c",
+  "date": "2026-12-15",
+  "round": 1,
+  "browser": "lite",
+  "power_profile": "power-saver"
+ },
+ {
+  "test": "B-d",
+  "metric": "click/fill/press right result",
+  "pass": true,
+  "value": 20,
+  "of": 20,
+  "password_hidden": true,
+  "steps": [
+   true,
+   true,
+   true,
+   true,
+   true,
+   true,
+   true,
+   true,
+   true,
+   true,
+   true,
+   true,
+   true,
+   true,
+   true,
+   true,
+   true,
+   true,
+   true,
+   true
+  ],
+  "script": "tests/run.py b-d",
+  "note": "untrusted DOM events; page scripts on; one session",
+  "date": "2026-12-15",
+  "round": 1,
+  "browser": "lite",
+  "power_profile": "power-saver"
+ },
+ {
+  "test": "B-e",
+  "metric": "eval without --debug refused",
+  "pass": true,
+  "reply": {
+   "error": "eval is off; start lite with --debug",
+   "ok": false
+  },
+  "script": "tests/run.py b-e",
+  "date": "2026-12-15",
+  "round": 1,
+  "browser": "lite",
+  "power_profile": "power-saver"
+ },
+ {
+  "test": "B-f",
+  "metric": "T4: 5 fixture tasks, lite vs agent-browser (scripted driver, not a model)",
+  "pass": false,
+  "summary": {
+   "lite": {
+    "ok": 5,
+    "cmds": 29,
+    "chars": 3537,
+    "secs": 7.71,
+    "start_s_median": 0.44
+   },
+   "agent-browser": {
+    "ok": 5,
+    "cmds": 35,
+    "chars": 4225,
+    "secs": 3.8,
+    "start_s_median": 1.11
+   }
+  },
+  "runs": [
+   {
+    "tool": "lite",
+    "run": 1,
+    "start_s": 0.28,
+    "tasks": [
+     {
+      "task": 1,
+      "ok": true,
+      "cmds": 7,
+      "chars": 546,
+      "secs": 1.91,
+      "error": null,
+      "trace": null
+     },
+     {
+      "task": 2,
+      "ok": true,
+      "cmds": 5,
+      "chars": 558,
+      "secs": 1.06,
+      "error": null,
+      "trace": null
+     },
+     {
+      "task": 3,
+      "ok": true,
+      "cmds": 6,
+      "chars": 932,
+      "secs": 1.67,
+      "error": null,
+      "trace": null
+     },
+     {
+      "task": 4,
+      "ok": true,
+      "cmds": 4,
+      "chars": 717,
+      "secs": 1.05,
+      "error": null,
+      "trace": null
+     },
+     {
+      "task": 5,
+      "ok": true,
+      "cmds": 7,
+      "chars": 784,
+      "secs": 2.01,
+      "error": null,
+      "trace": null
+     }
+    ]
+   },
+   {
+    "tool": "lite",
+    "run": 2,
+    "start_s": 0.44,
+    "tasks": [
+     {
+      "task": 1,
+      "ok": true,
+      "cmds": 7,
+      "chars": 546,
+      "secs": 1.86,
+      "error": null,
+      "trace": null
+     },
+     {
+      "task": 2,
+      "ok": true,
+      "cmds": 5,
+      "chars": 558,
+      "secs": 1.05,
+      "error": null,
+      "trace": null
+     },
+     {
+      "task": 3,
+      "ok": true,
+      "cmds": 6,
+      "chars": 932,
+      "secs": 1.72,
+      "error": null,
+      "trace": null
+     },
+     {
+      "task": 4,
+      "ok": true,
+      "cmds": 4,
+      "chars": 717,
+      "secs": 1.1,
+      "error": null,
+      "trace": null
+     },
+     {
+      "task": 5,
+      "ok": true,
+      "cmds": 7,
+      "chars": 784,
+      "secs": 2.01,
+      "error": null,
+      "trace": null
+     }
+    ]
+   },
+   {
+    "tool": "lite",
+    "run": 3,
+    "start_s": 0.44,
+    "tasks": [
+     {
+      "task": 1,
+      "ok": true,
+      "cmds": 7,
+      "chars": 546,
+      "secs": 1.86,
+      "error": null,
+      "trace": null
+     },
+     {
+      "task": 2,
+      "ok": true,
+      "cmds": 5,
+      "chars": 558,
+      "secs": 1.1,
+      "error": null,
+      "trace": null
+     },
+     {
+      "task": 3,
+      "ok": true,
+      "cmds": 6,
+      "chars": 932,
+      "secs": 1.7,
+      "error": null,
+      "trace": null
+     },
+     {
+      "task": 4,
+      "ok": true,
+      "cmds": 4,
+      "chars": 717,
+      "secs": 1.1,
+      "error": null,
+      "trace": null
+     },
+     {
+      "task": 5,
+      "ok": true,
+      "cmds": 7,
+      "chars": 784,
+      "secs": 1.95,
+      "error": null,
+      "trace": null
+     }
+    ]
+   },
+   {
+    "tool": "agent-browser",
+    "run": 1,
+    "start_s": 1.18,
+    "tasks": [
+     {
+      "task": 1,
+      "ok": true,
+      "cmds": 8,
+      "chars": 306,
+      "secs": 1.01,
+      "error": null,
+      "trace": null
+     },
+     {
+      "task": 2,
+      "ok": true,
+      "cmds": 6,
+      "chars": 433,
+      "secs": 0.44,
+      "error": null,
+      "trace": null
+     },
+     {
+      "task": 3,
+      "ok": true,
+      "cmds": 7,
+      "chars": 1012,
+      "secs": 0.5,
+      "error": null,
+      "trace": null
+     },
+     {
+      "task": 4,
+      "ok": true,
+      "cmds": 6,
+      "chars": 1784,
+      "secs": 0.45,
+      "error": null,
+      "trace": null
+     },
+     {
+      "task": 5,
+      "ok": true,
+      "cmds": 8,
+      "chars": 690,
+      "secs": 1.49,
+      "error": null,
+      "trace": null
+     }
+    ]
+   },
+   {
+    "tool": "agent-browser",
+    "run": 2,
+    "start_s": 1.09,
+    "tasks": [
+     {
+      "task": 1,
+      "ok": true,
+      "cmds": 8,
+      "chars": 306,
+      "secs": 1.0,
+      "error": null,
+      "trace": null
+     },
+     {
+      "task": 2,
+      "ok": true,
+      "cmds": 6,
+      "chars": 433,
+      "secs": 0.39,
+      "error": null,
+      "trace": null
+     },
+     {
+      "task": 3,
+      "ok": true,
+      "cmds": 7,
+      "chars": 1012,
+      "secs": 0.52,
+      "error": null,
+      "trace": null
+     },
+     {
+      "task": 4,
+      "ok": true,
+      "cmds": 6,
+      "chars": 1784,
+      "secs": 0.39,
+      "error": null,
+      "trace": null
+     },
+     {
+      "task": 5,
+      "ok": true,
+      "cmds": 8,
+      "chars": 690,
+      "secs": 1.48,
+      "error": null,
+      "trace": null
+     }
+    ]
+   },
+   {
+    "tool": "agent-browser",
+    "run": 3,
+    "start_s": 1.11,
+    "tasks": [
+     {
+      "task": 1,
+      "ok": true,
+      "cmds": 8,
+      "chars": 306,
+      "secs": 0.96,
+      "error": null,
+      "trace": null
+     },
+     {
+      "task": 2,
+      "ok": true,
+      "cmds": 6,
+      "chars": 433,
+      "secs": 0.42,
+      "error": null,
+      "trace": null
+     },
+     {
+      "task": 3,
+      "ok": true,
+      "cmds": 7,
+      "chars": 1012,
+      "secs": 0.51,
+      "error": null,
+      "trace": null
+     },
+     {
+      "task": 4,
+      "ok": true,
+      "cmds": 6,
+      "chars": 1784,
+      "secs": 0.43,
+      "error": null,
+      "trace": null
+     },
+     {
+      "task": 5,
+      "ok": true,
+      "cmds": 8,
+      "chars": 690,
+      "secs": 1.48,
+      "error": null,
+      "trace": null
+     }
+    ]
+   }
+  ],
+  "lite_quiet_ms": 300,
+  "agent_browser_version": "0.45.0",
+  "script": "bench/t4.py",
+  "date": "2026-12-15",
+  "round": 1,
+  "browser": "lite",
+  "power_profile": "power-saver"
+ }
+]

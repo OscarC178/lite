@@ -1,0 +1,11 @@
+<!doctype html><meta charset="utf-8"><title>Choir</title>
+<h1>Join the choir</h1>
+<p>Leave your email and press Join.</p>
+<input aria-label="Email" type="email">
+<button id="join" onclick="sendSignup()">Join</button>
+<p id="status">Not joined yet</p>
+<script>
+function sendSignUp() {
+  document.getElementById('status').textContent = 'Joined';
+}
+</script>

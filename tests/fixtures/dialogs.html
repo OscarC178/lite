@@ -1,0 +1,16 @@
+<!doctype html><meta charset="utf-8"><title>Dialogs fixture</title>
+<!-- Round 6 (idea 2): each button opens a page dialog; the result is written below. -->
+<h1>Dialogs</h1>
+<button id="a" type="button">Show alert</button>
+<button id="c" type="button">Ask confirm</button>
+<button id="p" type="button">Ask prompt</button>
+<button id="u" type="button">Guard leaving</button>
+<a href="page2.html" id="away">Go to page two</a>
+<p id="out">Nothing yet</p>
+<script>
+const out = (t) => { document.getElementById('out').textContent = t; };
+document.getElementById('a').onclick = () => { alert('Hello from the page'); out('alert closed'); };
+document.getElementById('c').onclick = () => { out('confirm=' + confirm('Delete the draft?')); };
+document.getElementById('p').onclick = () => { out('prompt=' + prompt('Your name?', 'Grace')); };
+document.getElementById('u').onclick = () => { window.onbeforeunload = (e) => { e.preventDefault(); e.returnValue = 'Unsaved'; return 'Unsaved'; }; out('leave guard on'); };
+</script>

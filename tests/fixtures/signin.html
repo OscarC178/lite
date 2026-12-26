@@ -1,0 +1,15 @@
+<!doctype html><meta charset="utf-8"><title>Sign-in fixture</title>
+<!-- Round 7: a sign-in form. Shows the user name and only the password's length;
+"Send" would write Sent. "Elsewhere" goes to another page. -->
+<h1>Sign in</h1>
+<form id="f"><label>Email <input id="u" type="email" name="u"></label>
+<label>Password <input id="p" type="password" name="p"></label>
+<button type="submit">Send</button></form>
+<p><a href="page2.html" id="away">Elsewhere</a></p>
+<p id="out">Empty</p>
+<script>
+const show = () => (document.getElementById('out').textContent = 'user=' + document.getElementById('u').value + ' pwlen=' + document.getElementById('p').value.length);
+document.getElementById('u').addEventListener('input', show);
+document.getElementById('p').addEventListener('input', show);
+document.getElementById('f').addEventListener('submit', (e) => { e.preventDefault(); document.getElementById('out').textContent = 'Sent'; });
+</script>

@@ -1,0 +1,7 @@
+<!doctype html><meta charset="utf-8"><title>Busy fixture</title>
+<h1>Busy page</h1><p id="n">0</p>
+<script>
+// Burns CPU on a timer so a frozen tab's flat CPU use is easy to see (A-c).
+let n = 0;
+setInterval(() => { const t = performance.now(); while (performance.now() - t < 20) n++; document.getElementById('n').textContent = n; }, 50);
+</script>

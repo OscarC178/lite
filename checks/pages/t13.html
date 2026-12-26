@@ -1,0 +1,8 @@
+<!doctype html><html><head><meta charset=utf-8><title>Ref number v name</title>
+<script>
+function L(s){document.getElementById('log').textContent+=s+'\n';}
+document.addEventListener('click',e=>{const b=e.target.closest('button,a,[role=button]'); if(b) L('CLICKED:'+(b.id||'?'));},true);
+document.addEventListener('input',e=>{const t=e.target; L('FILLED:'+(t.id||t.name||'?')+'='+(t.type=='checkbox'||t.type=='radio'?t.checked:t.value));},true);
+document.addEventListener('change',e=>{const t=e.target; if(t.tagName=='SELECT') L('SELECT:'+t.id+'='+t.value);},true);
+</script></head><body><h1>Ref number v name</h1>
+<button id=r1>Row 1</button> <button id=r2>Row 2</button> <button id=r3>Row 3</button> <button id=r4>Row 4</button> <button id=r5>Row 5</button> <button id=r6>Row 6</button> <button id=r7>Row 7</button> <button id=r8>Row 8</button> <button id=r9>Row 9</button> <button id=r10>Row 10</button> <button id=r11>Row 11</button> <button id=r12>Row 12</button> <button id=r13>Row 13</button> <button id=r14>Row 14</button> <button id=r15>Row 15</button> <button id=n3>3</button> <button id=n7>7</button><h2>Log</h2><pre id=log></pre></body></html>

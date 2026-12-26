@@ -1,0 +1,3 @@
+<!doctype html><title>Grow</title><h1>Endless</h1><ul id=l></ul><script>
+let n=0;function add(k){for(let i=0;i<k;i++){const li=document.createElement('li');li.textContent='Item No. '+(++n);l.appendChild(li);}}
+add(50);addEventListener('scroll',()=>{if(innerHeight+scrollY>document.body.scrollHeight-200)add(30);});</script>

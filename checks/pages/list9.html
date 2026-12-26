@@ -1,0 +1,31 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Finds register</title></head><body>
+<h1>Finds register</h1>
+<p>This register lists the finds reported to the society, newest last.</p>
+<div id="list"></div>
+<div class="status">Scroll down to load more…</div>
+<script>
+// fix9 test page: 10 entries per scroll for 6 pages; the status line never changes;
+// a timer throws because `status` is window.status (a string), not the div.
+const names = ['Bronze brooch','Silver penny','Lead token','Iron buckle','Gold ring','Clay pipe','Copper coin','Flint scraper','Glass bead','Bone comb'];
+let page = 0, busy = false;
+function addPage() {
+  if (page >= 6 || busy) return;
+  busy = true;
+  setTimeout(() => {
+    const list = document.getElementById('list');
+    for (let i = 1; i <= 10; i++) {
+      const n = page * 10 + i;
+      const d = document.createElement('div');
+      d.className = 'item';
+      d.innerHTML = `<b>${n}. ${names[(n * 3) % 10]} ${n}</b><br>First recorded near site ${n * 7}<br>Year ${1900 + n}`;
+      list.appendChild(d);
+    }
+    page++; busy = false;
+  }, 200);
+}
+addPage();
+addEventListener('scroll', () => { if (innerHeight + scrollY >= document.body.scrollHeight - 50) addPage(); });
+setInterval(() => { status.getBoundingClientRect(); }, 300);
+</script>
+<style>.item{height:120px;border-bottom:1px solid #ccc}</style>
+</body></html>

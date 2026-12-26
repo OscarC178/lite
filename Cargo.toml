@@ -1,0 +1,30 @@
+[package]
+name = "lite"
+version = "0.1.0"
+edition = "2021"
+default-run = "lite"
+
+# Kept small on purpose: one GUI stack, one JSON library, libc for
+# socket peer checks and signals.
+[dependencies]
+gtk4 = { version = "0.11", features = ["v4_14"] }
+serde_json = "1"
+libc = "0.2"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+webkit6 = { version = "0.6", features = ["v2_50"] }
+
+# The Mac build: Apple's WKWebView in place of WebKitGTK (src/wk.rs, cloud/MAC.md).
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+block2 = "0.6"
+objc2-foundation = "0.3"
+objc2-app-kit = "0.3"
+objc2-web-kit = "0.3"
+
+[profile.release]
+debug = false
+opt-level = 2
+
+[profile.dev]
+debug = false          # smaller build on a low-RAM laptop

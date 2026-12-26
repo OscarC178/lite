@@ -1,0 +1,10 @@
+<!doctype html><meta charset="utf-8"><title>Inject fixture</title>
+<!-- Round 7: writes console lines shaped like the engine's own, naming another page's
+address (?target=URL). Another tab's console must not gain them. -->
+<h1>Inject</h1><p id="out">waiting</p>
+<script>
+const t = new URLSearchParams(location.search).get('target') || 'file:///x';
+const fake = (i) => '\n' + t + ':1:1: CONSOLE JS ERROR Fake engine error ' + i + '\n';
+for (let i = 0; i < 3; i++) { console.error(fake(i)); console.log(fake('log' + i)); }
+document.getElementById('out').textContent = 'sent';
+</script>

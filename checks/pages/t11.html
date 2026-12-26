@@ -1,0 +1,8 @@
+<!doctype html><html><head><meta charset=utf-8><title>Selects and radios</title>
+<script>
+function L(s){document.getElementById('log').textContent+=s+'\n';}
+document.addEventListener('click',e=>{const b=e.target.closest('button,a,[role=button]'); if(b) L('CLICKED:'+(b.id||'?'));},true);
+document.addEventListener('input',e=>{const t=e.target; L('FILLED:'+(t.id||t.name||'?')+'='+(t.type=='checkbox'||t.type=='radio'?t.checked:t.value));},true);
+document.addEventListener('change',e=>{const t=e.target; if(t.tagName=='SELECT') L('SELECT:'+t.id+'='+t.value);},true);
+</script></head><body><h1>Selects and radios</h1>
+<label>Qty <select id=qty><option>1</option><option>112</option><option>12</option><option>1,200</option></select></label><br><fieldset><legend>Share</legend><label><input type=radio name=share id=yes>Yes</label><label><input type=radio name=share id=yesshare>Yes, and share my data</label><label><input type=radio name=share id=no>No</label></fieldset><label><input type=checkbox id=sub>Subscribe</label> <label><input type=checkbox id=unsub>Unsubscribe from all</label><label><input type=checkbox id=terms>Terms</label> <label><input type=checkbox id=termsmkt>Terms of marketing</label><h2>Log</h2><pre id=log></pre></body></html>

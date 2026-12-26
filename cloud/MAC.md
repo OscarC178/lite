@@ -1,0 +1,229 @@
+# lite on macOS (Apple silicon)
+
+lite builds and runs on macOS with the same commands as on Linux. The GTK window and all of
+lite's own code are the same; `src/wk.rs` stands in for the `webkit6` crate and drives
+Apple's WKWebView. Tested only on GitHub's Mac runner (macOS 15.8.3, Apple M2 Pro virtual
+machine, 5 cores, no graphics chip, GTK 4.24.2), never on a Mac someone sits at.
+
+**State.** The last commit seen passing on a Mac is `350d832` (run 51881742804). The commit
+after it, `e8543f3`, has **not run on a Mac**: GitHub refused to start its jobs ("recent
+account payments have failed or your spending limit needs to be increased"). An independent
+review then found faults in the port; their fixes are listed under "Changed after QA, not yet
+run on a Mac". All of this type-checks for the Mac and passes its unit tests on Linux.
+
+## Build and run
+
+```
+brew install gtk4 pkgconf
+cargo build --release
+target/release/litectl look https://example.com     # starts lite itself, as on Linux
+```
+macOS 14 or later. `run.sh` and `cloud/run-headless.sh` hand over to `cloud/mac/run.sh`.
+Command works as Ctrl in the window (Command+T, W, L...).
+
+## Test results
+
+Run 51881742804, commit `350d832`, unless said otherwise.
+
+| Test | Result |
+|---|---|
+| 1. `cargo build --release`, `cargo test --release` | Both succeed; 34 of 34 and 4 of 4 unit tests |
+| 2. `recipes.py`, `recipes2.py` | 8 of 8 (18 s) and 8 of 8 (17 s) |
+| 3. `bench.py`, twice | Both print their line (table below) |
+| 4. `checks/test_*.py` | 376 of 385 in 39 files; 3 more files left out as Linux only |
+| 5. example.com; Wikipedia "WebKit" `--for KHTML` | Both give the page's text (0.4 s and 2.5 s) |
+| Window, real mouse and keys (`cloud/mac/window.sh`) | Typing in a field, a button, the address bar by keyboard, reload after a crash: 4 of 4 |
+
+### Speed (median ms per command)
+
+| Command | Mac, run 1 | Mac, run 2 |
+|---|---|---|
+| Small page: look | 182 | 173 |
+| snapshot | 8 | 5 |
+| read | 7 | 5 |
+| find | 7 | 6 |
+| query | 7 | 5 |
+| click (nothing happens / page changes) | 70 / 65 | 68 / 70 |
+| fill | 63 | 69 |
+| five clicks in `steps` | 324 | 337 |
+| Large page (6,000 elements): look | 245 | 243 |
+| snapshot | 22 | 22 |
+| read | 10 | 9 |
+| find | 7 | 8 |
+| query | 11 | 12 |
+| click (nothing happens / page changes) | 82 / 82 | 86 / 94 |
+| fill | 82 | 94 |
+| five clicks in `steps` | 400 | 440 |
+
+Linux figures for the same commit: `cloud/mac/linux-baseline.txt`, from a fresh run (another
+job adds the file). The two machines differ, so a comparison is of the products as run, not
+of the engines. First command with lite not running: about 2 s.
+
+### Checks, file by file
+
+All pass: fix6 21, fix6c 4, fix7 16, fix7b 5, fix8 17, fix9 16, prod1_history 29,
+prod1_tab 6, prod2_stall 11, prod3_mem 4, prod3_replies 13, prod4_replies 25, prod4_site 4,
+prod4_stall 4, prod4_targets 14, prod5_abort 7, prod5_errors 9, prod5_hangs 7,
+prod5_names 8, prod5_pin 12, prod5_sigterm 4, prod5_stale 16, prod6_small 11,
+prod8_crash 5, prod8_restore 2, prod8_small 7, prod8_urls 6, prod9_abort 3, prod9_human 3,
+prod9_small 5.
+
+| File | Passed | What fails |
+|---|---|---|
+| fix5 | 26 of 27 | a shown name held elsewhere: 5.3 s, limit 3 s |
+| fix6b | 3 of 4 | closed menu's item: 5.9 s, limit 3 s |
+| fix10 | 14 of 15 | `snapshot --ids` as two words |
+| prod3_targets | 16 of 17 | `click 3` when "3" is also a name |
+| prod3_session | 11 of 12 | `LITE_RESTORE=always` after a clean quit |
+| prod6_sessions | 5 of 6 | refusals 5.1 %, limit 5 % |
+| fix7c | 3 of 4 | a missing word: 7.5 s, limit 6.3 s |
+| fix7d | 2 of 3 | a refused Next: over its 1.6 s limit (2.0 s in run 51880920171) |
+| prod9_polish | 2 of 3 | wants `pss_mb` in `mem`, which was missing; added in `e8543f3`, not run |
+
+Which of these fail on Linux too: `cloud/mac/linux-baseline.txt`. The first six are listed in
+`cloud/mac/known-failures.txt` as failing there as well, and do not fail the Mac job; check
+the list against the baseline when it is there. fix7c and fix7d time the first command after a
+start; in the log of fix7d about 0.9 s of it is WebKit starting its first page process. That
+this is also the reason for fix7c is a guess.
+
+Also in that run's log:
+- **Hidden pages get almost no animation frames**: in 3 s, "217 ticks 1 frames" (a 10 ms timer
+  ran 217 times, `requestAnimationFrame` once). A page that draws or loads from its frames
+  stands still until its tab is shown.
+- `tab 8: no frame drawn 3000 ms after the switch; answering anyway (page may be frozen)`, twice
+  in prod9_polish: a switch to a tab can take the full 3 s. Not explained.
+- `quit: a process never connected; stopping anyway @3.077` (prod3_session): a quit while a tab
+  is still starting takes 3 s.
+
+Left out: prod4_mem and prod9_mem (cgroup memory caps), prod6_abort (stops WebKitGTK's
+processes mid-start through `/proc`). To run the rest, the tests got stand-ins for
+`systemctl`, `coredumpctl`, `setsid` and `timeout` (`cloud/mac/shim`), and prod8_crash and
+prod9_abort find a page's process through `litectl mem`. In the run above the stand-in for
+`coredumpctl info` gave nothing, so prod9_abort's "no core of lite itself" could not fail: it
+passed there without showing anything.
+
+## How it works
+
+- **Same shape as `webkit6`.** `main.rs` makes `webkit6::X` mean `src/wk.rs`'s `X`. The
+  other files needed a few `cfg` gates. `src/plat.rs` holds the system calls that differ.
+- **The page in the window.** `WebView` is an empty GTK widget. The WKWebView is a subview
+  of the window's content view, laid over that widget while it is shown. Otherwise it waits
+  in a window that is never opened, where the page runs as a hidden one: timers and CSS
+  animations run there, animation frames hardly do (see the log lines above).
+- **Main loop.** WebKit calls back inside the NSApplication loop, where GLib does not see
+  new timers; every callback wakes GLib when it ends.
+- **GTK draws with its plain renderer** (`GSK_RENDERER=cairo`). With OpenGL in software, as
+  on the runner, its GL one took 14 s to build shaders at each start.
+- **Private WebKit calls.** Used where Apple has no public one, each only if the running WebKit
+  has it. They rule out the App Store, and a macOS update could change them; the effect would be
+  a missing function, not a failed start. All of them:
+
+  | For | Calls |
+  |---|---|
+  | Requests for `net` | `_setResourceLoadDelegate:` and its four `webView:resourceLoad:...` callbacks; `resourceLoadID`, `resourceType`, `parentFrame` of `_WKResourceLoadInfo` |
+  | Requests the filters stopped | callback `_webView:contentRuleListWithIdentifier:performedAction:forURL:`, `blockedLoad` |
+  | Ending a page's process, closing a page | `_killWebContentProcess`, `_close` |
+  | Process numbers, for memory | `_webProcessIdentifier`, `_gpuProcessIdentifier`, `_networkProcessIdentifier` |
+  | Saved tab history | `_sessionState`, `_restoreSessionState:andNavigate:` |
+  | Is this load the Back or Reload lite asked for? | `_mainFrameNavigation` |
+  | Sound | `_isPlayingAudio` (also watched), `_setPageMuted:` |
+  | "Leave this page?" | callback `_webView:runBeforeUnloadConfirmPanelWithMessage:...` |
+  | Error pages | `_loadAlternateHTMLString:baseURL:forUnreachableURL:` |
+  | Hidden pages, camera list | `_features` with `key`, `_setEnabled:forFeature:`, `_setPageVisibilityBasedProcessSuppressionEnabled:` |
+  | Back/forward cache | `_setUsesPageCache:` |
+  | Developer extras (`--debug`) | `_setDeveloperExtrasEnabled:` |
+- `LITE_WK_LOG=on` logs what WebKit says and when.
+
+## Gaps against Linux
+
+- **No freezing and no hard memory cap** (no cgroups). Tabs sleep. The 2 GB limit
+  (`LITE_MEM_MAX_MB`) is kept only by putting hidden tabs to sleep, so one huge page can
+  pass it.
+- **Memory figures** are macOS "footprints" of lite and WebKit's processes. No split into
+  file, shared and swapped memory; `cg_mb` is empty, `mem` gives `mb` and `pid` per tab. The
+  fields `pss_mb` and `pss` hold the footprint too, not a Pss; `figure` says so.
+- **If lite is killed** nothing of lite's own cleans up; WebKit's processes should end by
+  themselves. Not checked.
+- **`net`:** files WebKit already had in memory are not listed. The Accept header is made up
+  from from the kind of request (only page, image and style are told apart). Until the fix below,
+  images were not known as such and fonts were called images.
+- **`scripts` and texts of failed replies** come from a copy of the page WebKit makes. Texts
+  of fetch/XHR replies, and of scripts the page has removed, are not in it.
+- **`console`** has the page's errors seen by lite's own script, not WebKit's extra lines
+  (such as a refused cross-site request). `--debug` does not add `console.log`.
+- **Cookies and site data** are kept by macOS under `~/Library/WebKit`, not in the profile
+  folder; the profile holds only the store's number (`data/store-id`). Deleting a profile
+  leaves that data. `LITE_COOKIES=memory` keeps nothing at all, site storage included.
+- **No effect:** `LITE_PROXY`, `LITE_TEST_CERT`, the cache model, smooth scrolling,
+  `LITE_GPU`, download overwrite.
+- **Dialogs nobody answers** (a person at the window, no agent) use the macOS alert.
+- **Boxes over a page:** while lite shows its own box ("This page crashed"), the page is
+  hidden, not dimmed; a bar along the top moves the page down.
+- **Looks:** the tops of some letters are cut off in the address bar and tab names on the
+  runner's 1x screen. Not tried on a Retina screen.
+
+## Not sure of
+
+- Uploads, downloads, `login`, a cookie surviving a restart, what a `shot` shows, and the
+  processes left after `kill -9`: never seen to work on a Mac. `cloud/mac/smoke.sh` now tests
+  all but `login`; not yet run there.
+- A Mac with a graphics chip, a Retina screen, several screens, full screen, other keyboard
+  layouts, trackpad gestures, sound, sites that need a sign-in.
+- After a click the menu bar still said "Finder" though the keys reached lite; lite is a
+  bare program, not an app bundle.
+- Intel Macs and macOS 14 were not built or run.
+
+## Changed after QA, not yet run on a Mac
+
+Checked by type-check only, unless said otherwise.
+
+- **`upload`, `login`:** the script now gets its arguments. Before, both always failed. (No other
+  caller passes any.)
+- **A form is not taken for one sent again** because of an earlier Back, Forward or Reload that
+  loaded nothing: the mark belongs to that one load (10 s at most if WebKit cannot say which
+  load it is asking about).
+- **Script calls at a page change:** the new page is asked which calls run in it; only the others
+  are ended. (The wrapper script was tried in Node.)
+- **Sleeping or closing a tab:** if the page's process is still there 3 s later, lite's log says
+  so and `mem` goes on counting it. The tab is still shown as asleep.
+- **A page process that crashes after lite ended one in the same view** is reported again.
+- **Private properties** are read only if they exist. No request number: the request is not
+  listed. No type: "unknown".
+- **Back/forward cache** is off unless `LITE_PAGE_CACHE=on`, as on Linux.
+- **Kinds of request:** WebKit's list counts from 0 (`_WKResourceLoadInfo.h`, the same from
+  Safari 17.4 to now): 4 is an image, 6 a font, 10 a script, 11 a style sheet. Images were
+  looked for under 6.
+- **`litectl`** ends early only when its parent has really gone.
+- **User agent:** the version of the Safari on this Mac, not a fixed 18.5.
+- **Script results:** a NaN or a date inside a list or object is null by itself; the rest is kept.
+- **Requests of a page whose process ended** are shown as failed, not as running for ever.
+- **Removing a filter** reports its error. **Pipes:** a failed close-on-exec is noticed.
+- **Socket folder without `TMPDIR`:** lite and `litectl` both use the user's own temporary folder
+  as macOS names it.
+- **`mem`** says that its figure is a footprint.
+- **Test scripts:** `checks.sh` fails on a new failure and prints `MAC CHECKS: ...`; crash reports
+  of lite are found by `coredumpctl info`; `window.sh` fails on the address bar and reads "This
+  page crashed" off the picture (`ocr.swift`); `smoke.sh` tests upload, download, picture, cookie
+  and what is left after `kill -9`; pid files are in a private folder. (`checks.sh`, the
+  `coredumpctl` stand-in, and the upload, download, picture and cookie tests were run on Linux.)
+
+Not changed: after a failed load WebKit reports "finished", and then the error page's own start,
+commit and finish. WebKitGTK does the same (`WebKitNavigationClient.cpp`), and `tabs.rs` counts
+on the error page's commit.
+
+## The workflow
+
+`.github/workflows/mac.yml` runs on each push that touches `src/`, `Cargo.toml` or
+`cloud/mac/`: build, unit tests, smoke test, window test, recipes and bench (2 to 3
+minutes). The checks (three jobs, 34 minutes together) run when the commit message has
+`[checks]`, or by hand; they fail on any failure not in `cloud/mac/known-failures.txt`, so
+fix7c and fix7d will fail them unless they have become faster. This port used about 160 runner minutes.
+
+**To finish:** fix the billing or raise the limit, then run the workflow by hand on `prod9`.
+
+## Commits
+
+`84c3b26` first version · `451d64c` per-tab memory, stand-ins for the checks · `cb1c8ee`
+form never sent again, scripts from memory, memory rule · `f794b17` start-up 15 s to 2 s ·
+`1972943` left-behind script calls fail at once · `f655f7a` window test · `350d832` boxes
+over a page, Command keys · `e8543f3` `pss_mb`, cookie and kill tests.
