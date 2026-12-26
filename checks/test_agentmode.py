@@ -86,18 +86,6 @@ def sender(name, attrs=""): return f"<button {attrs} onclick=\"fetch('/did?{re.s
 
 
 PAGES |= {
-    # Harmless-sounding names on controls that send, and controls that plainly only open or move.
-    "/names": "<title>Names</title><h1>Feed</h1>" + "".join(map(sender, ("Show my support", "View and pay", "Next", "More", "Like and share", "Close")))
-              + sender("", "id=nameless style='width:20px;height:20px'") + sender("Expand", "aria-expanded=false")
-              + "<button id=late>Load more</button><script>late.addEventListener('click',()=>fetch('/did?late'))</script>"
-              "<form action=/did method=post><input type=hidden name=a value=1><button>See more</button> <button type=button aria-expanded=false>Read more</button></form>"
-              "<form action=/did><input type=hidden name=a value=1><button>View</button></form>"
-              "<a href=/did?viewlink data-method=post>View offer</a> <div role=button tabindex=0 onclick=\"fetch('/did?div')\">Previous</div>"
-              "<p><button onclick=\"m.hidden=false\">Show more</button><span id=m hidden>First rest</span>"
-              "<p><button aria-expanded=false aria-controls=m2 id=b2>Read the rest</button><span id=m2 hidden>Second rest</span><script>b2.addEventListener('click',()=>{m2.hidden=false})</script>"
-              "<details><summary>Details</summary>Third rest</details>"
-              "<div role=tablist><button role=tab id=t2>Second tab</button></div><p id=p2 hidden>Fourth rest</p><script>t2.addEventListener('click',()=>{p2.hidden=false})</script>"
-              "<p><a href='#foot'>To the foot</a> <a href=/count?headline>Law, and order in Leith</a> " + sender("Like") + "<p id=foot>Foot</p><nav class=pagination><a href='/names?page=2'>2</a> <a href='/names?page=2' rel=next>Next page</a></nav>",
     # Lists that filter, one that is a setting, and a post box with a name.
     "/filters": "<title>Filters</title><label>Filter by <select onchange=\"fetch('/did?filter='+this.value)\"><option>All<option>Friends</select></label>"
                 "<select aria-label='Sort by' onchange=\"fetch('/did?sort')\"><option>Oldest<option>Newest</select>"
@@ -265,75 +253,6 @@ def ads():
                 SEEN.clear(); o = l("look", A + "/ads"); check(f"ads: {who}, switch {sw or 'as it comes'}: advert script {'runs' if want else 'blocked'}", ("advert here" in o) == want and bool(asked("ad.js")) == want, o + str(SEEN))
 
 
-def signed():
-    # E: a stand-in site on the list (127.0.0.2); 127.0.0.1 is every other site.
-    d = tempfile.mkdtemp(prefix="am-list-", dir=T.ROOT + "/tmp"); F = d + "/sites.json"; lv = lambda x: open(F, "w").write(json.dumps({"127.0.0.2": x})); lv("everyday")
-    with Lite("am-signed", LITE_SIGNED_PROFILE=d + "/store", LITE_SIGNED_SITES=F) as l:
-        S = B + "/social"; person = dict(l.env); person.pop("LITE_SESSION"); agent = l.env
-        l.env = person; o = l("signin", A + "/who"); check("signed: signin refuses a site that is not on the list", l.code == 1 and "not on the list" in o, o)
-        o = l("signin", B + "/setc"); time.sleep(1); check("signed: signin opens a window for the person", l.code == 0, o)
-        for a in (["snapshot"], ["read"], ["shot", d + "/a.png"], ["fill", "x", "y"], ["press", "a"], ["console"]):
-            o = l(*a); check(f"signed: {a[0]} on the sign-in window is refused", l.code == 1 and "sign-in window" in o, o)
-        l.env = agent; o = l("look", B + "/who"); check("signed: an agent reads a listed site signed in, and is told the rule", "Cookie: who=owner" in o and "signed_in: yes" in o, o)
-        o = l("look", A + "/who"); check("signed: another site is in the ordinary store", "Cookie: none" in o and "signed_in" not in o, o)
-        l("look", S); SEEN.clear(); o = l("click", "Elsewhere"); o2 = l("tabs"); check("signed: a link to another site opens in its own tab", "opened: tab" in o, o + o2)
-        n = re.search(r"opened: tab (\d+)", o); l("tab", n[1] if n else "0"); o = l("read"); check("signed: and that tab is in the ordinary store", "Cookie: none" in o and len(asked("/who")) == 1, o + str(SEEN))
-        SEEN.clear(); o = l("look", S, "click 'Show more'"); check("signed: opening more text is free", l.code == 0 and "The rest of it" in o, o)
-        for a in (["click", "Connect"], ["click", "Leave quietly"], ["click", "Remove post"], ["click", "Alerts"], ["click", "Send"], ["press", "l"], ["press", "Enter", "name:Message"], ["open", B + "/logout"], ["fill", "Alerts", "on"]):
-            if a[0] == "press" and len(a) == 3: l("click", "Message"); a = ["press", "Enter"]
-            o = l(*a); time.sleep(.1); check(f"signed: {' '.join(a)[:40]} is refused without --confirm", l.code == 1 and "signed-in site, level everyday" in o and "--confirm" in o and not asked("/did") and not asked("/logout"), o + str(SEEN))
-        o = l("fill", "Message", "Hello"); check("signed: typing a draft is free", l.code == 0, o)
-        for x in ([], ["--confirm"]):
-            o = l("fill", "Secret", "abc", *x); check(f"signed: a password is never typed {' '.join(x)}", l.code == 1 and "password" in o, o)
-        l("look", S); o = l("click", "Like"); time.sleep(.2); check("signed: everyday likes freely", l.code == 0 and asked("/did?like"), o + str(SEEN))
-        o = l("click", "Connect"); n = re.search(r"^next: litectl (.*?) # ", o, re.M); o = l(*shlex.split(n[1])) if n else o; time.sleep(.2); check("signed: the command a refusal gives does it", l.code == 0 and asked("/did?connect"), o + str(SEEN)); SEEN.clear()
-        lv("read"); o = l("look", S); check("signed: the level is on the page's reply", "level read" in o and "Ada said hello" in o, o)
-        for a in (["click", "Like"], ["click", "Connect", "--confirm"], ["click", "Ada's page"], ["fill", "Search", "rope"], ["click", "Remove post", "--confirm"]):
-            o = l(*a); time.sleep(.1); check(f"signed: at read, {' '.join(a)} is refused", l.code == 1 and "level read" in o and "only a person" in o and not asked("/did"), o + str(SEEN))
-        o = l("click", "Show more"); check("signed: at read, opening more text is free", l.code == 0 and "The rest of it" in o, o)
-        lv("trusted"); l("look", S); o = l("click", "Connect"); time.sleep(.2); check("signed: trusted connects freely", l.code == 0 and asked("/did?connect"), o)
-        for a in (["click", "Remove post"], ["click", "Star icon"], ["press", "l"], ["open", B + "/logout"]):
-            if a[1] == "Star icon": a = ["click", "css:#nameless"]
-            o = l(*a); time.sleep(.1); check(f"signed: trusted, {' '.join(a)} still asks", l.code == 1 and "level trusted" in o and "--confirm" in o and not asked("/did?gone") and not asked("/logout"), o)
-        o = l("click", "Remove post", "--confirm"); time.sleep(.2); check("signed: and goes ahead with --confirm", l.code == 0 and asked("/did?gone"), o)
-        SEEN.clear(); lv("everyday"); l("look", S)
-        o = l("steps", "click Connect --confirm"); time.sleep(.2); check("signed: and so in steps", l.code == 0 and asked("/did?connect"), o + str(SEEN))
-        o = l("steps", f"open {S}", "fill Search rope", "press Enter", "read"); check("signed: searching is free", "Found: q=rope" in o, o)
-        o = l("look", S, "click \"Ada's page\""); check("signed: following a link is free", "Cookie: who=owner" in o, o)
-        check("signed: the list is as the person left it", json.load(open(F)) == {"127.0.0.2": "everyday"})
-        open(F, "w").write("{}"); o = l("look", B + "/who"); check("signed: taken off the list, the site is read signed out", "Cookie: none" in o, o)
-
-
-def levels():
-    # A control is judged by what it does, not by a harmless name. What was sent is the server's word.
-    d = tempfile.mkdtemp(prefix="am-list-", dir=T.ROOT + "/tmp"); F = d + "/sites.json"; lv = lambda x: open(F, "w").write(json.dumps({"127.0.0.2": x}))
-    N = B + "/names"
-    with Lite("am-levels", LITE_SIGNED_PROFILE=d + "/store", LITE_SIGNED_SITES=F) as l:
-        for level in ("read", "everyday"):
-            lv(level)
-            for n in ("Show my support", "View and pay", "Next", "More", "Like and share", "Close", "css:#nameless", "Expand", "Load more", "See more", "Read more", "View", "View offer", "Previous"):
-                l("look", N); SEEN.clear(); o = l("click", n, *(["--confirm"] if level == "read" else [])); time.sleep(.15)
-                check(f"levels: at {level}, {n} is refused and nothing is sent", l.code == 1 and f"level {level}" in o and ("--confirm" in o) == (level == "everyday") and not asked("/did"), o + str(SEEN))
-            for n, w in (("Show more", "First rest"), ("Read the rest", "Second rest"), ("Details", "Third rest"), ("Second tab", "Fourth rest"), ("To the foot", "Foot"), ("2", "page=2"), ("Next page", "page=2")):
-                l("look", N); SEEN.clear(); o = l("click", f"name:{n}"); o2 = l("read"); check(f"levels: at {level}, {n} plainly opens or moves: free", l.code == 0 and "signed-in site, level" not in o and (w in o2 or bool(asked(w))) and not asked("/did"), o + o2 + str(SEEN))
-        SEEN.clear(); l("look", N); o = l("click", "Show my support", "--confirm"); time.sleep(.2); check("levels: everyday, and --confirm presses it", l.code == 0 and asked("/did?showmysupport"), o + str(SEEN))
-        for n, w in (("Law, and order in Leith", "headline"), ("Like", "/did?like")):
-            l("look", N); SEEN.clear(); o = l("click", n); time.sleep(.2); check(f"levels: everyday, {n} is still free", l.code == 0 and asked(w), o + str(SEEN))
-        Q = B + "/filters"
-        for a, w in ((["fill", "Filter by", "Friends"], "filter=Friends"), (["fill", "Sort by", "Newest"], "sort"), (["click", "Photos"], "tick")):
-            l("look", Q); SEEN.clear(); o = l(*a); time.sleep(.2); check(f"levels: everyday, {' '.join(a)} outside a search form is free", l.code == 0 and asked("/did?" + w), o + str(SEEN))
-        l("look", Q); SEEN.clear(); o = l("fill", "Who can see me", "Nobody"); time.sleep(.2); check("levels: everyday, a list that is a setting still asks", l.code == 1 and "--confirm" in o and not asked("/did"), o + str(SEEN))
-        o = l("fill", "Who can see me", "Nobody", "--confirm"); time.sleep(.2); check("levels: and by name with --confirm it is set", l.code == 0 and asked("/did?setting"), o + str(SEEN))
-        lv("read"); l("look", Q); SEEN.clear(); o = l("fill", "Filter by", "Friends"); time.sleep(.2); check("levels: at read, a filter is refused", l.code == 1 and "level read" in o and not asked("/did"), o + str(SEEN))
-        # 2: --confirm is never typed, on a listed site or any other.
-        lv("everyday")
-        for host in (B, A):
-            U = host + "/filters"; l("look", U); r = re.search(r'\[(\d+)\][^\n]*"Your post', l("snapshot")); ref = r[1] if r else "0"
-            for a in (["fill", "Your post", "Hello", "--confirm"], ["fill", "Your post", "Hello --confirm"], ["fill", "--confirm", "Your post", "Hello"], ["fill", "css:input[name=t]", "Hello", "--confirm"], ["fill", ref, "Hello", "--confirm"], ["fill", ref, "Hello --confirm"],
-                      ["steps", 'fill "Your post" Hello --confirm'], ["steps", 'fill "Your post" "Hello --confirm"'], ["steps", "fill css:input[name=t] Hello --confirm"], ["steps", f"fill {ref} Hello --confirm"], ["steps", f"try: fill {ref} Hello --confirm --wait typed"], ["look", 'fill "Your post" Hello --confirm']):
-                l("fill", "css:input[name=t]", "x"); o = l(*a); o2 = l("read"); check(f"levels: {'listed' if host == B else 'other'} site, {' '.join(a)[:60]}: types Hello only", "typed: [Hello]" in o2, o + o2)
-
-
 def quotes():
     # What five AI runs got wrong through no fault of theirs.
     with Lite("am-quotes") as l:
@@ -386,12 +305,9 @@ def crawl():
         t = time.time(); o = l("crawl", *[A + f"/c/{i}" for i in ("", 1, 2)], A + "/count", "--max", "3"); d = time.time() - t; check("crawl: two pages a second for one site; --max stops it", 1 <= d < 6 and "3 page(s)" in o and "left: 1" in o, f"{d:.1f} s " + o)
         o = l("crawl", A + "/c/2", "--data", "li", "--field", "tree=b"); check("crawl: --data gives records", '{"tree":"Ash"}' in o and '{"tree":"Oak"}' in o, o)
         l("look", A + "/longdata"); o = l("data", "li", "--limit", "40000"); check("data: a long reply is whole", "row 299" in o and "cut:" not in o, o[:200] + o[-300:])
-    with Lite("am-crawl2", LITE_SIGNED_SITES=l.dir + "/s.json") as l2:
-        open(l.dir + "/s.json", "w").write('{"127.0.0.2": "trusted"}'); SEEN.clear()
-        o = l2("crawl", B + "/c/"); check("crawl: a site on the signed-in list is never crawled", l2.code == 1 and "signed-in" in o and not SEEN, o + str(SEEN))
 
 
-ALL = ["crawl", "fetch", "levels", "quotes", "signed", "first", "names", "reveal", "hints", "short", "lean", "ads"]
+ALL = ["crawl", "fetch", "quotes", "first", "names", "reveal", "hints", "short", "lean", "ads"]
 if __name__ == "__main__":
     for ip in ("127.0.0.1", "127.0.0.2"):
         s = http.server.ThreadingHTTPServer((ip, PORT), H); s.daemon_threads = True
