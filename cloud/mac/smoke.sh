@@ -68,13 +68,14 @@ yes $? "download: the file arrived whole" "$(L downloads; ls -l $D/dl)"
 L look $U/shot >/dev/null; rm -f $D/shot.png; L shot $D/shot.png
 out=$(python3 cloud/mac/pngtest.py $D/shot.png 2>&1); yes $? "shot: the picture is the page ($out)" ""
 L look $U/set >/dev/null
-first=$(webkit | grep -vxF "${before:-none}"); L quit >/dev/null
+first=$(webkit | grep -vxF "${before:-none}"); echo "--- before quit"; ps -o pid,ppid,lstart,comm -p $(echo $first | tr ' ' ,) 2>&1 | cut -c1-200; L quit >/dev/null
 # After quit the first lite's WebKit processes must go too (10 s). What stays is named,
 # and is not counted against the kill test below.
 for _ in $(seq 20); do
   stale=""; for p in $first; do kill -0 "$p" 2>/dev/null && stale="$stale $p"; done
   [ -z "$stale" ] && break; sleep 0.5
 done
+echo "--- at quit: lite's list, then what ran"; grep -a "quit helpers" $LITE_RUNTIME_DIR/lite.log | tail -12; ps -o pid,lstart,comm -p $(echo $first | tr ' ' ,) 2>&1 | cut -c1-200
 [ -z "$stale" ]; yes $? "nothing of WebKit's is left 10 s after quit ($(echo $first | wc -w | tr -d ' ') were running)" "$(ps -o pid,ppid,lstart,command -p $(echo $stale | tr ' ' ,) 2>&1 | cut -c1-220)"
 out=$(L look $U/get)
 case "$out" in *"kept=yes"*) yes 0 "a cookie outlives quit" ;; *) yes 1 "a cookie outlives quit" "$out" ;; esac

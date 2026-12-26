@@ -2367,6 +2367,7 @@ pub fn end_webkit_helpers() {
         // SAFETY: the buffer is ours and its size is given.
         let k = unsafe { libc::proc_pidpath(p, path.as_mut_ptr().cast(), path.len() as u32) };
         let name = String::from_utf8_lossy(&path[..k.max(0) as usize]).to_string();
+        eprintln!("lite: quit helpers: {p} {}", name.rsplit('/').next().unwrap_or(""));
         if p <= 1 || !name.contains("com.apple.WebKit.") {
             continue;
         }
