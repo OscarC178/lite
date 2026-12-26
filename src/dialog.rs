@@ -87,7 +87,7 @@ fn describe(d: &ScriptDialog) -> String {
     s
 }
 
-const NEXT: &str = "litectl dialog accept (prompt: litectl dialog accept TEXT) or litectl dialog dismiss";
+const NEXT: &str = "litectl dialog dismiss # says no; to say yes: litectl dialog accept (and the words a prompt asks for)";
 
 impl App {
     /// Hook a new view's dialogs.
@@ -206,7 +206,7 @@ impl App {
     pub fn dialog_cmd(&self, target: Option<u32>, args: &[String], tx: mpsc::Sender<Value>) {
         // prod6: the request's tab (a session's own), not always the shown one.
         let Some(id) = target else {
-            let _ = tx.send(json!({"ok":false,"error":"no tab","next":"litectl open URL"}));
+            let _ = tx.send(json!({"ok":false,"error":"no tab","next":"litectl tabs # or open a page: litectl open ADDRESS"}));
             return;
         };
         let has = self.dialog_text(id);

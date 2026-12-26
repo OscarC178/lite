@@ -235,7 +235,7 @@ mod net {
         /// `fetch URL [--limit N] [--for WORDS]...`
         pub fn fetch_cmd(&self, args: &[String], tx: std::sync::mpsc::Sender<serde_json::Value>) {
             let no = |tx: &std::sync::mpsc::Sender<serde_json::Value>, why: &str| {
-                let _ = tx.send(json!({"ok":false,"error":format!("not taken from its HTML: {why}"),"next":"litectl look URL"}));
+                let _ = tx.send(json!({"ok":false,"error":format!("not taken from its HTML: {why}"),"next":"litectl help # look opens the page in a tab instead"}));
             };
             if args.first().map(|a| a == "--part").unwrap_or(false) {
                 let n = args.get(1).and_then(|n| n.parse::<usize>().ok()).unwrap_or(0);

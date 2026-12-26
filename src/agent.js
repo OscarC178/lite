@@ -1323,7 +1323,7 @@
     if (an) r.unsearched = an;
     if (i < hits.length) r.more = `${hits.length - i} more matches${fold && i >= nShown ? ' (hidden text)' : ''}: litectl find "${clean(q, 40)}" --from ${i + 1}`;
     // fix2 (gap A): ids, classes and attributes are not text; say where to look.
-    if (!hits.length) r.next = "not in the text? litectl query 'CSS selector' --attrs shows ids, classes, attributes";
+    if (!hits.length) r.next = "litectl snapshot --ids # not in the text; this lists controls with their ids";
     return r;
   };
 
@@ -1384,10 +1384,46 @@
     }
     return out;
   };
+  // Elements for a selector. `li:has-text("Oak") button` is not CSS, but agents write it: the
+  // part before it is narrowed to the elements that hold the words (case ignored; with
+  // nothing before it, the innermost ones). Throws, as querySelectorAll does, on a bad one.
+  const HASTEXT = /:(?:has-text|contains|text)\(\s*(?:"([^"]*)"|'([^']*)'|([^()"']*))\s*\)/i;
+  const qsa = (sel, root) => {
+    root = root || document;
+    const m = HASTEXT.exec(sel);
+    if (!m) return [...root.querySelectorAll(sel)];
+    const parts = splitCommas(sel);
+    let out = [];
+    if (parts.length > 1) for (const p of parts) out.push(...qsa(p, root));
+    else {
+      const pre = sel.slice(0, m.index), post = sel.slice(m.index + m[0].length), w = norm(m[1] ?? m[2] ?? m[3]).toLowerCase();
+      const bare = !pre.trim() || /[\s>+~]$/.test(pre);
+      const base = [...root.querySelectorAll(bare ? pre + '*' : pre)].filter((e) => norm(e.textContent).toLowerCase().includes(w));
+      const tail = post.match(/^[^\s>+~]*/)[0], rest = post.slice(tail.length);
+      const set = new Set(base);
+      if (bare) for (const e of base) for (let p = e.parentElement; p; p = p.parentElement) set.delete(p);
+      const got = [...set].filter((e) => !tail || e.matches('*' + tail));
+      if (!rest.trim()) out = got;
+      else if (/^\s*[+~]/.test(rest)) throw new SyntaxError('has-text before + or ~');
+      else for (const e of got) out.push(...qsa(':scope' + rest, e));
+    }
+    return [...new Set(out)].sort((a, b) => (a === b ? 0 : a.compareDocumentPosition(b) & 4 ? -1 : 1));
+  };
+  // The parts of a selector list: commas outside quotes and brackets.
+  const splitCommas = (sel) => {
+    const out = ['']; let q = '', d = 0;
+    for (const c of sel) {
+      if (q) { if (c === q) q = ''; } else if (c === '"' || c === "'") q = c;
+      else if (c === '(' || c === '[') d++; else if (c === ')' || c === ']') d--;
+      else if (c === ',' && !d) { out.push(''); continue; }
+      out[out.length - 1] += c;
+    }
+    return out;
+  };
   lite.query = (sel, attrs) => {
     let list;
-    try { list = document.querySelectorAll(String(sel)); } catch (_) {
-      return { ok: false, error: 'not a valid CSS selector; nothing was searched', next: "examples: litectl query 'input#entries' | '.star-rating.Five' | 'a[href*=\"2027\"]' | 'li:nth-child(37)'" };
+    try { list = qsa(String(sel)); } catch (_) {
+      return { ok: false, error: 'not a valid CSS selector; nothing was searched', next: "litectl query 'li:nth-child(3) a' # an example of the form; also a[href*=\"2027\"], input#entries" };
     }
     // Web test 12: when the page itself has no match, open shadow roots are searched
     // (as `click css:` does), so `fill css:#fname` reaches a field in one.
@@ -1452,6 +1488,7 @@
   };
   // Pictures in view that are still on their way.
   lite.picturesDue = () => realPics().filter((i) => { const r = i.getBoundingClientRect(); return !i.complete && r.bottom > 0 && r.top < innerHeight; }).length + (document.fonts && document.fonts.status === 'loading' ? 1 : 0);
+  lite.picsOut = () => realPics().filter((i) => !i.complete).length;
   const picLine = (i) => `[${refOf(i)}] "${clean(i.alt || i.title || '', 100)}" ${picSrc(i).slice(0, 200)}`;
   lite.pictures = () => realPics().slice(0, 1000).map(picLine);
   lite.pictureUrl = (n) => { const e = byRef(n), i = e && (e.tagName === 'IMG' ? e : e.querySelector('img')); return i ? picSrc(i) : ''; };
@@ -1459,9 +1496,10 @@
   // data ROW NAME=SELECTOR[@ATTR]...: one record for each element ROW matches, as JSON.
   // An empty selector is the row itself; @href and @src give the full address. The page is
   // only read; password values are never given. A part that is not there is null.
+  // With no NAME=SELECTOR: every field it can find, named by column heading, class or tag.
   lite.data = (row, spec) => {
     let rows;
-    try { rows = [...document.querySelectorAll(row)]; for (const [, s] of spec) if (s) document.querySelector(s); } catch (_) {
+    try { rows = qsa(row); for (const [, s] of spec) if (s) qsa(s, document.createElement('i')); } catch (_) {
       return { ok: false, error: 'not a valid CSS selector; nothing was read', next: "litectl data 'li.item' name=h3 price=.price link='a@href'" };
     }
     const one = (e, a) => {
@@ -1472,7 +1510,49 @@
       if (e.tagName === 'SELECT') return clean(e.selectedOptions[0] ? e.selectedOptions[0].text : '', 200);
       return clean(uncut(norm(e.innerText || e.textContent), e), 500);
     };
-    const out = rows.slice(0, 1000).map((r) => JSON.stringify(Object.fromEntries(spec.map(([n, s, a]) => [n, one(s ? r.querySelector(s) : r, a)]))));
+    const key = (t) => norm(t).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '_').replace(/^_+|_+$/g, '').slice(0, 30);
+    const nameFor = (e, from) => {
+      const c = [...e.classList].find((x) => /^[a-z][\w-]*$/i.test(x));
+      return c ? c.slice(0, 30) : from ? from : { A: 'link', IMG: 'image', H1: 'title', H2: 'title', H3: 'title', H4: 'title', H5: 'title', H6: 'title' }[e.tagName] || key(e.name || '') || e.tagName.toLowerCase();
+    };
+    const auto = (r) => {
+      const o = {};
+      let n = 0;
+      const put = (k, v) => {
+        if (v == null || v === '' || n >= 30) return;
+        let x = k || 'text';
+        for (let i = 2; Object.hasOwn(o, x); i++) x = `${k}_${i}`;
+        o[x] = v; n++;
+      };
+      const seen = (e) => !e.checkVisibility || e.checkVisibility({ visibilityProperty: true });
+      const own = (e) => norm([...e.childNodes].filter((c) => c.nodeType === 3).map((c) => c.nodeValue).join(' '));
+      const visit = (e, name, top, from) => {
+        if (/^(SCRIPT|STYLE|TEMPLATE|NOSCRIPT|SVG|BR|HR)$/i.test(e.tagName) || !seen(e)) return;
+        const k = name || nameFor(e, from);
+        if (/^(INPUT|SELECT|TEXTAREA)$/.test(e.tagName)) return put(key(nameOf(e)) || k, one(e));
+        if (e.tagName === 'IMG') { put(k, clean(e.alt || '', 200)); return put(k + '_src', one(e, 'src')); }
+        const words = own(e), kids = [...e.children];
+        if (top && words) put('text', clean(words, 500));
+        if (!top && (words || !kids.length)) {
+          put(k, one(e));
+          const a = e.tagName === 'A' ? e : e.querySelector('a[href]');
+          if (a && a.href && norm(e.textContent)) put(k + '_href', one(a, 'href'));
+          return;
+        }
+        const h = e.tagName === 'A' && e.getAttribute('href') && norm(e.textContent) ? one(e, 'href') : null;
+        const pass = !top && kids.length === 1;
+        for (const c of kids) visit(c, pass ? name : '', false, pass && (e.classList.length || /^H[1-6]$/.test(e.tagName)) ? k : '');
+        if (h) put(k + '_href', h);
+      };
+      // The cells of a table row are named by the headings above them.
+      const t = r.tagName === 'TR' && r.closest('table'), hr = t && [...t.rows].find((x) => x !== r && x.cells.length === r.cells.length && [...x.cells].every((c) => c.tagName === 'TH'));
+      if (hr) [...r.cells].forEach((c, i) => visit(c, key(hr.cells[i].innerText || '') || 'column_' + (i + 1), false));
+      else visit(r, '', true);
+      return n ? o : { text: one(r) };
+    };
+    // A row of headings is no record.
+    if (!spec.length) { const b = rows.filter((r) => !(r.tagName === 'TR' && r.cells.length && [...r.cells].every((c) => c.tagName === 'TH'))); if (b.length) rows = b; }
+    const out = rows.slice(0, 1000).map((r) => JSON.stringify(spec.length ? Object.fromEntries(spec.map(([n, s, a]) => [n, one(s ? qsa(s, r)[0] : r, a)])) : auto(r)));
     return { ok: true, doc: lite.doc, url: location.href, count: rows.length, lines: out };
   };
 
@@ -1484,8 +1564,8 @@
     if (bad) return bad;
     let el = byRef(n);
     if (el && el.tagName === 'LABEL' && el.control) el = el.control;
-    if (!el || el.tagName !== 'INPUT' || el.type !== 'file') return { ok: false, error: `[${n}] is not a file field`, next: 'litectl find "file" or litectl snapshot' };
-    if (el.disabled) return { ok: false, error: `[${n}] is disabled; nothing was done`, next: 'litectl snapshot (a field to fill or a box to tick first?)' };
+    if (!el || el.tagName !== 'INPUT' || el.type !== 'file') return { ok: false, error: `[${n}] is not a file field`, next: 'litectl snapshot # file fields are listed as such' };
+    if (el.disabled) return { ok: false, error: `[${n}] is disabled; nothing was done`, next: 'litectl snapshot # is there a field to fill or a box to tick first?' };
     const bin = atob(b64);
     const u8 = new Uint8Array(bin.length);
     for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
@@ -1518,7 +1598,7 @@
     let el = null;
     if (/^css:/i.test(to)) {
       let list = [];
-      try { list = document.querySelectorAll(to.slice(4).trim()); } catch (e) { return { why: 'the target is not a valid CSS selector' }; }
+      try { list = qsa(to.slice(4).trim()); } catch (e) { return { why: 'the target is not a valid CSS selector' }; }
       for (const e of list) if (shown(e)) { el = e; break; }
       if (!el) return { why: 'no shown element matches the target selector' };
     } else if (/^\d+$/.test(to)) {
@@ -1690,6 +1770,9 @@
       given: `${Math.min(M.given, M.total)} of ${M.total} characters (${M.mode})`,
       given_upto: Math.min(upto, M.total), total: M.total,
       text: M.out.slice(from, end), size: M.out.length, next: end < M.out.length ? end : 0 };
+    // A lean page with pictures still to come is not whole: text may wait for one of them.
+    const po = pics && /^whole page/.test(M.mode) ? lite.picsOut() : 0;
+    if (po) r.given = r.given.replace('(whole page', `(all but ${po} picture${po > 1 ? 's' : ''} and any text that waits for ${po > 1 ? 'them' : 'it'}: --pictures`);
     if (M.counts.length === 1 || M.stopped) r.matches_for = M.counts.join(', ');
     if (M.stopped) r.stopped = M.stopped;
     if (!from && !F) { const pb = pbHint(); if (pb) r.playbook = pb; }
@@ -2006,7 +2089,7 @@
       const hs = [];
       I.blocks.forEach((b, j) => { if (b.h) hs.push([b.text.toLowerCase(), j]); });
       const pick = hs.find(([t]) => t === w) || hs.find(([t]) => t.startsWith(w)) || hs.find(([t]) => t.includes(w));
-      if (!pick) return { ok: false, error: 'no heading on this page has that name', next: `litectl find "${pq(name, 60)}" (or litectl outline: the headings)` };
+      if (!pick) return { ok: false, error: 'no heading on this page has that name', next: `litectl find ${plain(name) ? `"${name}"` : shq(name)} # or litectl outline: the headings` };
       i = pick[1];
     } else {
       const bad = check(n, doc, false);
@@ -2019,10 +2102,10 @@
       i = I.blocks.findIndex((b) => b.el === el);
       if (i < 0) i = I.blocks.findIndex((b) => b.el && el.contains(b.el));
       if (i < 0) i = I.blocks.findIndex((b) => b.el && b.el.contains(el));
-      if (i < 0) return { ok: false, error: `[${n}] holds no text`, next: `litectl outline, then litectl read --section REF or NAME (a heading)` };
+      if (i < 0) return { ok: false, error: `[${n}] holds no text`, next: 'litectl outline # then litectl read --section with one of its headings' };
       if (!I.blocks[i].h) {
         const sec = sectionOf(I, i);
-        if (!sec) return { ok: false, error: `[${n}] is not under any heading`, next: `litectl read ${n} (its own text) or litectl read --all` };
+        if (!sec) return { ok: false, error: `[${n}] is not under any heading`, next: `litectl read ${n} # its own text; the whole page: litectl read --all` };
         i = I.blocks.indexOf(sec);
         note = `[${n}] is not a heading; this is the section it is in`;
       }
@@ -2153,14 +2236,14 @@
     // how to reach it by name instead.
     if (!el) {
       if (P3 && act === true && /^\d+$/.test(String(n)) && nameHits3(String(n)).hits.length)
-        return { ok: false, error: `no [${n}] on this page; nothing was done (a bare number is a ref)`, next: `litectl click name:${n} (the control named ${n}), or litectl snapshot` };
+        return { ok: false, error: `no [${n}] on this page; nothing was done (a bare number is a ref)`, next: `litectl click name:${n} # the control named ${n}` };
       return { ok: false, error: `no [${n}] on this page`, next: 'litectl snapshot' };
     }
     if (!el.isConnected) return { ok: false, error: `[${n}] is stale: the page removed or re-drew it`, next: 'litectl snapshot' };
     if (!act) return null;
     if (P4 && act === true && listed.has(n) && listed.get(n) !== listKey(el)) {
       return { ok: false, error: `[${n}] is stale: it was "${pq(listed.get(n), 40)}" when listed and is now "${pq(listKey(el), 40)}"; nothing was done`,
-        next: `litectl snapshot (or litectl click 'name:...' by its new name)` };
+        next: 'litectl snapshot # or click it by its new name' };
     }
     // prod4 (fault E): what was typed (`3`, `[3]`) is also the exact name of another
     // shown control: refuse and give both ways.
@@ -2176,7 +2259,7 @@
       if (other.length) {
         const nm = clean(unhide(nameOf(other[0].el)), 40);
         return { ok: false, error: `"${clean(typed, 20)}" is both ref [${n}] (${clean(lineOf(el).replace(/^\[\d+\] /, ''), 60)}) and the name of ${other[0].line}; nothing was done`,
-          next: `litectl click ref:${n} (the ref) or litectl click name:NAME (the control named so, see below)`, candidates: [lineOf(el), ...other.slice(0, 3).map((x) => x.line)] };
+          next: `litectl click ref:${n} # for the ref; for the control with that name: litectl click name:${clean(typed, 20)}`, candidates: [lineOf(el), ...other.slice(0, 3).map((x) => x.line)] };
       }
     }
     if (!shown(el)) {
@@ -2184,10 +2267,10 @@
       // the agent does not go round snapshot -> hidden -> snapshot.
       const chain = FIX6 ? openChain(el) : [];
       if (chain.length) return { ok: false, error: `[${n}] is hidden: it sits in a closed menu or part`,
-        next: 'open it first: ' + chain.map((o) => `litectl click ${refOf(o)}`).join(', then ') + `, then litectl click ${n}` };
-      return { ok: false, error: `[${n}] is hidden`, next: 'litectl snapshot (it may sit in a closed menu or tab)' };
+        next: `litectl steps ${chain.map((o) => `'click ${refOf(o)}'`).join(' ')} 'click ${n}' # opens it first` };
+      return { ok: false, error: `[${n}] is hidden`, next: 'litectl snapshot # it may sit in a closed menu or tab' };
     }
-    if (el.disabled || el.getAttribute('aria-disabled') === 'true') return { ok: false, error: `[${n}] is disabled; nothing was done`, next: 'litectl snapshot (a field to fill or a box to tick first?)' };
+    if (el.disabled || el.getAttribute('aria-disabled') === 'true') return { ok: false, error: `[${n}] is disabled; nothing was done`, next: 'litectl snapshot # is there a field to fill or a box to tick first?' };
     return null;
   }
 
@@ -2239,7 +2322,7 @@
     if (!hit) return { ok: false, error: `[${n}] is off screen and could not be scrolled into view`, next: 'litectl snapshot' };
     // The cover's text is page text: it goes in covered_by (shown below the marker).
     return { ok: false, error: `[${n}] is covered by another element (see covered_by)`, covered_by: describe(hit),
-      next: 'close or answer that first (its ref, or litectl press Escape), then litectl snapshot (litectl playbook covered)' };
+      next: 'litectl press Escape # or close what covers it by its own button; more: litectl playbook covered' };
   };
 
   // Mouse-like event sequence at (x, y). These are untrusted DOM events (isTrusted is
@@ -2360,7 +2443,7 @@
     if (k === '' && spec.endsWith('+')) k = '+';
     const mods = new Set(parts.map((m) => m.toLowerCase()));
     let [key, code, kc] = KEYS[k] || (k.length === 1 ? [k, /[a-z]/i.test(k) ? 'Key' + k.toUpperCase() : /\d/.test(k) ? 'Digit' + k : '', k.toUpperCase().charCodeAt(0)] : [null]);
-    if (!key) return { ok: false, error: `unknown key ${k}`, next: 'keys: Enter Tab Escape Backspace Delete Space Arrow* PageUp PageDown Home End Insert F1-F12, one character, Control+a (a right-click: litectl click TARGET --right)' };
+    if (!key) return { ok: false, error: `unknown key ${k}`, next: 'litectl press Tab # keys: Enter Tab Escape Backspace Delete Space ArrowDown PageUp PageDown Home End Insert F1-F12, one character, Control+a; a right-click is click NAME --right' };
     const o = { key, code, keyCode: kc, which: kc, bubbles: true, cancelable: true, composed: true,
       ctrlKey: mods.has('control') || mods.has('ctrl'), shiftKey: mods.has('shift'), altKey: mods.has('alt'), metaKey: mods.has('meta') };
     const plain = !o.ctrlKey && !o.altKey && !o.metaKey;
@@ -2788,28 +2871,49 @@
     }
     return null;
   };
-  // A field asked for by name or selector that the page has but does not show: its line,
-  // and the shown control that brings it out (openChain, else the nearest shown button or
-  // link before it, going outwards, whose name shares a word with the field's or that says
-  // it opens something). null when there is no such field.
+  // A field asked for by name or selector that the page has but does not show: its line, and
+  // the shown controls that may bring it out: the one that opens the closed part it is in
+  // (openChain), else, going outwards, the buttons or links whose name shares a word with the
+  // field's, or that say they open something. A button that sends a form is never one.
+  // `risky`: its name says it may send or change something. null when there is no such field.
   lite.hiddenField = (q) => {
     const css = /^css:/i.test(q) ? q.slice(4).trim() : null;
     let list = [];
-    try { list = css ? [...document.querySelectorAll(css)] : [...document.querySelectorAll('input:not([type=hidden]),textarea,select,[contenteditable=true],[role=textbox],[role=searchbox],[role=combobox]')]; } catch (e) { return null; }
+    try { list = css ? qsa(css) : [...document.querySelectorAll('input:not([type=hidden]),textarea,select,[contenteditable=true],[role=textbox],[role=searchbox],[role=combobox]')]; } catch (e) { return null; }
     const label = (e) => clean(nameOf(e) || e.placeholder || e.title || e.name || '', 60);
     const holds = (t, w) => (' ' + nameWords(t).join(' ') + ' ').includes(' ' + nameWords(w).join(' ') + ' ');
     list = list.filter((e) => !shown(e) && (css || (nameWords(q).length && holds(label(e), q))));
+    const opens = (o) => o.hasAttribute('aria-expanded') || o.hasAttribute('aria-haspopup');
+    const sendsForm = (o) => o.form && o.type === 'submit' && !opens(o) && !o.hasAttribute('aria-controls');
     for (const f of list.slice(0, 5)) {
       const words = new Set(nameWords(label(f)).filter((w) => w.length > 2));
-      let op = openChain(f).find((o) => shown(o));
-      for (let h = f.parentElement, d = 0; !op && h && h !== document.body && d < 8; h = h.parentElement, d++) {
-        const near = [...h.querySelectorAll('button,a[href],summary,[role=button],[aria-expanded]')].slice(0, 60).filter((o) => shown(o) && !o.disabled);
-        op = near.find((o) => nameWords(nameOf(o) || '').some((w) => words.has(w))) || near.find((o) => o.hasAttribute('aria-expanded') || o.hasAttribute('aria-haspopup'));
+      // Tied to the closed part itself (a <summary>, or an id it names): that is the one.
+      const ids = new Set();
+      for (let h = f.parentElement; h; h = h.parentElement) if (h.id) ids.add(h.id);
+      const chain = openChain(f).filter((o) => shown(o) && !o.disabled && !sendsForm(o));
+      let ops = chain.filter((o) => o.tagName === 'SUMMARY' || [...o.attributes].some((a) => /^(aria-controls|href|data-.*)$/.test(a.name) && a.value.replace(/^#/, '').split(/\s+/).some((x) => ids.has(x)))).slice(0, 1);
+      for (let h = f.parentElement, d = 0; !ops.length && h && h !== document.body && d < 8; h = h.parentElement, d++) {
+        let near = [...h.querySelectorAll('button,a[href],summary,[role=button],[aria-expanded]')].slice(0, 60).filter((o) => shown(o) && !o.disabled && !sendsForm(o));
+        near = near.filter((o) => !near.some((p) => p !== o && p.contains(o)));
+        ops = near.filter((o) => nameWords(nameOf(o) || '').some((w) => words.has(w)));
+        if (!ops.length) ops = near.filter(opens);
       }
-      if (op) return { ok: true, field: `${safeRole(f)} "${label(f)}"`, open: refOf(op), opener: `${safeRole(op)} "${clean(nameOf(op), 40)}"`, name: clean(nameOf(op), 40) };
+      // Nothing says so in words: the only button beside the closed part.
+      if (!ops.length && chain.length) ops = [...chain[0].parentElement.children].filter((o) => o.matches('button,[role=button],summary') && shown(o));
+      if (!ops.length) continue;
+      if (ops.length > 1 && sameDeed(ops.map((o) => ({ ref: refOf(o) })))) ops = ops.slice(0, 1);
+      const nm = clean(nameOf(ops[0]) || '', 40);
+      return { ok: true, field: `${safeRole(f)} "${label(f)}"`, open: refOf(ops[0]), openers: ops.slice(0, 8).map(lineOf),
+        name: sayable(nm), risky: RISKY.test(norm(nm).toLowerCase()) };
     }
     return list.length ? { ok: true, field: `${safeRole(list[0])} "${label(list[0])}"` } : null;
   };
+  // A `next:` line is run in a shell: page text goes on it only when it is plain words (no
+  // $, `, quotes or backslash), and the agent's own words go in single quotes.
+  const plain = (t) => /^[\p{L}\p{N}][\p{L}\p{N} .,:()'\u2019-]*$/u.test(t);
+  const shq = (t) => `'${clean(t, 200).replace(/'/g, '"')}'`;
+  // A control's name that may stand on a `next:` line: plain words, and this one control's.
+  const sayable = (nm) => (nm.length <= 40 && plain(nm) && !/^\d+$/.test(nm) && nameHits(nm).hits.length === 1 ? nm : '');
   // fix2 (gap C): how alike two names are, 0..1: the better of letter-pair overlap
   // (typos, run-together words) and the share of the asked words found in the name.
   const nameWords = (s) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim().split(' ').filter(Boolean);
@@ -2998,6 +3102,13 @@
     // `until` in steps it is a loop on the page: 'until text "You got": click css:...'.
     // Evals 3: `hover Export` where Export is plain text that opens a menu (no control has
     // that name): the one shown element whose own words are exactly that.
+    // A control copied as it is listed (`click link "Search"`): the one with that name and role.
+    const rn = kind === 'click' && !n && arg && /^(link|button|tab|menuitem|checkbox|radio|switch|option|textbox|searchbox|combobox|select|summary) +"?(.+?)"?$/.exec(arg);
+    if (rn && !nameHits(arg).hits.length) {
+      const h = nameHits(rn[2]).hits.filter((x) => { const e = byRef(x.ref); return e && safeRole(e).split(':')[0] === rn[1]; });
+      if (h.length === 1) { n = h[0].ref; doc = null; byName = true; }
+      else if (h.length > 1) arg = rn[2];
+    }
     if (kind === 'click' && !n && arg && !/^css:/i.test(arg) && !lite.dragTo) {
       let nh = null;
       try { nh = nameHits(arg); } catch (e) { nh = null; }
@@ -3030,7 +3141,7 @@
         // say so and list them, where the reply said only that no control has the name.
         else if (m.length > 1 && !(nh.near && nh.near.length) && !(nh.hidden && nh.hidden.length)) {
           return { ok: false, holds: true, error: `${m.length >= 9 ? 'many' : m.length} shown elements have exactly those words and none is a listed control; nothing was done`,
-            next: 'litectl click REF (one of the refs below; the first is the first on the page)',
+            next: `litectl click ${refOf(m[0])} # the first on the page; the others are below`,
             candidates: m.slice(0, 8).map((e) => `[${refOf(e)}] ${safeRole(e)} "${clean(norm(e.textContent), 60)}"`) };
         }
       }
@@ -3038,7 +3149,7 @@
     if (kind === 'click' && !n && arg && /^css:/i.test(arg)) {
       const sel = arg.slice(4).trim();
       let list;
-      try { list = document.querySelectorAll(sel); } catch (_) {
+      try { list = qsa(sel); } catch (_) {
         return { ok: false, error: 'not a valid CSS selector; nothing was clicked', next: "litectl click 'css:li.option:not(.done) button'" };
       }
       // Web test 3: a selector does not reach into shadow roots; when the page itself has
@@ -3062,8 +3173,13 @@
           whyNot = f.disabled ? '; the first is disabled' : cs.display === 'none' ? '; the first has display: none' : cs.visibility === 'hidden' ? '; the first has visibility: hidden'
             : (+cs.opacity === 0 || !f.checkVisibility({ opacityProperty: true })) ? '; the first is invisible (opacity 0) but takes a click at its place: litectl click css:SELECTOR-OF-WHAT-HOLDS-IT --at X,Y' : '';
         } catch (e) { /* no reason given */ }
+        // `li:has-text("Oak") button` on a page whose rows are not li: say what they are.
+        const ht = HASTEXT.exec(sel);
+        let row = '';
+        if (ht && !list.length) try { const e = qsa(ht[0])[0], b = e && (e.closest('tr,li,article,[role=row],[role=listitem]') || e.parentElement); if (b) row = b.tagName.toLowerCase(); } catch (e) { /* none */ }
+        if (row) return { ok: false, error: `no shown element matches ${clean(sel, 80)}: those words are in a <${row}>, not that; nothing was clicked`, next: `litectl query ${shq(row + ht[0] + ' button')}` };
         return { ok: false, error: `no shown element matches ${clean(sel, 80)} (${list.length} on the page, none shown and enabled${whyNot}); nothing was clicked`,
-          next: `litectl query '${clean(sel, 80)}'` };
+          next: `litectl query ${shq(sel)}` };
       }
       n = refOf(first); doc = null; byName = true;
       asked = `(first of ${k} shown for ${clean(sel, 60)})`;
@@ -3071,23 +3187,23 @@
       const { hits, near, hidden, loose, holds, risky, how, clash } = nameHits(arg);
       if (P4 && clash) {
         return { ok: false, holds: true, error: `the control that matches "${clean(arg, 40)}" is not clear: ${clash.why}; nothing was done`,
-          next: 'litectl click REF (one of the refs below) if you are sure', candidates: [clash.line, ...clash.others] };
+          next: `litectl click ${/\d+/.exec(clash.line)[0]} # only if you are sure; the others are below`, candidates: [clash.line, ...clash.others] };
       }
       if (P3 && risky) {
         return { ok: false, holds: true, error: `the only control starting with "${clean(arg, 40)}" is not an exact match and its name also says "${risky.word}"; nothing was done`,
-          next: 'litectl click REF (the ref below) if that is really the one, or the exact name', candidates: [risky.line] };
+          next: `litectl click ${/\d+/.exec(risky.line)[0]} # only if that is really the one`, candidates: [risky.line] };
       }
       // prod3 (fault C3): lite asked the frames first; the name is in a frame too.
       if (P3 && hits.length && Array.isArray(fh) && fh.length) {
         return { ok: false, holds: true, error: `${hits.length + fh.length} controls have that name (${hits.length} on the page, ${fh.length} in frames); nothing was done`,
-          next: 'litectl click REF (one of the refs below)', candidates: hits.slice(0, 4).map((x) => x.line).concat(fh.slice(0, 4)) };
+          next: `litectl click ${hits[0].ref} # or another of the refs below`, candidates: hits.slice(0, 4).map((x) => x.line).concat(fh.slice(0, 4)) };
       }
       const one = hits.length > 1 ? sameDeed(hits) : null;
       if (hits.length !== 1 && !one) {
         // fix2 (gap C): `hidden:` lines name controls in a closed menu and what opens it.
         // r9u fix5: `holds` = a shown control holds the words, so litectl replies at once.
         return { ok: false, holds: holds || undefined, error: hits.length ? `${hits.length} controls ${loose ? 'match that name (symbols and case ignored)' : 'have that name'}; nothing was done` : 'no shown control has exactly that name; nothing was done',
-          next: near.length ? 'litectl click REF (one of the refs below)' : hidden.length ? 'open the menu named below first (click its ref), then click the name' : 'litectl snapshot or litectl find TEXT',
+          next: near.length && near[0].ref ? `litectl click ${near[0].ref} # or another of the refs below` : hidden.length ? 'litectl snapshot # open the menu named below first (click its ref), then click the name' : 'litectl snapshot',
           candidates: near.slice(0, 8).map((x) => x.line).concat(hidden) };
       }
       n = one ? one.ref : hits[0].ref; doc = null; byName = true;
@@ -3126,7 +3242,7 @@
         const [x, y] = lite.at;
         const r0 = el.getBoundingClientRect();
         if (!(x >= r0.left && x <= r0.right && y >= r0.top && y <= r0.bottom)) {
-          return { ok: false, error: `--at ${x},${y} is not inside [${n}]: its box in the window is ${Math.round(r0.left)},${Math.round(r0.top)} to ${Math.round(r0.right)},${Math.round(r0.bottom)}; nothing was done`, next: 'litectl shot /full/path/page.png, and give a point of that picture' };
+          return { ok: false, error: `--at ${x},${y} is not inside [${n}]: its box in the window is ${Math.round(r0.left)},${Math.round(r0.top)} to ${Math.round(r0.right)},${Math.round(r0.bottom)}; nothing was done`, next: 'litectl shot /tmp/page.png, and give a point of that picture' };
         }
         const h = (el.getRootNode().elementFromPoint ? el.getRootNode() : document).elementFromPoint(x, y);
         if (!h || !(h === el || el.contains(h))) return { ok: false, error: `that point of [${n}] is covered by something else; nothing was done`, next: 'litectl snapshot' };
@@ -3181,7 +3297,7 @@
         if (TRK) removeEventListener('submit', onSubmit);
         before = null;
         return { ok: false, error: `[${n}] works by a page script, and this page's scripts are not running (mode noscripts, or the page blocks them); nothing was clicked`,
-          next: 'litectl mode full (then try again)' };
+          next: 'litectl mode full # then try again' };
       }
     }
     if (kind === 'click' && lite.right) {
@@ -3197,7 +3313,7 @@
       r.did = `right-clicked ${safeRole(el)} "${pq(unhide(nameOf(el) || el.innerText || ''), 40)}" [${n}]` + (open ? " (the page did not stop the browser's own menu, which lite does not show; what the page itself did, if anything, is below)" : '');
     } else if (kind === 'click' && lite.dragTo) {
       const d = dragDest(String(lite.dragTo));
-      if (!d.el) { before = null; if (TRK) removeEventListener('submit', onSubmit); return { ok: false, error: `drag: ${d.why}; nothing was moved`, next: 'litectl drag css:#source css:#target (litectl query finds ids)' }; }
+      if (!d.el) { before = null; if (TRK) removeEventListener('submit', onSubmit); return { ok: false, error: `drag: ${d.why}; nothing was moved`, next: 'litectl drag css:#source css:#target # with your own; litectl snapshot --ids lists ids' }; }
       r.did = `dragged ${safeRole(el)} "${pq(unhide(nameOf(el) || el.innerText || ''), 40)}" [${n}] onto ${d.what}`;
       // Web test 4: a move with no words in it showed as "no visible change". Where the
       // element sits before and after is compared (its holder, its place in it, its box).
@@ -3313,7 +3429,7 @@
       } else if (t === 'INPUT' && el.type === 'range') {
         // Evals 3: a slider takes a number: set, then tell the page as a drag would.
         const v = parseFloat(String(arg));
-        if (!isFinite(v)) { before = null; return { ok: false, error: `[${n}] is a slider: it takes a number`, next: `litectl fill ${n} ${el.min || 0}` }; }
+        if (!isFinite(v)) { before = null; return { ok: false, error: `[${n}] is a slider: it takes a number`, next: `litectl fill ${n} ${parseFloat(el.min) || 0}` }; }
         Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, String(v));
         el.dispatchEvent(new Event('input', { bubbles: true }));
         el.dispatchEvent(new Event('change', { bubbles: true }));
@@ -3332,7 +3448,7 @@
           if (part.length > 1 && (window.__liteOpts || {}).prod6 !== false) {
             before = null;
             return { ok: false, error: `the text asked for fits ${part.length} options of [${n}] (listed below); nothing was chosen`,
-              next: `litectl fill ${n} "THE WHOLE OPTION TEXT"`, candidates: part.slice(0, 8).map((x) => clean(x.text, 60)) };
+              next: (plain(clean(part[0].text, 200)) ? `litectl fill ${n} "${clean(part[0].text, 200)}" # or another option below, its whole text` : `litectl query 'option' # fill takes the whole text of one of the options below`), candidates: part.slice(0, 8).map((x) => clean(x.text, 60)) };
           }
           o = part[0];
         }
@@ -3430,7 +3546,7 @@
           while (tr && tr !== document.body) { const q = tr.getBoundingClientRect(); if ((vert ? q.height : q.width) >= 3 * Math.max(vert ? hb.height : hb.width, 8)) break; tr = tr.parentElement; }
           if (!tr || tr === document.body || !isFinite(lo) || !isFinite(hi) || hi <= lo) {
             before = null;
-            return { ok: false, error: `slider [${n}] stands at ${now()} and did not move by arrow keys`, next: `litectl press ArrowRight ${n} (then read its value), or litectl click ${n} --at X,Y on its track` };
+            return { ok: false, error: `slider [${n}] stands at ${now()} and did not move by arrow keys`, next: `litectl press ArrowRight ${n} # then read its value; or click a point on its track: click ${n} --at X,Y` };
           }
           const q = tr.getBoundingClientRect(), f = Math.min(1, Math.max(0, (want - lo) / (hi - lo)));
           const x = vert ? q.left + q.width / 2 : q.left + f * q.width, y = vert ? q.bottom - f * q.height : hb.top + hb.height / 2;

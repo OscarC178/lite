@@ -304,7 +304,7 @@ impl App {
             };
             match got {
                 Got::Fail(e) => send(json!({"ok":false,"error":e})),
-                Got::Many(t) => send(json!({"ok":false,"untrusted":true,"error":"more than one login item matches; name one","items":t,"next":"litectl login ITEM"})),
+                Got::Many(t) => send(json!({"ok":false,"untrusted":true,"error":"more than one login item matches; name one","items":t,"next":"litectl help # give login the whole name of one of the items below"})),
                 Got::Creds { title, user, pass } => {
                     // Same tab, same address as when asked.
                     let now = a.view_of(id).and_then(|v| v.uri()).map(|s| s.to_string()).unwrap_or_default();

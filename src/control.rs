@@ -383,7 +383,7 @@ fn serve(s: UnixStream, inbox: Inbox) {
                     // answer (an internal error it caught); say so at once.
                     Err(mpsc::RecvTimeoutError::Disconnected) => serde_json::json!({"ok":false,
                         "error":"internal: lite hit an internal error while running this command and dropped it; the browser is still running",
-                        "next":"litectl log (names the error); try the command again"}),
+                        "next":"litectl log # names the error; then try the command again"}),
                     Err(_) => serde_json::json!({"ok":false,"error":"timed out after 60 s"}),
                 }
             }

@@ -949,7 +949,7 @@ impl App {
         let (e, next) = match self.with(id, |t| t.state) {
             None => (format!("tab {id} was closed while this command ran (by another command, a tab limit or a person); nothing more was done"), "litectl tabs".to_string()),
             Some(State::Crashed) => (format!("tab {id} crashed while this command ran; nothing more was done"), format!("litectl reload {id}")),
-            Some(State::Asleep) => (format!("tab {id} was put to sleep while this command ran (memory was short, or another tab was shown); nothing more was done"), format!("litectl tab {id}, then run the command again")),
+            Some(State::Asleep) => (format!("tab {id} was put to sleep while this command ran (memory was short, or another tab was shown); nothing more was done"), format!("litectl tab {id} # then the command again")),
             Some(_) => (format!("tab {id} lost its page while this command ran; nothing more was done"), format!("litectl tab {id}")),
         };
         serde_json::json!({"ok":false,"error":e,"tab":id,"next":next})
@@ -2024,7 +2024,7 @@ impl App {
             if let Some(d) = self.dialog_text(id).filter(|_| true) {
                 v["untrusted"] = true.into();
                 v["dialog"] = d.into();
-                v["next"] = "litectl dialog accept (prompt: litectl dialog accept TEXT) or litectl dialog dismiss".into();
+                v["next"] = "litectl dialog dismiss # says no; to say yes: litectl dialog accept (and the words a prompt asks for)".into();
             }
             if let Some(e) = err {
                 v["error"] = e.into();
@@ -4787,7 +4787,7 @@ impl App {
     /// earlier page, or a tab that is not awake, nothing is done and the reply says why.
     fn back_cmd(&self, target: Option<u32>, tx: std::sync::mpsc::Sender<serde_json::Value>) {
         let Some(id) = target else {
-            let _ = tx.send(serde_json::json!({"ok":false,"error":"no tab","next":"litectl open URL"}));
+            let _ = tx.send(serde_json::json!({"ok":false,"error":"no tab","next":"litectl tabs # or open a page: litectl open ADDRESS"}));
             return;
         };
         let Some(v) = self.view_of(id).filter(|_| self.with(id, |t| t.state == State::Awake).unwrap_or(false)) else {
@@ -4796,7 +4796,7 @@ impl App {
         };
         if !v.can_go_back() {
             let _ = tx.send(serde_json::json!({"ok":false,"tab":id,"error":"no earlier page in this tab's history; nothing was done",
-                "next":"litectl open URL (or litectl tabs: an earlier page may be in another tab)"}));
+                "next":"litectl tabs # an earlier page may be in another tab; or litectl open ADDRESS"}));
             return;
         }
         self.touch(id, "back");
@@ -4871,7 +4871,7 @@ impl App {
         if matches!(r.cmd.as_str(), "open" | "go" | "look") {
             if let Some(e) = r.args.first().filter(|a| !a.starts_with("--")).and_then(|a| crate::ui::bad_address(a)) {
                 let _ = r.reply.send(serde_json::json!({"ok":false,"error":e,
-                    "next":"litectl look https://... (a whole web address), or quote plain words to search"}));
+                    "next":"litectl look https://example.org # a whole web address like this, or plain words in quotes to search"}));
                 return;
             }
         }
@@ -4927,7 +4927,7 @@ impl App {
                     _ => None,
                 };
                 if let Some(e) = err {
-                    let _ = r.reply.send(serde_json::json!({"ok":false,"error":e,"tab":n,"next":format!("litectl tab {n}, then run the command again")}));
+                    let _ = r.reply.send(serde_json::json!({"ok":false,"error":e,"tab":n,"next":format!("litectl tab {n} # then the command again")}));
                     return;
                 }
                 if let Some(c) = r.client.clone() {
@@ -4946,7 +4946,7 @@ impl App {
                 let u = crate::ui::to_url(a0);
                 if let Err(why) = usable_url(&u) {
                     let _ = r.reply.send(serde_json::json!({"ok":false,"error":format!("not a usable address ({why}); nothing was opened"),
-                        "next":"give a full address such as https://example.org, or words to search for"}));
+                        "next":"litectl look https://example.org # a full address like this, or words to search for"}));
                     return;
                 }
             }
@@ -5303,7 +5303,7 @@ impl App {
                         std::io::Read::read(&mut f, &mut b).map(|n| n > 0 && &b != b"\x89PNG").unwrap_or(false)
                     }).unwrap_or(false);
                     if !p.is_absolute() || !path.to_ascii_lowercase().ends_with(".png") || private_path(p) || not_png {
-                        return reply(serde_json::json!({"ok":false,"error":"shot takes a full path ending in .png, outside hidden folders, and does not replace a file that is not a PNG picture; nothing was written","next":"litectl shot /full/path/page.png"}));
+                        return reply(serde_json::json!({"ok":false,"error":"shot takes a full path ending in .png, outside hidden folders, and does not replace a file that is not a PNG picture; nothing was written","next":"litectl shot /tmp/page.png"}));
                     }
                 }
                 let Some(v) = self.target_of(&r).and_then(|i| self.view_of(i)) else {
@@ -5439,7 +5439,7 @@ impl App {
             // Round 6 (idea 2): answer a page dialog.
             "dialog" => self.dialog_cmd(self.target_of(&r), &r.args, r.reply.clone()),
             other => reply(serde_json::json!({"ok":false,"error":format!("unknown command {other}"),
-                "next": "commands: look steps form open tabs tab close reload back snapshot read find outline query click fill press wait upload downloads scripts dialog console net mode mute shot mem log login history quit help (litectl help; AGENTS.md)"})),
+                "next": "litectl help # commands: look steps form open tabs tab close reload back snapshot read find outline query click fill press wait upload downloads scripts dialog console net mode mute shot mem log login history quit help"})),
         }
     }
 }
@@ -5854,7 +5854,7 @@ impl App {
             return send(serde_json::json!({"ok":true,"saved":l}));
         }
         let Some(id) = self.target_of(r) else {
-            return send(serde_json::json!({"ok":false,"error":"no tab","next":"litectl open URL"}));
+            return send(serde_json::json!({"ok":false,"error":"no tab","next":"litectl tabs # or open a page: litectl open ADDRESS"}));
         };
         let uri = self.with(id, |t| t.uri.clone()).unwrap_or_default();
         let Some(word) = r.args.iter().find(|a| !a.starts_with("--")) else {
@@ -5863,7 +5863,7 @@ impl App {
                 "note":"modes: full, light (outside scripts blocked, the site's own allowed), noscripts"}));
         };
         let Some(mode) = Mode::parse(word) else {
-            return send(serde_json::json!({"ok":false,"error":"unknown mode","next":"litectl mode full|light|noscripts"}));
+            return send(serde_json::json!({"ok":false,"error":"unknown mode","next":"litectl mode full # or light, or noscripts"}));
         };
         let confirm = r.args.iter().any(|a| a == "--confirm");
         let word = mode.name();
@@ -5903,7 +5903,7 @@ impl App {
                         let fail = a.with(id, |t| t.last_fail.clone()).flatten().filter(|(w, _)| *w >= t0);
                         match fail {
                             Some((_, e)) => send(serde_json::json!({"ok":false,"mode":word,"for_site":st,
-                                "error":format!("mode saved for the site, but the reload failed: {e}"),"next":"litectl reload, or litectl look URL"})),
+                                "error":format!("mode saved for the site, but the reload failed: {e}"),"next":"litectl reload"})),
                             None if loading => send(serde_json::json!({"ok":true,"mode":word,"for_site":st,"did":format!("{scope}; the reload is still loading after 15 s")})),
                             None => send(serde_json::json!({"ok":true,"mode":word,"for_site":st,"did":format!("{scope} and reloaded")})),
                         }

@@ -215,7 +215,7 @@ fn listing(id: u32, list: &[Src], handlers: &[String]) -> Value {
         });
     }
     let mut v = json!({"ok":true,"tab":id,"untrusted":true,"scripts":rows,
-        "next":"litectl scripts N (its text) or litectl scripts --for NAME (a function)"});
+        "next":"litectl scripts 1 # the text of script 1; a function by name: litectl scripts --for NAME"});
     if !handlers.is_empty() {
         v["handlers"] = format!("{} inline on* handlers (scripts --for searches them)", handlers.len()).into();
     }
@@ -572,18 +572,19 @@ fn reply(me: std::rc::Weak<App>, id: u32, h: &Hunt, send: Rc<dyn Fn(Value)>) {
             // Used but never defined: the usual cause of a "not defined" page error.
             let mut v = json!({"ok":false,"tab":id,"untrusted":true,
                 "error":format!("that name is used but not defined in any script ({} searched{unread})", h.searched),
-                "next":"litectl console (a similar name may be listed), then litectl scripts --for THAT_NAME",
+                "next":"litectl console # a similar name may be listed; then litectl scripts --for that name",
                 "uses":h.uses});
             // r9u fix7: similar names defined in any script, external ones included.
             if !h.similar.is_empty() {
                 let first = h.similar[0].split(' ').next().unwrap_or("").to_string();
                 v["similar_defined"] = h.similar.join(", ").into();
-                v["next"] = format!("litectl scripts --for {first} (its code)").into();
+                let ok = !first.is_empty() && first.chars().all(|c| c.is_alphanumeric() || "_$.".contains(c));
+                v["next"] = if ok { format!("litectl scripts --for '{first}' # its code") } else { "litectl scripts # the list".into() }.into();
             }
             return send(v);
         }
         return send(json!({"ok":false,"tab":id,"error":format!("no script on this page mentions that name ({} searched{unread})", h.searched),
-            "next":"litectl scripts (the list) or litectl console (page errors)"}));
+            "next":"litectl scripts # the list; page errors: litectl console"}));
     };
     let what = match kind {
         0..=2 => "defined",

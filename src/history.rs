@@ -596,7 +596,7 @@ fn command4(args: &[String]) -> Value {
 fn remove_cmd(what: &str) -> Value {
     let what = what.trim();
     if what.is_empty() {
-        return json!({"ok":false,"error":"history --remove needs an address, a search, or words that match one entry","next":"litectl history --find WORDS"});
+        return json!({"ok":false,"error":"history --remove needs an address, a search, or words that match one entry","next":"litectl history # then --remove with an address from it, exactly"});
     }
     let n = remove(what);
     if n > 0 {
@@ -615,12 +615,12 @@ fn remove_cmd(what: &str) -> Value {
             let k = remove(&w);
             json!({"ok":true,"did":format!("removed the one search matching \"{what}\" ({k})"),"untrusted":true,"removed":w})
         }
-        (0, 0) => json!({"ok":false,"error":format!("no history entry matches \"{what}\"; nothing was removed"),"next":"litectl history --find WORDS"}),
+        (0, 0) => json!({"ok":false,"error":format!("no history entry matches \"{what}\"; nothing was removed"),"next":"litectl history # then --remove with an address from it, exactly"}),
         (a, b) => {
             let mut lines: Vec<String> = ps.iter().take(10).map(|p| p.url.clone()).collect();
             lines.extend(ss.iter().take(10).map(|s| format!("search: {}", s.words)));
             json!({"ok":false,"error":format!("{} entries match \"{what}\" ({a} pages, {b} searches); nothing was removed", a + b),
-                "next":"litectl history --remove ADDRESS (one of those below, exactly)","untrusted":true,"lines":lines})
+                "next":"litectl history # then --remove with one of those below, exactly","untrusted":true,"lines":lines})
         }
     }
 }

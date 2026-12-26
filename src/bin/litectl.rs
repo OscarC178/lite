@@ -58,7 +58,7 @@ fn main() {
         }
     }
     if args.is_empty() || args[0] == "-h" || args[0] == "--help" {
-        eprintln!("usage: litectl [--sock PATH] [--json] COMMAND [args]\n  open URL | tabs | tab N | close N | reload [N]\n  mode [full|light|noscripts] [--confirm] | mode --list\n  snapshot [--from N] | read [REF] [--all] [--from N]\n  find TEXT [--from N] | outline | read --section REF|NAME | read --article\n  wait TEXT [--gone] [--case] | scripts [N] [--for NAME]\n  query 'CSS SELECTOR' [--attrs] [--nth N] [--from N] [--scroll] | snapshot --ids | back\n  data 'ROW SELECTOR' NAME=SELECTOR[@ATTR] ... [--from N]\n  click REF | fill REF TEXT | press KEY [REF]\n  steps 'fill 3 London' 'click 7' ... (up to 20; also try, repeat, until, if)\n  look URL [URL2 ...] ['click NAME' ...] [--for TEXT]... [--scroll] | find TEXT --scroll\n  upload REF PATH | downloads\n  console [--clear] | net [N] [--failed] [--body N] | mem | log | eval JS (--debug) | quit\n  history [N] [--find WORDS] [--remove ADDRESS|WORDS] [--clear]\nSee AGENTS.md.");
+        eprintln!("usage: litectl [--sock PATH] [--json] COMMAND [args]\n  open URL | tabs | tab N | close N | reload [N]\n  mode [full|light|noscripts] [--confirm] | mode --list\n  snapshot [--from N] | read [REF] [--all] [--from N]\n  find TEXT [--from N] | outline | read --section REF|NAME | read --article\n  wait TEXT [--gone] [--case] | scripts [N] [--for NAME]\n  query 'CSS SELECTOR' [--attrs] [--nth N] [--from N] [--scroll] | snapshot --ids | back\n  data 'ROW SELECTOR' [NAME=SELECTOR[@ATTR] ...] [--from N] [--limit N]\n  click REF | fill REF TEXT | press KEY [REF]\n  steps 'fill 3 London' 'click 7' ... (up to 20; also try, repeat, until, if)\n  look URL [URL2 ...] ['click NAME' ...] [--for TEXT]... [--scroll] | find TEXT --scroll\n  upload REF PATH | downloads\n  console [--clear] | net [N] [--failed] [--body N] | mem | log | eval JS (--debug) | quit\n  history [N] [--find WORDS] [--remove ADDRESS|WORDS] [--clear]\nSee AGENTS.md.");
         std::process::exit(2);
     }
     let cmd = args.remove(0);
@@ -98,7 +98,7 @@ fn main() {
         let bad = args.iter().flat_map(|a| a.split_whitespace().map(String::from).collect::<Vec<_>>())
             .find(|w| w.trim_matches(['\'', '"']).to_ascii_lowercase().starts_with("file:"));
         if let Some(w) = bad {
-            println!("error: local files are not opened through litectl ({}); nothing was done\nnext: give a web address", w.chars().take(80).collect::<String>());
+            println!("error: local files are not opened through litectl ({}); nothing was done\nnext: litectl look https://example.org # a web address", w.chars().take(80).collect::<String>());
             std::process::exit(1);
         }
     }
@@ -141,7 +141,7 @@ fn main() {
     }
     if cmd != "quit" {
         if let Err(e) = ensure_lite(&sock) {
-            println!("error: {e}\nnext: start it with ./run.sh, or try again later");
+            println!("error: {e}\nnext: litectl tabs # tries again to start lite");
             std::process::exit(1);
         }
     }
@@ -161,29 +161,18 @@ fn main() {
         } else if rest[0].contains(char::is_whitespace) {
             rest[0] = format!("\"{}\"", rest[0]);
         }
-        match fill_by_name(&sock, &if css_word { format!("{}{}", rest[0], rest[1..].join(" ")) } else { rest.join(" ") }) {
-            Ok((a, m)) => match ask(&sock, "fill", &a) {
-                Some(mut o) => {
-                    o.insert("field".into(), m.into());
-                    let ok = o.get("ok") == Some(&serde_json::Value::Bool(true));
-                    if raw {
-                        println!("{}", serde_json::Value::Object(o));
-                    } else {
-                        print!("{}", text_form("fill", o));
-                    }
-                    std::process::exit(if ok { 0 } else { 1 })
-                }
-                None => {
-                    println!("error: no answer from lite");
-                    std::process::exit(1)
-                }
-            },
-            Err(o) => {
+        match fill_field(&sock, &if css_word { format!("{}{}", rest[0], rest[1..].join(" ")) } else { rest.join(" ") }) {
+            Some((o, _)) => {
+                let ok = o.get("ok") == Some(&serde_json::Value::Bool(true));
                 if raw {
                     println!("{}", serde_json::Value::Object(o));
                 } else {
                     print!("{}", text_form("fill", o));
                 }
+                std::process::exit(if ok { 0 } else { 1 })
+            }
+            None => {
+                println!("error: no answer from lite");
                 std::process::exit(1)
             }
         }
@@ -235,7 +224,7 @@ fn main() {
     // Web test 16 (and the audit): `press KEY css:SEL` and `upload css:SEL PATH` were
     // resolved only inside `steps`; alone, the target was ignored. They go the same way
     // here (`ask` resolves the selector and sends the command as one client).
-    if (cmd == "press" || cmd == "upload") && args.iter().take(2).any(|a| a.len() > 4 && a[..4].eq_ignore_ascii_case("css:")) {
+    if cmd == "sleep" || (cmd == "press" || cmd == "upload") && args.iter().take(2).any(|a| a.len() > 4 && a[..4].eq_ignore_ascii_case("css:")) {
         let mut a2 = args.clone();
         if cmd == "upload" && a2.len() > 1 && !a2[1].starts_with('/') {
             if let Ok(d) = std::env::current_dir() {
@@ -283,7 +272,7 @@ fn main() {
         let mut s = match UnixStream::connect(&sock) {
             Ok(s) => s,
             Err(e) => {
-                println!("{}", serde_json::json!({"ok":false,"error":format!("cannot reach lite at {}: {e}", sock.display()),"next":"start it with ./run.sh"}));
+                println!("{}", serde_json::json!({"ok":false,"error":format!("cannot reach lite at {}: {e}", sock.display()),"next":"litectl tabs # starts lite if it is not running"}));
                 std::process::exit(1);
             }
         };
@@ -366,7 +355,7 @@ const SAFE: &[&str] = &[
 fn skip(cmd: &str, k: &str) -> bool {
     let page_cmd = ["snapshot", "read", "click", "hover", "drag", "fill", "press", "console", "net", "wait", "scripts", "query", "data", "pictures", "back"].contains(&cmd);
     // r9u fix5: "holds" is only a hint for litectl's own late-control wait.
-    k == "ok" || k == "untrusted" || k == "holds" || (page_cmd && (k == "tab" || k == "ms"))
+    k == "ok" || k == "untrusted" || k == "holds" || k == "pics_out" || (page_cmd && (k == "tab" || k == "ms"))
 }
 
 /// An 8-character code nobody can guess, new for every reply, that closes the page
@@ -454,6 +443,10 @@ fn tidy(cmd: &str, o: &mut serde_json::Map<String, serde_json::Value>) {
         }
         o.remove("field");
         o.remove("chosen");
+        if let Some(c) = o.remove("clicked_first").and_then(|c| c.as_str().map(one)) {
+            let did = s(o, "did");
+            o.insert("did".into(), format!("clicked {c}, then {did}").into());
+        }
     }
     if s(o, "page") == "new" {
         o.remove("nav");
@@ -478,6 +471,8 @@ fn tidy(cmd: &str, o: &mut serde_json::Map<String, serde_json::Value>) {
     if let Some((n, rest)) = g.split_once(" of ") {
         if rest.ends_with("(whole page)") && rest.split(' ').next() == Some(n) {
             o.insert("given".into(), "whole page".into());
+        } else if let Some((_, l)) = rest.split_once(" characters (all but ").filter(|_| rest.split(' ').next() == Some(n)) {
+            o.insert("given".into(), format!("all but {}", l.trim_end_matches(')')).into());
         }
     }
     if matches!(cmd, "find" | "outline" | "look") {
@@ -591,6 +586,14 @@ mod tests {
     fn j(v: serde_json::Value) -> serde_json::Map<String, serde_json::Value> {
         v.as_object().unwrap().clone()
     }
+    /// A `next:` line pasted into `steps` as it stands; text that is typed keeps its `#`.
+    #[test]
+    fn a_next_line_is_a_step() {
+        assert_eq!(as_step("litectl click \"Search\" # if that is the one"), "click \"Search\"");
+        assert_eq!(as_step("snapshot # new refs"), "snapshot");
+        assert_eq!(as_step("fill 3 Room # 5"), "fill 3 Room # 5");
+        assert_eq!(as_step("click css:#nav a"), "click css:#nav a");
+    }
     /// r9u fix6: a label copied with its colon is a name; TAB:REF needs two numbers.
     #[test]
     fn colon_label_is_not_a_ref() {
@@ -668,6 +671,16 @@ fn prod8_on(k: &str) -> bool {
 
 /// One request and its reply (None if lite cannot be reached or the reply is not JSON).
 fn ask(sock: &PathBuf, cmd: &str, args: &[String]) -> Option<serde_json::Map<String, serde_json::Value>> {
+    // `sleep S`: pass the time (agents waited for a made-up word instead, which failed).
+    if cmd == "sleep" {
+        return Some(match args.first().and_then(|a| a.parse::<f64>().ok()).filter(|s| *s > 0.0 && *s <= 30.0) {
+            Some(s) => {
+                std::thread::sleep(Duration::from_secs_f64(s));
+                serde_json::Map::from_iter([("ok".to_string(), true.into()), ("did".to_string(), format!("waited {s} s").into())])
+            }
+            None => serde_json::Map::from_iter([("ok".to_string(), false.into()), ("error".to_string(), "sleep takes a number of seconds, 30 at most".into()), ("next".to_string(), "litectl sleep 3".into())]),
+        });
+    }
     // Evals 3: `hover TARGET` is a click that only moves the pointer there.
     let hov: Vec<String>;
     let (cmd, args) = if cmd == "hover" {
@@ -975,7 +988,7 @@ fn ensure_lite(sock: &PathBuf) -> Result<(), String> {
 /// page: conditions use lite's own `wait` and `query` commands.
 /// The page commands a step may be (in `steps`, in a loop's body, and as a `look` item).
 /// One list: the three copies had drifted apart.
-const STEP_CMDS: &[&str] = &["data", "pictures", "open", "click", "hover", "drag", "fill", "press", "wait", "back", "snapshot", "read", "find", "outline", "query",
+const STEP_CMDS: &[&str] = &["sleep", "data", "pictures", "open", "click", "hover", "drag", "fill", "press", "wait", "back", "snapshot", "read", "find", "outline", "query",
     "scripts", "console", "net", "tabs", "tab", "downloads", "dialog", "shot", "upload", "reload"];
 /// Step commands that are not `look` items.
 const LOOK_NOT: &[&str] = &["open", "tabs", "downloads", "read", "outline"];
@@ -995,9 +1008,9 @@ fn run_steps(sock: &PathBuf, raw: bool, steps: &[String]) -> ! {
     let fail = |m: String| -> ! {
         if reads {
             // fix3: the allowed names once, not twice.
-            println!("error: {m}\nnext: litectl steps 'open URL' 'click 3' 'read' ... (at most {MAX_STEPS})");
+            println!("error: {m}\nnext: litectl steps 'snapshot' 'read' # one quoted command a step, {MAX_STEPS} at most");
         } else {
-            println!("error: {m}\nnext: litectl steps 'click 3' 'fill 4 hello' ... (click, fill, press, wait; at most {MAX_STEPS})");
+            println!("error: {m}\nnext: litectl steps 'press Tab' # click, fill, press, wait; {MAX_STEPS} at most");
         }
         std::process::exit(1)
     };
@@ -1016,7 +1029,7 @@ fn run_steps(sock: &PathBuf, raw: bool, steps: &[String]) -> ! {
                 let (why, fix) = e.split_once('\u{1}').map(|(a, b)| (a.to_string(), Some(b.to_string()))).unwrap_or((e.clone(), None));
                 match fix {
                     Some(f) => {
-                        println!("error: step {} ({st}) {why}\nnext: {f}", i + 1);
+                        println!("error: step {} ({st}) {why}\nnext: litectl playbook steps # {f}", i + 1);
                         std::process::exit(1)
                     }
                     None => fail(format!("step {} ({st}) {why}", i + 1)),
@@ -1045,7 +1058,7 @@ fn run_steps(sock: &PathBuf, raw: bool, steps: &[String]) -> ! {
         // still hold its text before this step acts (a page that reloaded or reset in
         // between made a later Save send an empty value, with a success reply).
         if i > 0 {
-            let prev = words(&steps[i - 1]);
+            let prev = words(as_step(&steps[i - 1]));
             if prev.first().map(|w| w == "fill").unwrap_or(false) && prev.get(2).map(|t| !t.is_empty()).unwrap_or(false) {
                 if let Some(r) = prev.get(1).filter(|r| is_ref(r)) {
                     if let Err(e) = fill_held(sock, r) {
@@ -1277,7 +1290,24 @@ fn quoted_number_name(cmd: &str, st: &str, w: &mut [String]) {
     }
 }
 
+/// A step copied from a reply's `next:` line works as it stands: `litectl ` in front and a
+/// shell comment (` # ...`) behind are dropped. Without `litectl `, only from commands
+/// whose words are never free text.
+fn as_step(st: &str) -> &str {
+    let t = st.trim();
+    let (t, copied) = match t.strip_prefix("litectl ") {
+        Some(r) => (r.trim_start(), true),
+        None => (t, false),
+    };
+    let plain = ["snapshot", "read", "tabs", "tab", "reload", "back", "console", "net", "scripts", "outline", "pictures", "downloads"];
+    if copied || plain.contains(&t.split(' ').next().unwrap_or("")) {
+        return t.split(" # ").next().unwrap_or(t).trim_end();
+    }
+    t
+}
+
 fn parse_step(st: &str, allowed: &[&str]) -> Result<Step, String> {
+    let st = as_step(st);
     let mut w = words(st);
     if w.is_empty() || !allowed.contains(&w[0].as_str()) {
         let first = w.first().cloned().unwrap_or_default();
@@ -1550,17 +1580,7 @@ fn whole_read(s: &Step) -> bool {
 fn run_one(sock: &PathBuf, reads: bool, s: &Step, next_snap: bool, next_reads: bool, later_refs: bool) -> Ran {
     // fix4: `fill NAME TEXT` first finds the field (one snapshot); a refusal comes back
     // as the step's reply.
-    let mut args = s.args.clone();
-    let mut matched = None;
-    if let Some(rest) = &s.fill_name {
-        match fill_by_name(sock, rest) {
-            Ok((a, m)) => {
-                args = a;
-                matched = Some(m);
-            }
-            Err(o) => return finish(s, o, next_reads, later_refs, reads),
-        }
-    }
+    let args = s.args.clone();
     // Round 9 (LITE_OPEN_REUSE, default on): `open` loads in the shown tab when it
     // has no edited form (lite decides), so tabs do not pile up.
     let wire = if s.cmd == "open" && reuse_open() { "go" } else { s.cmd.as_str() };
@@ -1578,17 +1598,10 @@ fn run_one(sock: &PathBuf, reads: bool, s: &Step, next_snap: bool, next_reads: b
         find_scroll_reply(sock, &args.iter().filter(|a| *a != "--scroll").cloned().collect::<Vec<_>>())
     } else if scroll {
         query_scroll_reply(sock, &args)
+    } else if let Some(rest) = &s.fill_name {
+        fill_field(sock, rest).map(|(o, _)| o)
     } else {
-        let mut r = ask_act(sock, wire, &args);
-        // Scorecard: a page that redraws its search field as it wakes (Wikipedia) made the
-        // ref a name had just given stale; nothing was done, so the name is looked up again.
-        if let (Some(rest), true) = (&s.fill_name, r.as_ref().and_then(|o| o.get("error")).and_then(|e| e.as_str()).map(|e| e.contains("is stale")).unwrap_or(false)) {
-            if let Ok((a, m)) = fill_by_name(sock, rest) {
-                matched = Some(m);
-                r = ask_act(sock, wire, &a);
-            }
-        }
-        r
+        ask_act(sock, wire, &args)
     };
     let Some(mut o) = got else {
         let mut e = serde_json::Map::new();
@@ -1596,9 +1609,6 @@ fn run_one(sock: &PathBuf, reads: bool, s: &Step, next_snap: bool, next_reads: b
         e.insert("error".into(), "no answer from lite".into());
         return finish(s, e, next_reads, later_refs, reads);
     };
-    if let Some(m) = matched {
-        o.insert("field".into(), m.into());
-    }
     // Round 8: an `open` step waits for the page to load before the next step (a
     // snapshot settles: not loading and quiet), unless the next step is a snapshot.
     if reads && (s.cmd == "open" || s.cmd == "reload") && o.get("ok") == Some(&serde_json::Value::Bool(true)) && !next_snap {
@@ -1857,6 +1867,15 @@ fn run_loop(sock: &PathBuf, reads: bool, l: &Loop, later_refs: bool) -> Ran {
             && js.iter().all(|r| r.get("ok") == Some(&serde_json::Value::Bool(true)) && r.get("scrolled").is_none())
             && l.body.iter().any(|b| b.cmd == "press");
         tf += f;
+        // `Next page` greyed out after some rounds is the end of the list, not a failure
+        // (only when it is the round's first step: nothing of the round was done).
+        if rounds > 1 && matches!(st, Stop::Failed(_)) && js.len() == 1 && l.body[0].cmd == "click"
+            && js[0].get("error").and_then(|e| e.as_str()).map(|e| e.ends_with("is disabled; nothing was done")).unwrap_or(false)
+        {
+            rounds -= 1;
+            why = "the control is greyed out: the end of the list".into();
+            break;
+        }
         last_text = text;
         last_js = js;
         match st {
@@ -2094,7 +2113,7 @@ fn fill_by_name(sock: &PathBuf, rest: &str) -> Result<(Vec<String>, String), ser
                 let mut o = serde_json::Map::new();
                 o.insert("ok".into(), false.into());
                 o.insert("error".into(), "no shown element matches that selector; nothing was done".into());
-                o.insert("next".into(), "litectl query 'SELECTOR' (to see what it matches)".into());
+                o.insert("next".into(), format!("litectl query {}", shell_quote(sel)).into());
                 hidden_field(sock, &format!("css:{sel}"), &mut o);
                 Err(o)
             }
@@ -2104,7 +2123,7 @@ fn fill_by_name(sock: &PathBuf, rest: &str) -> Result<(Vec<String>, String), ser
         let mut o = serde_json::Map::new();
         o.insert("ok".into(), false.into());
         o.insert("error".into(), e.into());
-        o.insert("next".into(), "litectl fill REF TEXT (a ref from the fields below), or fill \"FIELD LABEL\" TEXT".into());
+        o.insert("next".into(), "litectl snapshot # or fill by a label or ref from the fields below".into());
         if !fields.is_empty() {
             o.insert("fields".into(), fields.into_iter().map(serde_json::Value::from).collect::<Vec<_>>().into());
         }
@@ -2127,6 +2146,11 @@ fn fill_by_name(sock: &PathBuf, rest: &str) -> Result<(Vec<String>, String), ser
     let holds = |label: &str, name: &str| -> bool { format!(" {} ", norm(label)).contains(&format!(" {} ", norm(name))) };
     // (name, text) choices to try, longest name first.
     let b = body.trim();
+    // A field copied as it is listed (`fill textbox "Full name" Ada`): the role is dropped.
+    let b = match b.split_once(' ') {
+        Some((k, r)) if r.starts_with(['"', '\'']) && FIELD_ROLES.contains(&k) => r,
+        _ => b,
+    };
     let mut tries: Vec<(String, String)> = vec![];
     if b.starts_with('"') || b.starts_with('\'') {
         let q = b.chars().next().unwrap();
@@ -2236,20 +2260,121 @@ fn fill_by_name(sock: &PathBuf, rest: &str) -> Result<(Vec<String>, String), ser
     Err(o)
 }
 
+/// `s` in single quotes for a shell line.
+fn shell_quote(s: &str) -> String {
+    format!("'{}'", no_controls(s).replace('\n', " ").replace('\'', "\""))
+}
+
+/// The selector among the words of a `query` command (its options left out).
+fn sel_words(args: &[String]) -> String {
+    let mut out: Vec<&str> = vec![];
+    let mut k = 0;
+    while k < args.len() {
+        match args[k].as_str() {
+            "--nth" | "--from" => k += 1,
+            a if a.starts_with("--") => {}
+            a => out.push(a),
+        }
+        k += 1;
+    }
+    out.join(" ")
+}
+
+/// `fill NAME TEXT` from start to end: find the field, bring it out if one control does that
+/// (see `reveal`), fill it. The reply and the words sent (the ref first). None: no answer.
+fn fill_field(sock: &PathBuf, rest: &str) -> Option<(serde_json::Map<String, serde_json::Value>, Vec<String>)> {
+    let mut first = None;
+    let found = match fill_by_name(sock, rest) {
+        Err(o) if o.contains_key("reveal") => match reveal(sock, rest, o) {
+            Ok((c, f)) => {
+                first = Some(c);
+                Ok(f)
+            }
+            Err(o) => Err(o),
+        },
+        r => r,
+    };
+    let (mut a, mut m) = match found {
+        Ok(f) => f,
+        Err(o) => return Some((o, vec![])),
+    };
+    let mut o = ask_act(sock, "fill", &a)?;
+    // Scorecard: a page that redraws its search field as it wakes (Wikipedia) made the ref a
+    // name had just given stale; nothing was done, so the name is looked up again.
+    if o.get("error").and_then(|e| e.as_str()).map(|e| e.contains("is stale")).unwrap_or(false) {
+        if let Ok(f) = fill_by_name(sock, rest) {
+            (a, m) = f;
+            o = ask_act(sock, "fill", &a)?;
+        }
+    }
+    o.insert("field".into(), m.into());
+    if let Some(c) = first {
+        if o.get("ok") != Some(&serde_json::Value::Bool(true)) {
+            let e = o.get("error").and_then(|e| e.as_str()).unwrap_or("failed").to_string();
+            o.insert("error".into(), format!("clicked {c} to show the field, but the fill failed: {e}").into());
+        }
+        o.insert("clicked_first".into(), c.into());
+    }
+    Some((o, a))
+}
+
+type Found = (Vec<String>, String);
+
+/// Click the one control that brings out a hidden field (`o`: the refusal that names it),
+/// then find the field again, for up to 2 s. Gives what was clicked and the field.
+fn reveal(sock: &PathBuf, rest: &str, o: serde_json::Map<String, serde_json::Value>) -> Result<(String, Found), serde_json::Map<String, serde_json::Value>> {
+    let r = o.get("reveal").and_then(|r| r.as_u64()).unwrap_or(0).to_string();
+    let bad = |mut c: serde_json::Map<String, serde_json::Value>, e: String| {
+        c.insert("ok".into(), false.into());
+        c.insert("error".into(), e.into());
+        c
+    };
+    let Some(c) = ask_act(sock, "click", &[r]) else { return Err(bad(Default::default(), "no answer from lite".into())) };
+    let s = |k: &str| c.get(k).and_then(|e| e.as_str()).unwrap_or("").to_string();
+    if c.get("ok") != Some(&serde_json::Value::Bool(true)) {
+        let e = format!("that field is hidden until a control is clicked, and that click was refused: {}", s("error"));
+        return Err(bad(c, e));
+    }
+    let what = no_controls(s("did").strip_prefix("clicked ").unwrap_or("a control")).replace('\n', " ");
+    if c.contains_key("dialog") {
+        return Err(bad(c, format!("clicked {what} to show the field, and a page dialog opened; nothing was typed")));
+    }
+    let end = std::time::Instant::now() + Duration::from_secs(2);
+    loop {
+        match fill_by_name(sock, rest) {
+            Ok(f) => return Ok((what, f)),
+            Err(mut o) if std::time::Instant::now() > end => {
+                o.remove("reveal");
+                o.insert("next".into(), "litectl snapshot".into());
+                return Err(bad(o, format!("clicked {what} to show the field, but it is still not shown; nothing was typed")));
+            }
+            Err(_) => std::thread::sleep(Duration::from_millis(150)),
+        }
+    }
+}
+
 /// A fill found no shown field. If the page has it but hides it until a control is pressed
-/// (Wikipedia's search box), the reply's `error:` says it is hidden and `next:` names that
-/// control; the list of other fields is dropped. True when it was found.
+/// (Wikipedia's search box), the reply's `error:` says so. Exactly one such control: its ref
+/// goes in `reveal` for `fill_field` to click. Several, or one that may send something: they
+/// are listed and nothing is clicked. True when the field was found.
 fn hidden_field(sock: &PathBuf, asked: &str, o: &mut serde_json::Map<String, serde_json::Value>) -> bool {
     let Some(h) = ask(sock, "hiddenfield", &[asked.to_string()]).filter(|h| h.get("ok") == Some(&serde_json::Value::Bool(true))) else { return false };
+    let ops = h.get("openers").and_then(|r| r.as_array()).cloned().unwrap_or_default();
     let Some(r) = h.get("open").and_then(|r| r.as_u64()) else { return false };
-    o.insert("error".into(), "that field is on the page but hidden until a control is clicked; nothing was done".into());
-    // The control's name is page text: it goes in the page block, its ref on `next:`.
-    o.insert("next".into(), format!("litectl click {r} (named below), then the same fill again").into());
+    let why = if ops.len() > 1 { format!("{} controls may show it", ops.len()) } else { "the control that may show it could also send or change something".into() };
+    o.insert("error".into(), format!("that field is on the page but hidden, and {why}; nothing was done").into());
+    // By name where the name is plain words and means one control: that works after a fresh
+    // `open` too, where a ref does not.
+    let name = h.get("name").and_then(|n| n.as_str()).unwrap_or("");
+    let to = if name.is_empty() { r.to_string() } else { format!("\"{name}\"") };
+    o.insert("next".into(), format!("litectl click {to} # if that is the one, then the same fill again").into());
     o.remove("fields");
-    for k in ["field", "opener"] {
-        if let Some(v) = h.get(k) {
-            o.insert(if k == "field" { "hidden_field".into() } else { "click_first".to_string() }, v.clone());
-        }
+    if let Some(v) = h.get("field") {
+        o.insert("hidden_field".into(), v.clone());
+    }
+    o.insert("candidates".into(), ops.clone().into());
+    if ops.len() == 1 && h.get("risky") != Some(&serde_json::Value::Bool(true)) {
+        o.insert("reveal".into(), r.into());
     }
     true
 }
@@ -2358,10 +2483,11 @@ fn qualified_pick(fields: &[(String, String, String)], info: &std::collections::
     None
 }
 
+const FIELD_ROLES: &[&str] = &["textbox", "searchbox", "select", "combobox", "password", "checkbox", "radio", "switch", "slider", "spinbutton", "listbox"];
+
 /// Shown fields you can fill, from a snapshot (frames too): (ref, label, role).
 /// Up to 5 snapshot parts.
 fn fillable_fields(sock: &PathBuf) -> Vec<(String, String, String)> {
-    const KINDS: &[&str] = &["textbox", "searchbox", "select", "combobox", "password", "checkbox", "radio", "switch", "slider", "spinbutton", "listbox"];
     let mut out = vec![];
     let mut from = 1u64;
     for _ in 0..5 {
@@ -2375,7 +2501,7 @@ fn fillable_fields(sock: &PathBuf) -> Vec<(String, String, String)> {
                 continue;
             }
             let role = tail.split(' ').next().unwrap_or("");
-            if !KINDS.contains(&role.split(':').next().unwrap_or("")) {
+            if !FIELD_ROLES.contains(&role.split(':').next().unwrap_or("")) {
                 continue;
             }
             let Some(q) = tail.find('"') else { continue };
@@ -2474,11 +2600,11 @@ Most jobs are one command:
   form URL 'LABEL=VALUE'... [--next NAME] [--submit NAME]
 Pages and reading: open URL, tabs [--long], tab N, close N, reload, back, snapshot [--from N] [--ids],
   read [REF] [--all] [--from N], read --article [--all], find TEXT [--scroll], outline, query 'CSS'
-  data 'ROW CSS' name=CSS link='CSS@href' ...  (records as JSON, one a line)
+  data 'ROW CSS' [name=CSS link='CSS@href' ...]  (records as JSON, one a line; no names: every field found)
   pictures [REF] (list them; or save one to a file), look/open URL --pictures (load them)
   signin SITE   (for a person: a window to sign in by hand; agents then read that site signed in)
 Acting: click REF|NAME (a bare number is a ref; name:3 or '\"3\"' is the control named 3),
-  fill REF|NAME TEXT, press KEY [REF], wait TEXT [--gone] [--timeout S] (30 s at most), upload REF PATH
+  fill REF|NAME TEXT, press KEY [REF], wait TEXT [--gone] [--timeout S] (30 s at most), sleep S, upload REF PATH
 Page tools: dialog accept|dismiss, console, net [--failed], scripts, mode full|light|noscripts, mute
 lite itself: mem, log, shot FILE.png, history, downloads, login, quit
 Limits: look --limit 500..40000 (default 6000); read --all and read --article --all give the
@@ -2658,7 +2784,7 @@ fn query_scroll_reply(sock: &PathBuf, args: &[String]) -> Option<serde_json::Map
         o.insert("loads".into(), format!("pressed End {presses} time(s); stopped: {why}").into());
         if o.get("ok") != Some(&serde_json::Value::Bool(true)) && ended {
             if let Some(n) = nth {
-                o.insert("next".into(), format!("the list has {last} item(s) matching this selector after loading to its end, so there is no match {n}: ask for --nth {last} or less, or check the selector with find TEXT").into());
+                o.insert("next".into(), format!("litectl query {} --nth {last} # the list ends there: no match {n}", shell_quote(&sel_words(args))).into());
             }
         }
     }
@@ -2728,7 +2854,7 @@ fn run_look(sock: &PathBuf, args: &[String], raw: bool) -> ! {
     // several of lite's replies, so there is no single raw reply to print).
     let json = raw || args.iter().any(|a| a == "--json");
     LOOK_JSON.with(|j| j.set(json));
-    let usage = "litectl look URL [URL2 ...] [--for WORDS]... | litectl look URL 'click NAME' 'fill 3 Ada' --for WORDS (--limit N, --scroll)";
+    let usage = "litectl look https://example.org --for harbour # addresses, then steps such as 'click Save'; also --limit N, --scroll";
     let (mut qs, mut items, mut limit, mut scroll) = (vec![], vec![], 6000u64, false);
     let mut pictures = false; // agent mode: load this page's pictures too
     let mut k = 0;
@@ -2767,6 +2893,7 @@ fn run_look(sock: &PathBuf, args: &[String], raw: bool) -> ! {
             }
         }
     }
+    let items: Vec<String> = items.iter().map(|i| as_step(i).to_string()).collect();
     if items.is_empty() && qs.is_empty() && !scroll {
         println!("error: look needs an address, a step or --for WORDS\nnext: {usage}");
         std::process::exit(1);
@@ -2841,28 +2968,9 @@ fn run_look(sock: &PathBuf, args: &[String], raw: bool) -> ! {
             quoted_number_name(&cmd, it, &mut w);
             // fix4: `fill NAME TEXT` (a label, no ref) is found from a snapshot first.
             let fill_rest = it.trim_start().strip_prefix("fill").map(|r| r.trim_start().to_string()).unwrap_or_default();
-            let mut fill_note: Option<String> = None;
-            if cmd == "fill" && w.first().map(|x| !is_ref(x)).unwrap_or(false) {
-                match fill_by_name(sock, &fill_rest) {
-                    Ok((a, m)) => {
-                        w = a;
-                        // prod4: look's did: line says which field a name chose (as steps'
-                        // `field:` line does), so "not an exact match" is not lost.
-                        if prod4("LITE_PROD4_FILL") && !m.is_empty() {
-                            fill_note = Some(m);
-                        }
-                    }
-                    Err(mut o) => {
-                        let mut take = |k: &str| o.remove(k).and_then(|v| v.as_str().map(no_controls)).unwrap_or_default().replace('\n', " ");
-                        let e = take("error");
-                        item_next = take("next");
-                        if o.len() > 1 {
-                            out.push_str(&text_form("fill", o));
-                        }
-                        failed = Some(format!("item {} ({it}) failed: {e}; items after it were not run", i + 1));
-                        break;
-                    }
-                }
+            let by_name = cmd == "fill" && w.first().map(|x| !is_ref(x)).unwrap_or(false);
+            if by_name {
+                // found when it runs, below
             } else if cmd == "fill" {
                 if let Some((r, t, flags)) = raw_fill(it) {
                     w = vec![r, t];
@@ -2883,10 +2991,25 @@ fn run_look(sock: &PathBuf, args: &[String], raw: bool) -> ! {
                     break;
                 }
             }
-            let Some(o) = ask_act(sock, &cmd, &w) else {
+            let got = if by_name {
+                fill_field(sock, &fill_rest).map(|(o, a)| {
+                    w = a;
+                    o
+                })
+            } else {
+                ask_act(sock, &cmd, &w)
+            };
+            let Some(o) = got else {
                 failed = Some(format!("item {} ({it}): no answer from lite", i + 1));
                 break;
             };
+            // Look's did: line says which field a name chose (as steps' does), and what was
+            // clicked first to bring it out.
+            let txt = |k: &str| o.get(k).and_then(|v| v.as_str()).map(String::from);
+            let mut fill_note = if by_name { txt("field").filter(|m| !m.is_empty()) } else { None };
+            if let Some(c) = txt("clicked_first") {
+                did.push(format!("clicked {c}"));
+            }
             if o.get("ok") != Some(&serde_json::Value::Bool(true)) {
                 let mut o = o;
                 let mut take = |k: &str| o.remove(k).and_then(|v| v.as_str().map(no_controls)).unwrap_or_default().replace('\n', " ");
@@ -2951,10 +3074,10 @@ fn run_look(sock: &PathBuf, args: &[String], raw: bool) -> ! {
         } else if !looks_like_address(it) {
             // r9u fix9: a bare word is not opened (lite would search the web for it).
             if LOOK_JSON.with(|j| j.get()) {
-                println!("{}", serde_json::json!({"ok":false,"error":format!("look item {} is not an address or a step; nothing was opened", i + 1),"next":"look URL 'click NAME' console","text":out}));
+                println!("{}", serde_json::json!({"ok":false,"error":format!("look item {} is not an address or a step; nothing was opened", i + 1),"next":"litectl help # look takes addresses and steps such as 'click Save'","text":out}));
                 std::process::exit(1)
             }
-            print!("error: look item {} is not an address or a step; nothing was opened\nnext: look URL 'click NAME' console (steps: click, fill, press, wait, snapshot; reads: {})\n{out}", i + 1, LOOK_READS.join(", "));
+            print!("error: look item {} is not an address or a step; nothing was opened\nnext: litectl help # look takes addresses, steps (click, fill, press, wait, snapshot) and reads ({})\n{out}", i + 1, LOOK_READS.join(", "));
             std::process::exit(1);
         } else {
             if on_page {
@@ -3054,7 +3177,7 @@ fn run_look(sock: &PathBuf, args: &[String], raw: bool) -> ! {
         Some(m) => {
             // prod4 (fault 5J): a page still on its way gets its own next step.
             let next = if prod4("LITE_PROD4_LOADING") && m.contains("still loading after") {
-                "litectl wait TEXT --timeout 30 (text you expect), then litectl read; or look the address again later"
+                "litectl sleep 10 # then litectl read"
             } else if !item_next.is_empty() {
                 &item_next
             } else {
@@ -3246,7 +3369,10 @@ fn parts_all(sock: &PathBuf, flag: &str) -> Option<serde_json::Map<String, serde
                 f.remove("more");
                 // r9u fix8: the whole of it was read; say that, not "N% of this page".
                 if flag == "--article" || from > 0 {
-                    let msg = if flag == "--article" { format!("the whole article: {} characters (text outside the article, such as menus and side columns, is not part of it: litectl read --all)", text.chars().count()) } else { format!("the whole page: {} characters, nothing left out", text.chars().count()) };
+                    let msg = if flag == "--article" { format!("the whole article: {} characters (text outside the article, such as menus and side columns, is not part of it: litectl read --all)", text.chars().count()) } else { match f.get("pics_out").and_then(|p| p.as_u64()).unwrap_or(0) {
+                        0 => format!("the whole page: {} characters, nothing left out", text.chars().count()),
+                        k => format!("all but {k} picture(s) and any text that waits for them: {} characters (look URL --pictures loads them)", text.chars().count()),
+                    } };
                     f.insert("progress".into(), msg.into());
                 }
                 break;
@@ -3293,7 +3419,7 @@ fn form_guard() -> bool {
 }
 
 fn run_form(sock: &PathBuf, args: &[String]) -> ! {
-    let usage = "litectl form [URL] 'Full name=Ada Lee' 'Email=a@b.uk' 'Plan=Gold' 'Terms=on' ['click Add guest'] [--next NAME] [--submit Send]";
+    let usage = "litectl playbook form # items are 'LABEL=VALUE' or 'click NAME'; then --next NAME, --submit NAME";
     let (mut items, mut next_names, mut submit, mut url) = (vec![], vec![], None::<String>, None::<String>);
     let mut k = 0;
     while k < args.len() {
@@ -3339,7 +3465,7 @@ fn run_form(sock: &PathBuf, args: &[String]) -> ! {
     // prod4 (fault K): `--submit` with nothing to fill sent an empty form. The guide says
     // never alone; refuse it (click the button itself if an empty send is really meant).
     if items.is_empty() && prod4("LITE_PROD4_FORM") {
-        println!("error: form --submit needs LABEL=VALUE items; nothing was filled or sent\nnext: {usage} (to press the button alone: litectl click NAME)");
+        println!("error: form --submit needs LABEL=VALUE items; nothing was filled or sent\nnext: {usage}");
         std::process::exit(1);
     }
     // r9u fix7 (LITE_FIX7, default on): Next given by the caller is pressed even when every
@@ -3351,7 +3477,7 @@ fn run_form(sock: &PathBuf, args: &[String]) -> ! {
     }
     let mut log = String::new();
     let fail = |m: String, log: &str| -> ! {
-        print!("error: {m}\nnext: litectl snapshot (then fill or click by ref)\n{log}");
+        print!("error: {m}\nnext: litectl snapshot # then fill or click by ref\n{log}");
         std::process::exit(1)
     };
     if let Some(u) = &url {
@@ -3579,7 +3705,7 @@ fn run_form(sock: &PathBuf, args: &[String]) -> ! {
         if form_guard() && page == 1 && acted == 0 && items.iter().zip(&done).any(|((l, _), d)| l.is_some() && !*d) {
             let shown = fillable_fields(sock);
             if let Some(e) = page_loading(sock) {
-                fail(format!("the page is {e}; nothing was filled or pressed\nnext: litectl wait TEXT --timeout 30, then the same form again"), &log);
+                fail(format!("the page is {e}; nothing was filled or pressed\nnext: litectl sleep 10 # then the same form again"), &log);
             }
             // No fields at all and the page has arrived: a first page with only a Start or
             // Next button. Pressed as before.

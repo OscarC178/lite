@@ -9,7 +9,8 @@ export LITE_SESSION=NAME                    # once: your own tabs only
 litectl look URL1 URL2                      # pages, each read whole
 litectl look URL --for "SB-0047"            # only the rows, items or sentences with it
 litectl look URL 'click Club' 'click Boathouse'    # act, then read the page
-litectl data 'li.book' title=h3 price=.price link='a@href'   # records as JSON
+litectl data 'li.book'                      # records as JSON, every field it finds
+litectl data 'li.book' title=h3 link='a@href'      # or only the fields you name
 litectl form URL 'Full name=Ada Lee' 'Terms=on' --next Next --submit Send
 litectl steps 'open URL' 'if text Accept cookies: click Accept all' 'fill "Search" "kayak"' 'press Enter' 'wait "results"' 'find "kayak"'
 litectl steps 'open URL' 'until text "Page 5": click Next' 'read'
@@ -27,10 +28,11 @@ litectl steps 'open URL' 'until text "Page 5": click Next' 'read'
 - `click NAME`; `click 3` (ref [3]); `click css:SELECTOR` (first shown match). `did:` says
   what was hit. Two different controls with the name, or a hidden, disabled or covered one:
   refused, nothing done, and the reply says what to do.
-- `fill NAME TEXT` (or a ref, or `css:`): text, a select's option, `on`/`off`, a number.
+- `fill NAME TEXT` (or a ref, or `css:`): text, a select's option, `on`/`off`, a number. A
+  field hidden behind one control: `fill` clicks that first and says so.
 - `press KEY [REF]`, `hover TARGET`, `drag FROM TO`, `upload TARGET PATH`, `back`.
 - `click X --wait "Order placed"`: reply when it shows (5 s; `--timeout S`, 30 at most).
-  `wait "Done"` (`--now` if it may be there already; `--gone`).
+  `wait "Done"` (`--now` if it may be there already; `--gone`). `sleep 3` passes time.
 - "Are you sure?" in a browser dialog: the next step is `dialog accept` or `dialog dismiss`.
 - Clicks and keys are not a person's: bot checks ignore them. Never try to pass one.
 

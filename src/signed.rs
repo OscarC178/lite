@@ -135,7 +135,7 @@ impl App {
         let id = named.or(self.target_of(r))?;
         let (signin, signed) = self.with(id, |t| (t.signin, t.signed))?;
         if signin && !matches!(c, "open" | "tab" | "tabs" | "close" | "session" | "signin" | "mem" | "log" | "help" | "history" | "downloads" | "quit" | "budget" | "mute") {
-            return no("this tab is a person's sign-in window; no command reads or uses it", "litectl open URL (another tab)");
+            return no("this tab is a person's sign-in window; no command reads or uses it", "litectl tabs # or litectl open ADDRESS: another tab");
         }
         if !signed {
             return None;
@@ -143,7 +143,7 @@ impl App {
         let sure = r.args.iter().any(|a| a == "--confirm");
         let ask = "only if the person asked for it: the same command with --confirm";
         match c {
-            "eval" | "login" => no("not on a signed-in site", "litectl read, or litectl find TEXT"),
+            "eval" | "login" => no("not on a signed-in site", "litectl read # or litectl find WORDS"),
             "upload" if !sure => no("signed-in site: a file may be sent", ask),
             "dialog" if !sure && r.args.first().map(|a| a == "accept").unwrap_or(false) => no("signed-in site: accepting may send or delete something", ask),
             _ => None,

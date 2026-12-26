@@ -743,7 +743,7 @@ impl App {
         // prod5 (fault 2): a pinned request acts on its own tab (App::handle checked it
         // exists and is awake), shown or not; otherwise on the shown tab as before.
         let Some(id) = r.pin.filter(|_| true).or(self.current.get()) else {
-            let _ = r.reply.send(json!({"ok":false,"error":"no tab","next":"litectl open URL"}));
+            let _ = r.reply.send(json!({"ok":false,"error":"no tab","next":"litectl tabs # or open a page: litectl open ADDRESS"}));
             return;
         };
         // Agent mode (lean.rs): once for each page, before the first command that works on it.
@@ -840,7 +840,7 @@ impl App {
                 let e = v["handler_error"].as_str().unwrap_or("").to_string();
                 v = json!({"ok":false,"tab":id,"untrusted":true,
                     "error":"the page's own script for this control failed, and nothing on the page changed; the action did not take effect",
-                    "page_error":e, "next":"litectl reload, then try again (litectl console shows the page's errors)"});
+                    "page_error":e, "next":"litectl reload # then try again; litectl console shows the page's errors"});
             }
             if ns_guard && v["ok"] == true && !changed {
                 let off = me_ns.upgrade().map(|a| {
@@ -850,7 +850,7 @@ impl App {
                 if off {
                     v = json!({"ok":false,"tab":id,
                         "error":"page scripts are off in this tab (mode noscripts), and nothing on the page changed: the action most likely did nothing",
-                        "next":"litectl mode full (then try again), or litectl read to check"});
+                        "next":"litectl mode full # then try again"});
                 }
             }
             // prod5 (fault 2): every page reply names its tab, so litectl can pin the
@@ -933,7 +933,7 @@ impl App {
                         return send(json!({"ok":false,"tab":id,"untrusted":true,
                             "error":format!("could not load the address asked for ({}): {}", u.chars().take(200).collect::<String>(), plain_load_error(&e)),
                             "loading": u.chars().take(200).collect::<String>(),
-                            "next":"check the address; litectl look URL to try again"}));
+                            "next":format!("litectl look {} # is the address right?", crate::drive::shell_word(&u))}));
                     }
                     if let Some((_, u)) = gw {
                         // The view shows the asked address as soon as its load starts; the
@@ -947,7 +947,7 @@ impl App {
                             return send(json!({"ok":false,"tab":id,"untrusted":true,
                                 "error":format!("the address asked for ({}) did not arrive (its load stopped before any page came), so nothing of the previous page is given", u.chars().take(200).collect::<String>()),
                                 "loading": u.chars().take(200).collect::<String>(),
-                                "next":"litectl look URL to try again"}));
+                                "next":format!("litectl look {}", crate::drive::shell_word(&u))}));
                         }
                     }
                 }
@@ -959,7 +959,7 @@ impl App {
                         // prod5 (fault 3): name the address asked for in the words too.
                         "error": format!("still loading after {s} s: the page asked for ({}) has not arrived yet, so nothing of the previous page is given", u.chars().take(200).collect::<String>()),
                         "loading": u.chars().take(200).collect::<String>(), "untrusted": true,
-                        "next":"litectl wait TEXT --timeout 30 (text you expect on the page), then read; or look the address again later"}));
+                        "next":"litectl sleep 10 # then the same command again"}));
                 }
             }
             send(v)
@@ -969,7 +969,7 @@ impl App {
         if r.cmd != "console" {
             if let Some(t) = self.dialog_text(id) {
                 return send(json!({"ok":false,"tab":id,"untrusted":true,"error":"a page dialog is open on this tab (see dialog)",
-                    "dialog":t,"next":"litectl dialog accept (prompt: litectl dialog accept TEXT) or litectl dialog dismiss"}));
+                    "dialog":t,"next":"litectl dialog dismiss # says no; to say yes: litectl dialog accept (and the words a prompt asks for)"}));
             }
         }
 
@@ -1084,7 +1084,7 @@ impl App {
                                 }
                                 send(out)
                             }
-                            Ok(_) => send(json!({"ok":false,"error":"this page has no agent script (about:blank, a PDF or an error page)","next":"litectl open URL"})),
+                            Ok(_) => send(json!({"ok":false,"error":"this page has no agent script (about:blank, a PDF or an error page)","next":"litectl tabs # or open a page: litectl open ADDRESS"})),
                             Err(e) => send(json!({"ok":false,"error":format!("snapshot failed: {e}"),"next":"litectl snapshot"})),
                         }
                     });
@@ -1095,7 +1095,7 @@ impl App {
                 // path; lite reads the file (a regular file, 10 MB at most).
                 
                 let (Some(n), Some(path)) = (args.first().and_then(|a| parse_ref(a)), args.get(1).cloned()) else {
-                    return send(json!({"ok":false,"error":"usage: upload REF PATH","next":"litectl snapshot, then litectl upload REF /full/path/file.pdf"}));
+                    return send(json!({"ok":false,"error":"usage: upload REF PATH","next":"litectl snapshot # then litectl upload, the ref of the file field, and the file's full path"}));
                 };
                 if self.set.ref_tab && refs_want.map(|w| w != id).unwrap_or(false) {
                     return send(json!({"ok":false,"error":"refs are from another tab; nothing was done","next":"litectl snapshot"}));
@@ -1103,7 +1103,7 @@ impl App {
                 let p = std::path::PathBuf::from(&path);
                 let meta = match std::fs::metadata(&p) {
                     Ok(m) => m,
-                    Err(e) => return send(json!({"ok":false,"error":format!("cannot read that file: {e}"),"next":"give a full path to an existing file"})),
+                    Err(e) => return send(json!({"ok":false,"error":format!("cannot read that file: {e}"),"next":"litectl snapshot # the file field; upload needs the full path of a file that exists"})),
                 };
                 if crate::tabs::private_path(&p) {
                     return send(json!({"ok":false,"error":"upload does not take hidden files or files in hidden folders (names starting with a dot); nothing was done","next":"copy the file to an ordinary folder first, if the person asked for it"}));
@@ -1115,7 +1115,7 @@ impl App {
                     }
                 }
                 if !p.is_absolute() || !meta.is_file() || meta.len() > 10 * 1024 * 1024 {
-                    return send(json!({"ok":false,"error":"upload takes a full path to a regular file of 10 MB or less","next":"litectl upload REF /full/path/file"}));
+                    return send(json!({"ok":false,"error":"upload takes a full path to a regular file of 10 MB or less","next":"litectl snapshot # the file field; upload needs the full path of an ordinary file"}));
                 }
                 let bytes = match std::fs::read(&p) {
                     Ok(b) => b,
@@ -1168,14 +1168,18 @@ impl App {
                     k += if args[k].starts_with("--") { 2 } else { 1 };
                 }
                 let lean = self.with(id, |t| t.way.lean).unwrap_or(false);
+                let words = !qs.is_empty(); // the matches carry refs
                 let call = format!("window.__lite.look({}, {from}, {limit}, {FMARK}, {lean})", Value::Array(qs));
                 let session = r.session.clone().unwrap_or_default();
                 self.settle_f(id, Box::new(move |a, ms, capped, f| {
                     let Some(v) = a.view_of(id) else { return send(a.gone(id)) };
-                    let call = call.replace(FMARK, &f);
+                    let (call, me) = (call.replace(FMARK, &f), a.me());
                     a.js(&v, format!("return window.__lite && window.__lite.look ? {call} : null"), move |res| match res {
                         Ok(Value::Object(mut o)) => {
-                            o.remove("doc");
+                            let doc = o.remove("doc");
+                            if words && o.get("given").and_then(|g| g.as_str()).map(|g| g.contains("matches only")).unwrap_or(false) {
+                                gave_refs(&me, id, doc);
+                            }
                             // Scorecard: a playbook is named once to each session, not on every look.
                             if let Some(p) = o.get("playbook").and_then(|p| p.as_str()).filter(|p| !p.starts_with("none")).map(String::from) {
                                 match hint_once(&session, &p) {
@@ -1201,9 +1205,12 @@ impl App {
             // data ROW NAME=SELECTOR[@ATTR]... [--from N]: records as JSON, one a line.
             "data" => {
                 let from = flag_num(&args, "--from").unwrap_or(1).max(1) as usize;
+                let limit = flag_num(&args, "--limit").unwrap_or(12000).clamp(500, 40000) as usize;
                 let mut a: Vec<String> = args.clone();
-                if let Some(i) = a.iter().position(|x| x == "--from") {
-                    a.drain(i..(i + 2).min(a.len()));
+                for f in ["--from", "--limit"] {
+                    if let Some(i) = a.iter().position(|x| x == f) {
+                        a.drain(i..(i + 2).min(a.len()));
+                    }
                 }
                 let spec: Option<Vec<Value>> = a.iter().skip(1).map(|p| {
                     let (n, s) = p.split_once('=')?;
@@ -1215,8 +1222,9 @@ impl App {
                     };
                     ok.then(|| json!([n, sel.trim(), at.to_ascii_lowercase()]))
                 }).collect();
-                let Some(spec) = spec.filter(|s| !s.is_empty() && s.len() <= 20) else {
-                    return send(json!({"ok":false,"error":"usage: data ROW-SELECTOR NAME=SELECTOR[@ATTRIBUTE]... [--from N]",
+                // No fields named: every field the page's rows have (agent.js).
+                let Some(spec) = spec.filter(|s| !a.is_empty() && s.len() <= 20) else {
+                    return send(json!({"ok":false,"error":"data takes a row selector, then NAME=SELECTOR (or NAME=SELECTOR@ATTRIBUTE) for each field, 20 at most; with no fields it gives all it finds",
                         "next":"litectl data 'li.item' name=h3 price=.price link='a@href'"}));
                 };
                 let call = format!("window.__lite.data({}, {})", js_str(&a[0]), Value::Array(spec));
@@ -1229,7 +1237,7 @@ impl App {
                             let (mut size, mut found) = (0, vec![]);
                             for l in lines.iter().skip(from - 1) {
                                 size += l.as_str().map(|s| s.len()).unwrap_or(0) + 1;
-                                if size > 12000 && !found.is_empty() {
+                                if size > limit && !found.is_empty() {
                                     break;
                                 }
                                 found.push(l.clone());
@@ -1240,7 +1248,7 @@ impl App {
                                 out["more"] = format!("{} more records: the same command with --from {}", lines.len() - to, to + 1).into();
                             }
                             if lines.is_empty() {
-                                out["next"] = "no element matches the row selector: litectl query 'SELECTOR' --attrs shows what is there".into();
+                                out["next"] = "litectl snapshot --ids # no element matches the row selector".into();
                             }
                             send(out)
                         }
@@ -1269,10 +1277,10 @@ impl App {
                 };
                 self.settle_f(id, Box::new(move |a, _ms, _capped, f| {
                     let Some(v) = a.view_of(id) else { return send(a.gone(id)) };
-                    let call = call.replace(FMARK, &f);
+                    let (call, me) = (call.replace(FMARK, &f), a.me());
                     a.js(&v, format!("return window.__lite && window.__lite.find ? {call} : null"), move |res| match res {
                         Ok(Value::Object(mut o)) => {
-                            o.remove("doc");
+                            gave_refs(&me, id, o.remove("doc"));
                             if o.get("ok") == Some(&Value::Bool(false)) {
                                 return send(Value::Object(o));
                             }
@@ -1305,7 +1313,7 @@ impl App {
                     let name = parse_ref(&name).map(|_| String::new()).unwrap_or(name);
                     if name.trim().is_empty() {
                         return send(json!({"ok":false,"error":"usage: read --section REF or read --section HEADING WORDS",
-                            "next":"litectl outline (headings with refs), then litectl read --section REF"}));
+                            "next":"litectl outline # then litectl read --section with one of its headings"}));
                     }
                     format!("window.__lite.section(null, {from}, null, {FMARK}, {})", js_str(name.trim()))
                 };
@@ -1346,9 +1354,10 @@ impl App {
                     let (e, nx) = self.no_script_reason(id);
                     return send(json!({"ok":false,"tab":id,"error":e,"next":nx}));
                 }
+                let lean = self.with(id, |t| t.way.lean).unwrap_or(false);
                 self.settle_f(id, Box::new(move |a, _ms, _capped, f| {
                     let Some(v) = a.view_of(id) else { return send(a.gone(id)) };
-                    a.js(&v, format!("return window.__lite ? window.__lite.read({n_js}, {all}, {from}, {doc_js}, {f}) : null"), move |res| match res {
+                    a.js(&v, format!("const l = window.__lite; if (!l) return null; const r = l.read({n_js}, {all}, {from}, {doc_js}, {f}); if (r && {lean} && l.picsOut) r.pics_out = l.picsOut(); return r;"), move |res| match res {
                         Ok(Value::Object(mut o)) => {
                             o.remove("doc");
                             if o.get("ok") == Some(&Value::Bool(false)) {
@@ -1366,7 +1375,7 @@ impl App {
                 }));
             }
             "click" | "fill" | "press" => {
-                let kind = r.cmd.clone();
+                let (kind, session) = (r.cmd.clone(), r.session.clone());
                 // Round 3: an agent action counts as someone acting on the page.
                 self.touch(id, &kind);
                 // 7: --wait TEXT / --wait-gone TEXT / --timeout S come out first.
@@ -1382,7 +1391,7 @@ impl App {
                 if let Some(i) = args.iter().position(|a| a == "--at") {
                     let xy: Vec<f64> = args.get(i + 1).map(|v| v.split(',').filter_map(|n| n.trim().parse().ok()).collect()).unwrap_or_default();
                     if kind != "click" || xy.len() != 2 || xy.iter().any(|v| !(0.0..=20000.0).contains(v)) {
-                        return send(json!({"ok":false,"error":"usage: click REF|css:SELECTOR --at X,Y (a point in the picture litectl shot gives)","next":"litectl shot /full/path/page.png"}));
+                        return send(json!({"ok":false,"error":"usage: click REF|css:SELECTOR --at X,Y (a point in the picture litectl shot gives)","next":"litectl shot /tmp/page.png"}));
                     }
                     at_js = format!("[{},{}]", xy[0], xy[1]);
                     args.drain(i..=i + 1);
@@ -1431,7 +1440,7 @@ impl App {
                     if let Some(bad) = args.iter().skip(1).find(|a| a.starts_with("--") && a.len() > 2 && a[2..].chars().all(|c| c.is_ascii_lowercase() || c == '-')) {
                         let b: String = bad.chars().take(24).collect();
                         return send(json!({"ok":false,"error":format!("click has no option {b}; nothing was done"),
-                            "next":"options: --wait TEXT, --wait-gone TEXT, --timeout S, --at X,Y, --right, --double, --hold S (also: litectl hover TARGET, litectl drag FROM TO)"}));
+                            "next":"litectl help # click takes --wait TEXT, --wait-gone TEXT, --timeout S, --at X,Y, --right, --double, --hold S"}));
                     }
                 }
                 // Round 8 (LITE_NAME_CLICK): `click Reject all` clicks the one shown control
@@ -1490,7 +1499,7 @@ impl App {
                         if let Some(w) = want.filter(|w| *w != id) {
                             return send(json!({"ok":false,"tab":id,
                                 "error":format!("refs are from tab {w}, but tab {id} is shown; nothing was done"),
-                                "next":format!("litectl snapshot (for tab {id}) or litectl tab {w}")}));
+                                "next":format!("litectl snapshot # new refs for tab {id}; or go back: litectl tab {w}")}));
                         }
                     }
                 }
@@ -1511,7 +1520,7 @@ impl App {
                 if kind == "press" && n.is_none() {
                     if let Some(t) = args.get(1).filter(|t| !t.starts_with("--")) {
                         return send(json!({"ok":false,"error":format!("press takes a ref or css:SELECTOR as its target, and {} is neither (or matches nothing shown); no key was sent", t.chars().take(60).collect::<String>()),
-                            "next":"litectl press KEY REF | litectl press KEY css:SELECTOR | litectl press KEY (to what has the focus)"}));
+                            "next":"litectl snapshot # then litectl press, the key, and a ref or css:SELECTOR (neither: what has the focus gets it)"}));
                     }
                 }
                 let doc_js = if by_name { "null".to_string() } else { doc_js.clone() };
@@ -1579,7 +1588,7 @@ impl App {
                     let Some(a) = me.upgrade() else { return };
                     let mut first = match res {
                         Ok(Value::Object(o)) => o,
-                        Ok(_) => return send(json!({"ok":false,"error":"this page has no agent script","next":"litectl open URL"})),
+                        Ok(_) => return send(json!({"ok":false,"error":"this page has no agent script","next":"litectl tabs # or open a page: litectl open ADDRESS"})),
                         Err(e) => return send(json!({"ok":false,"error":format!("{kind} failed: {e}"),"next":"litectl snapshot"})),
                     };
                     let act_doc = first.remove("doc").and_then(|d| d.as_str().map(String::from));
@@ -1588,7 +1597,7 @@ impl App {
                         return match crate::frames::by_path(id, &j.to_string()) {
                             Some(_) if signed && !sure => send(json!({"ok":false,"error":"signed-in site: a key inside a frame may send something; nothing was done","next":"only if the person asked for it: the same command with --confirm"})),
                             Some(fid) => crate::frames::act(&a, id, fid, None, kind, arg, wait, send),
-                            None => send(json!({"ok":false,"tab":id,"error":"the focus is in a frame lite cannot reach; nothing was done","next":"litectl snapshot, then litectl press KEY REF"})),
+                            None => send(json!({"ok":false,"tab":id,"error":"the focus is in a frame lite cannot reach; nothing was done","next":"litectl snapshot # then press the key with a ref"})),
                         };
                     }
                     // r9t frames: `click NAME` with no such control on the top page: look in
@@ -1598,6 +1607,10 @@ impl App {
                         return name_in_frames(&a, id, arg, wait, first, frame_opts.clone(), send);
                     }
                     if first.get("ok") != Some(&Value::Bool(true)) {
+                        if first.contains_key("candidates") {
+                            a.refs_by.borrow_mut().insert(session.clone(), id);
+                            gave_refs(&a.me(), id, act_doc.map(Value::from));
+                        }
                         return send(Value::Object(first)); // refused: nothing was done
                     }
                     let mut out = json!({"ok":true,"tab":id});
@@ -1703,13 +1716,15 @@ fn name_in_frames(a: &App, id: u32, name: String, wait: Option<WaitSpec>, top: s
         }
         if hits.len() > 1 {
             return send(json!({"ok":false,"tab":id,"error":format!("{} controls in frames have that name; nothing was done", hits.len()),
-                "next":"litectl click REF (one of the refs below)","candidates":hits.iter().take(8).map(|h| h.2.clone()).collect::<Vec<_>>()}));
+                "next":format!("litectl click {} # or another of the refs below", hits[0].1),"candidates":hits.iter().take(8).map(|h| h.2.clone()).collect::<Vec<_>>()}));
         }
         let mut v = Value::Object(top);
         if !near.is_empty() {
             near.truncate(8);
             v["candidates"] = json!(near);
-            v["next"] = "litectl click REF (one of the refs below)".into();
+            if let Some(n) = near[0].trim_start_matches('[').split(']').next().filter(|n| n.parse::<u32>().is_ok()) {
+                v["next"] = format!("litectl click {n} # or another of the refs below").into();
+            }
         }
         send(v)
     });
@@ -1734,7 +1749,7 @@ fn query_cmd(a: &App, id: u32, args: Vec<String>, send: Rc<dyn Fn(Value)>) {
             // lite does not know is refused (a selector never starts with --).
             x if x.starts_with("--") && x.len() > 2 && x[2..].chars().all(|c| c.is_ascii_lowercase() || c == '-') => {
                 let b: String = x.chars().take(24).collect();
-                return send(json!({"ok":false,"error":format!("query has no option {b}; nothing was done"),"next":"litectl query 'CSS' [--attrs] [--nth N] [--from N] [--scroll]"}));
+                return send(json!({"ok":false,"error":format!("query has no option {b}; nothing was done"),"next":"litectl query 'li a' --attrs # an example; also --nth N, --from N, --scroll"}));
             }
             _ => {
                 sel.push(args[k].clone());
@@ -1757,7 +1772,7 @@ fn query_cmd(a: &App, id: u32, args: Vec<String>, send: Rc<dyn Fn(Value)>) {
             let Some(a) = me.upgrade() else { return };
             let mut top = match res {
                 Ok(Value::Object(o)) => o,
-                Ok(_) => return send(json!({"ok":false,"error":"this page has no agent script (about:blank, a PDF or an error page)","next":"litectl open URL"})),
+                Ok(_) => return send(json!({"ok":false,"error":"this page has no agent script (about:blank, a PDF or an error page)","next":"litectl tabs # or open a page: litectl open ADDRESS"})),
                 Err(e) => return send(json!({"ok":false,"error":format!("query failed: {e}")})),
             };
             if top.get("ok") != Some(&Value::Bool(true)) {
@@ -1825,7 +1840,7 @@ fn query_cmd(a: &App, id: u32, args: Vec<String>, send: Rc<dyn Fn(Value)>) {
                         _ => {
                             return send(json!({"ok":false,"tab":id,"count":count,
                                 "error":format!("there is no match {n}: the selector matches {count} element(s) now"),
-                                "next":format!("litectl query {q} --nth {n} --scroll (loads more of a list first)")}));
+                                "next":format!("litectl query {q} --nth {n} --scroll # loads more of a list first")}));
                         }
                     }
                 } else {
@@ -1847,7 +1862,7 @@ fn query_cmd(a: &App, id: u32, args: Vec<String>, send: Rc<dyn Fn(Value)>) {
                     }
                 }
                 if count == 0 {
-                    out["next"] = "no element matches; check the selector with litectl snapshot --ids or a wider one".into();
+                    out["next"] = "litectl snapshot --ids # no element matches".into();
                 }
                 out["found"] = json!(found);
                 send(out)
@@ -1890,6 +1905,21 @@ pub fn plain_load_error(e: &str) -> String {
     }
 }
 
+/// A reply just gave refs of page `doc` in tab `id`: they are good until the page changes.
+/// (Only `snapshot` and `query` said so, and a ref from `find`, `look --for` or a refused
+/// click's list was then refused as an old page's.)
+fn gave_refs(me: &std::rc::Weak<App>, id: u32, doc: Option<Value>) {
+    if let (Some(a), Some(d)) = (me.upgrade(), doc.and_then(|d| d.as_str().map(String::from))) {
+        a.with(id, |t| t.snap_doc = Some(d));
+    }
+}
+
+/// `s` as one word of a shell line.
+pub fn shell_word(s: &str) -> String {
+    let s: String = s.chars().filter(|c| !c.is_control()).take(300).collect();
+    if s.chars().all(|c| c.is_ascii_alphanumeric() || "/:.-_~%=,@+".contains(c)) { s } else { format!("'{}'", s.replace('\'', "%27")) }
+}
+
 fn agent_shown() -> bool {
     matches!(std::env::var("LITE_AGENT_SHOWN").as_deref(), Ok("on") | Ok("1") | Ok("yes"))
 }
@@ -1916,7 +1946,7 @@ pub fn wait_failed(res: &Value, gone: bool, ms: u64, did: Option<&str>) -> Value
     // Cloud race 3: controls that came while waiting (the text may need one of them).
     if let Some(a) = res["new_controls"].as_array().filter(|a| !a.is_empty()) {
         v["new_controls"] = a.clone().into();
-        v["next"] = "a control appeared while you waited; if the text needs it: litectl click NAME --wait TEXT (litectl playbook late)".into();
+        v["next"] = "litectl snapshot # a control appeared while you waited (new_controls); the text may need a click on it".into();
     }
     v
 }

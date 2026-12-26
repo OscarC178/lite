@@ -294,7 +294,7 @@ impl App {
         let call = match one {
             Some(n) => format!("return window.__lite.pictureUrl({n})"),
             None if args.is_empty() || args[0] == "--from" => "return window.__lite.pictures()".to_string(),
-            None => return send(json!({"ok":false,"error":"usage: pictures [REF] [--from N]","next":"litectl pictures (each picture with its ref)"})),
+            None => return send(json!({"ok":false,"error":"usage: pictures [REF] [--from N]","next":"litectl pictures # each picture with its ref"})),
         };
         self.js_app(&v, call, move |a, r| {
             let v = match r {
@@ -305,7 +305,7 @@ impl App {
                 let all = v.as_array().cloned().unwrap_or_default();
                 let part: Vec<Value> = all.iter().skip(from - 1).take(40).cloned().collect();
                 let to = from - 1 + part.len();
-                let mut o = json!({"ok":true,"tab":id,"untrusted":true,"count":all.len(),"found":part,"next":"litectl pictures REF saves one to a file"});
+                let mut o = json!({"ok":true,"tab":id,"untrusted":true,"count":all.len(),"found":part,"note":"litectl pictures and a ref saves that one to a file"});
                 if to < all.len() {
                     o["more"] = format!("{} more: litectl pictures --from {}", all.len() - to, to + 1).into();
                 }
@@ -330,7 +330,7 @@ impl App {
                     return glib::ControlFlow::Break;
                 }
                 if st.contains("fail") || st.contains("cancel") || t0.elapsed() > Duration::from_secs(20) {
-                    send(json!({"ok":false,"tab":id,"error":"the picture could not be fetched","next":"litectl shot FILE.png shows the page in full"}));
+                    send(json!({"ok":false,"tab":id,"error":"the picture could not be fetched","next":"litectl shot /tmp/page.png # shows the page in full"}));
                     return glib::ControlFlow::Break;
                 }
                 glib::ControlFlow::Continue

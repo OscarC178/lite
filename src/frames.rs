@@ -591,7 +591,7 @@ pub fn act(a: &App, tab: u32, fid: String, n: Option<u32>, kind: String, arg: St
             // The key goes on to a frame inside this one (it has the focus).
             return match by_path(tab, &format!("{path}.{route}")) {
                 Some(f) => act(a, tab, f, None, kind, arg, wait, send),
-                None => send(json!({"ok":false,"tab":tab,"error":"the focus is in a frame lite cannot reach","next":"litectl snapshot, then litectl press KEY REF"})),
+                None => send(json!({"ok":false,"tab":tab,"error":"the focus is in a frame lite cannot reach","next":"litectl snapshot # then press the key with a ref"})),
             };
         }
         o.insert("tab".into(), tab.into());

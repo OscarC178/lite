@@ -266,7 +266,7 @@ impl App {
             "open" => {
                 let u = crate::ui::to_url(r.args.first().map(|x| x.as_str()).unwrap_or("about:blank"));
                 if let Err(why) = crate::tabs::usable_url(&u) {
-                    Self::refuse(&r, format!("not a usable address ({why}); nothing was opened"), "give a full address such as https://example.org, or words to search for".into());
+                    Self::refuse(&r, format!("not a usable address ({why}); nothing was opened"), "litectl look https://example.org # a full address like this, or words to search for".into());
                     return None;
                 }
                 match self.session_open(&s, &u) {
@@ -277,7 +277,7 @@ impl App {
                         }
                         let _ = r.reply.send(v);
                     }
-                    Err(e) => Self::refuse(&r, e, "litectl tabs, then litectl close N (or litectl close --mine)".into()),
+                    Err(e) => Self::refuse(&r, e, "litectl tabs # then litectl close and a number, or litectl close --mine".into()),
                 }
                 None
             }
@@ -288,7 +288,7 @@ impl App {
                     return None;
                 };
                 if owner.as_deref() != Some(s.as_str()) && !r.any {
-                    Self::refuse(&r, self.not_yours(id, owner.as_deref()), "litectl tabs (your tabs), or litectl open URL".into());
+                    Self::refuse(&r, self.not_yours(id, owner.as_deref()), "litectl tabs # your tabs; or litectl open ADDRESS".into());
                     return None;
                 }
                 if owner.is_none() {
@@ -323,7 +323,7 @@ impl App {
                 let Some(id) = arg_tab(&r) else { return Some(r) };
                 let owner = self.owner_of(id);
                 if owner.as_deref() != Some(s.as_str()) && !r.any && self.with(id, |_| ()).is_some() {
-                    Self::refuse(&r, self.not_yours(id, owner.as_deref()), "litectl tabs (your tabs)".into());
+                    Self::refuse(&r, self.not_yours(id, owner.as_deref()), "litectl tabs # your tabs".into());
                     return None;
                 }
                 Some(r)
@@ -331,7 +331,7 @@ impl App {
             "go" => {
                 let u = crate::ui::to_url(r.args.first().map(|x| x.as_str()).unwrap_or("about:blank"));
                 if let Err(why) = crate::tabs::usable_url(&u) {
-                    Self::refuse(&r, format!("not a usable address ({why}); nothing was opened"), "give a full address such as https://example.org, or words to search for".into());
+                    Self::refuse(&r, format!("not a usable address ({why}); nothing was opened"), "litectl look https://example.org # a full address like this, or words to search for".into());
                     return None;
                 }
                 // Reuse the session's current tab when it is free to load in.
@@ -373,7 +373,7 @@ impl App {
                                 }
                                 let _ = r.reply.send(v);
                             }
-                            Err(e) => Self::refuse(&r, e, "litectl tabs, then litectl close N (or litectl close --mine)".into()),
+                            Err(e) => Self::refuse(&r, e, "litectl tabs # then litectl close and a number, or litectl close --mine".into()),
                         }
                         None
                     }
@@ -391,18 +391,18 @@ impl App {
                     if !others.is_empty() {
                         let list: Vec<String> = others.iter().rev().map(|i| i.to_string()).collect();
                         Self::refuse(&r, format!("session {s}'s current tab was closed; nothing was done; its tabs are {} (most recent first)", list.join(", ")),
-                            format!("litectl tab {} (then run the command again), or litectl look URL", list[0]));
+                            format!("litectl tab {} # then the command again", list[0]));
                         return None;
                     }
-                    Self::refuse(&r, format!("session {s} has no tab yet; this command acts on your session's own tab"), "litectl look URL (or litectl open URL)".into());
+                    Self::refuse(&r, format!("session {s} has no tab yet; this command acts on your session's own tab"), "litectl look https://example.org # with your own address".into());
                     return None;
                 };
                 let Some((owner, state)) = self.with(id, |t| (t.owner.clone(), t.state)) else {
-                    Self::refuse(&r, format!("tab {id}, your session's tab, has been closed; nothing was done"), "litectl tabs, or litectl look URL".into());
+                    Self::refuse(&r, format!("tab {id}, your session's tab, has been closed; nothing was done"), "litectl tabs # or litectl look ADDRESS".into());
                     return None;
                 };
                 if owner.as_deref() != Some(s.as_str()) && !r.any {
-                    Self::refuse(&r, self.not_yours(id, owner.as_deref()), "litectl tabs (your tabs), or litectl look URL".into());
+                    Self::refuse(&r, self.not_yours(id, owner.as_deref()), "litectl tabs # your tabs; or litectl look ADDRESS".into());
                     return None;
                 }
                 if owner.as_deref() != Some(s.as_str()) {
@@ -467,7 +467,7 @@ impl App {
                 }
                 Some(false) if t0.elapsed() > Duration::from_secs(15) => {
                     if let Some(r) = r.take() {
-                        Self::refuse(&r, format!("tab {id} is still waking after 15 s; nothing was done"), "run the command again".into());
+                        Self::refuse(&r, format!("tab {id} is still waking after 15 s; nothing was done"), "litectl tabs # then the command again".into());
                     }
                     glib::ControlFlow::Break
                 }
@@ -552,7 +552,7 @@ impl App {
         if let (Some(id), false) = (id, r.any) {
             if let Some(o) = self.owner_of(id) {
                 Self::refuse(&r, format!("tab {id} belongs to agent session {o}; nothing was done"),
-                    "litectl open URL (a tab of your own), or add --any-session to act on it anyway".into());
+                    "litectl look https://example.org # with your own address: a tab of your own; --any-session acts on this one anyway".into());
                 return None;
             }
         }
@@ -633,11 +633,11 @@ impl App {
         let uri = self.with(id, |t| t.uri.clone()).unwrap_or_default();
         if loading && !uri.starts_with("about:") {
             return (format!("tab {id} is still loading its page; nothing was done"),
-                    format!("litectl wait load (then try again), or litectl tab {id}"));
+                    "litectl sleep 3 # then the command again".into());
         }
         if uri.is_empty() || uri.starts_with("about:") {
             return (format!("tab {id} has no web page yet ({})", if uri.is_empty() { "empty" } else { uri.as_str() }),
-                    "litectl look URL".into());
+                    "litectl look https://example.org # with your own address".into());
         }
         // prod8 (tester 5 item 7, LITE_HTML_STARTING): an HTML page whose agent script is
         // not there yet (a tab just woken or opened among many, under load) is a page still
@@ -647,10 +647,10 @@ impl App {
             let state = self.with(id, |t| t.state);
             if mime.is_empty() || mime.contains("html") || state != Some(crate::tabs::State::Awake) {
                 return (format!("tab {id} is still starting its page (waking or just loaded; its page script is not ready yet); nothing was done"),
-                        format!("litectl wait load (then try again), or litectl tab {id}"));
+                        "litectl sleep 3 # then the command again".into());
             }
         }
         (format!("lite cannot read or act on this kind of page in tab {id} (a PDF, an image, a file listing or an error page); nothing was done"),
-         "litectl reload (if it should be a web page), litectl shot (to see it), or litectl look URL".into())
+         "litectl reload # if it should be a web page; to see it: litectl shot /tmp/page.png".into())
     }
 }
