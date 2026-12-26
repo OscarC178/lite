@@ -29,6 +29,10 @@ fn quiet_ms() -> u64 {
     static Q: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
     *Q.get_or_init(|| std::env::var("LITE_QUIET_MS").ok().and_then(|v| v.parse().ok()).unwrap_or(300))
 }
+fn settle_log() -> bool {
+    static Q: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *Q.get_or_init(|| std::env::var("LITE_SETTLE_LOG").is_ok())
+}
 fn load_work_ms() -> u64 {
     std::env::var("LITE_LOAD_WORK_MS").ok().and_then(|v| v.parse().ok()).unwrap_or(700)
 }
@@ -298,6 +302,11 @@ impl App {
             // script that answers here is the previous page's (prod5 stale guard).
             let here = me.upgrade().and_then(|a| a.view_of(id)).and_then(|v| v.uri()).map(|u| u.split('#').next().unwrap_or("").to_string());
             let arrived = r.as_ref().ok().map(|x| (x["ready"] == "interactive" || x["ready"] == "complete") && x["href"].as_str().map(|h| h.starts_with("http")).unwrap_or(false) && x["href"].as_str() == here.as_deref()).unwrap_or(false);
+            // LITE_SETTLE_LOG=1: what each look at the page said, in lite.log (to trace a slow read).
+            if settle_log() {
+                eprintln!("settle tab {id} at {} ms (clock {}) loading={loading} {}", t0.elapsed().as_millis(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() % 100000).unwrap_or(0),
+                    r.as_ref().map(|x| x.to_string()).unwrap_or_else(|e| format!("error {e}")));
+            }
             if loading && !arrived {
                 return again();
             }
@@ -327,6 +336,10 @@ impl App {
                 Ok(x) => x["ms"].as_u64().unwrap_or(0),
                 Err(_) => 0,
             };
+            // Web test 33: something is fading in or out (agent.js movingNow): up to 700 ms.
+            if t0.elapsed() < Duration::from_millis(700) && r.as_ref().ok().map(|x| x["moving"] == true).unwrap_or(false) {
+                return again();
+            }
             // Speed round: a web page with no text and no controls yet (IMDb and Stack
             // Overflow start that way) gets up to 2.5 s to show something.
             if quiet_want == quiet_ms() && t0.elapsed() < Duration::from_millis(2500)
@@ -438,7 +451,10 @@ impl App {
             // Web test 24: ...but frames now come there by timer, so for the first 150 ms a
             // frame the action asked for is waited for (a sidebar shown in the next frame was
             // "no visible change"); after that a page that asks for frames without end is not.
-            let pt = if fast && e.as_millis() > 150 { pt.saturating_sub(r.as_ref().ok().and_then(|x| x["pf"].as_u64()).unwrap_or(0)) } else { pt };
+            // Web test 33: 600 ms, not 150: a menu that opens 150 ms after the pointer arrives
+            // asks for its frames only then. Frames are counted to a depth of 4, so a page
+            // that asks for them without end stops being waited for by itself.
+            let pt = if fast && e.as_millis() > 600 { pt.saturating_sub(r.as_ref().ok().and_then(|x| x["pf"].as_u64()).unwrap_or(0)) } else { pt };
             let doc = r.as_ref().ok().and_then(|x| x["doc"].as_str()).map(String::from);
             // `most` is 5 s, or 1.5 s for keys that only scroll (Speed round: Reuters kept
             // a request open, so every scroll took 5 s).

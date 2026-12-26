@@ -328,7 +328,10 @@
   const frames = new Map();
   if (RAF) {
     W.requestAnimationFrame = function (fn) {
-      if (!armed || typeof fn !== 'function' || depth >= 2) return RAF.call(this, fn);
+      // Web test 33: to depth 4, as timers are (was 2). A menu that opens on a timer and
+      // then takes two frames to lose its "enter-from" class had those frames uncounted, so
+      // the reply came, and the next query ran, while its items were still see-through.
+      if (!armed || typeof fn !== 'function' || depth >= MAXD) return RAF.call(this, fn);
       let done = false;
       const g = gen;
       // prod7: frames are also counted on their own ('f+'/'f-'), so a tab that cannot

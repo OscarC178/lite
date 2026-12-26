@@ -100,6 +100,30 @@
     fadeSum = any ? sum : -1;
     return moving || (any && fadeSum >= 0 && sum === 0);
   };
+  // Web test 33: a menu that fades in by a CSS transition is still see-through for a
+  // moment after the action that opened it has replied, and a query in that moment
+  // called its items hidden. A short, finite animation on a see-through element is
+  // under way: a read waits for it (700 ms at most, in drive.rs).
+  const movingNow = () => {
+    try {
+      // ...and before it starts: Vue (and libraries built on it) mark an element that is
+      // about to fade with a class ending in -enter-from, and take it off two frames later;
+      // those frames are not always counted for the action. Only while the page changed
+      // within the last second, so a class left on for good costs nothing.
+      if (performance.now() - lastMut < 1000 && document.querySelector('[class*="-enter-from"], [class*="-leave-from"]')) return true;
+      if (!document.getAnimations) return false;
+      let k = 0;
+      for (const a of document.getAnimations()) {
+        if (++k > 60) break;
+        if ((a.playState !== 'running' && !a.pending) || !a.effect || !a.effect.getComputedTiming) continue;
+        const t = a.effect.getComputedTiming();
+        if (!isFinite(t.endTime) || t.endTime > 2000) continue;
+        const el = a.effect.target;
+        if (el && parseFloat(getComputedStyle(el).opacity) < 0.5) return true;
+      }
+    } catch (_) { /* no animations here */ }
+    return false;
+  };
   // Web test 20: boxes inside the page that scroll on their own (a scrollspy pane, a chat
   // log). Found once per page and again after 5 s; their positions are read before and
   // after an action so a reply can say that one moved (the page's own position had not).
@@ -133,7 +157,7 @@
       await new Promise((r) => setTimeout(r, 100));
     }
   };
-  lite.idle = () => ({ doc: lite.doc, href: location.href.split('#')[0], ms: Math.round(performance.now() - lastMut), ready: document.readyState, fade: fadeNow(),
+  lite.idle = () => ({ doc: lite.doc, href: location.href.split('#')[0], ms: Math.round(performance.now() - lastMut), ready: document.readyState, fade: fadeNow(), moving: movingNow(),
     pt: Math.max(pendT, 0), pn: Math.max(pendN, 0), pf: Math.max(pendF, 0),
     blank: /^http/.test(location.protocol) && !!document.body && !document.querySelector('a[href],button,input,img,canvas,video,svg,iframe')
       && !document.body.innerText.trim() });
