@@ -163,6 +163,37 @@ passed twice' worth of its files (fix10, prod5_errors, prod3_replies) in this ru
 - Timing spread on the hosted machine is wide; a real Mac has not been measured.
 - No AI has driven the Mac build on public sites.
 
+## Late evening, 26 December: after the separate QA pass (`c57bc1c`)
+
+A separate reviewer read the branch's Mac changes and found four defects, all fixed in
+`cb66022`: a load was treated as replaced as soon as the next was asked for, though a
+refused load, a download or a #fragment leaves the old one running (now replaced only once
+the next starts); a load WebKit never reports on was waited for 10 s (now cleared on a
+refusal, a download, a stop and a process end); the blank-commit guard could swallow a real
+`about:blank` (now only in a new tab's first 5 s); and WebKit processes whose view had gone
+by quit were in no list (now every one ever seen is kept and ended at quit).
+
+Run 52003280171 on `c57bc1c`, hosted Mac (virtual Apple M1):
+
+| What | Result |
+|---|---|
+| Build, unit tests | pass (35 + 4) |
+| Functional checks | 149 of 151, 94 of 96, 135 of 138: **378 of 385, no new failure** |
+| Smoke | **every line passes**, "nothing of WebKit's is left 10 s after quit" and the cookie included |
+| Window test | 6 of 6 |
+| Fixed tasks | 8 of 8 in 21 s, 8 of 8 in 18 s (Linux 17 s, 15 s) |
+
+Timing, ms, two passes (Linux the same evening in brackets): small look 181, 181 (173);
+small click 65, 82 (56); small fill 57, 64 (56); small steps x5 268, 353 (260); big look
+249, 283 (233); big click, no change 133, 142 (119); big click, change 148, 164 (132); big
+fill 126, 117 (145); big steps x5 654, 824 (658). The first pass is within 5% of Linux on
+all but single clicks (about 15% slower); the second pass is 10 to 35% slower. The hosted
+Mac's own spread is that wide.
+
+Not shown: the quit fix passed in this one run; the fault it cures appeared in 1 run of 4
+before, so one pass does not prove it. No real Mac has been measured. No AI has driven the
+Mac build on public sites. The branch is not merged: main is paused at the owner's side.
+
 ## Runs of 26 December, afternoon (where the Mac build stands)
 
 All on GitHub's hosted Mac (virtual Apple M1, 3 cores, macOS 15). Several jobs were
