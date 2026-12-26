@@ -2247,7 +2247,7 @@ impl App {
                     // A blank commit while a web address is awaited, with no failure
                     // recorded, is the old load: not this one.
                     if cfg!(target_os = "macos") && (u.is_empty() || u.starts_with("about:"))
-                        && a.with(id, |t| t.go_fail.is_none() && t.go_wait.as_ref().map(|(_, w)| !w.starts_with("about:")).unwrap_or(false)).unwrap_or(false) {
+                        && a.with(id, |t| t.go_fail.is_none() && t.committed_uri.is_empty() && t.go_wait.as_ref().map(|(at, w)| !w.starts_with("about:") && at.elapsed() < std::time::Duration::from_secs(5)).unwrap_or(false)).unwrap_or(false) {
                         return;
                     }
                     // prod6: a person's click or key in an agent session's tab led here.

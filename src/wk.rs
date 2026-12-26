@@ -151,6 +151,15 @@ fn refresh_pids() {
             }
         }
     });
+    // QA of 26 December: a process whose view has gone by quit (a closed start tab's, a
+    // sleeping tab's) was in no list at quit and outlived lite. Every one ever seen is kept.
+    if let Ok(mut h) = HELPERS.lock() {
+        for p in &out {
+            if *p > 0 && !h.contains(p) {
+                h.push(*p);
+            }
+        }
+    }
     // A page process that did not end when asked still counts as lite's memory.
     ENDING.with(|e| {
         let mut e = e.borrow_mut();
@@ -1233,6 +1242,9 @@ mod imp {
         /// about a replaced load is not passed on.
         pub(super) nav_now: RefCell<Option<Retained<WKNavigation>>>,
         pub(super) nav_old: RefCell<Vec<Retained<WKNavigation>>>,
+        /// The load asked for and not yet started: it replaces nav_now only once WebKit
+        /// starts it (a refused load, a download or a #fragment leaves the old load be).
+        pub(super) nav_next: RefCell<Option<Retained<WKNavigation>>>,
         /// When load_uri asked for a load that WebKit has not yet said anything about.
         pub(super) nav_asked: Cell<Option<std::time::Instant>>,
         pub(super) killed: Cell<bool>,
@@ -1603,14 +1615,36 @@ impl WebView {
         // cancelled (taken for the new address failing) or as committed (taken for the
         // new page arriving): the first read came back blank or as "did not arrive".
         let imp = self.imp();
-        imp.nav_asked.set(Some(std::time::Instant::now()));
-        if let Some(old) = imp.nav_now.replace(n) {
-            let mut o = imp.nav_old.borrow_mut();
-            o.push(old);
-            if o.len() > 4 {
-                o.remove(0);
+        if n.is_some() {
+            imp.nav_asked.set(Some(std::time::Instant::now()));
+        }
+        // One asked for before this and never started is replaced for good.
+        if let Some(old) = imp.nav_next.replace(n) {
+            self.retire(old);
+        }
+    }
+    fn retire(&self, old: Retained<WKNavigation>) {
+        let mut o = self.imp().nav_old.borrow_mut();
+        o.push(old);
+        if o.len() > 8 {
+            o.remove(0);
+        }
+    }
+    /// WebKit started `n`: if it is the load last asked for, the one before it is replaced.
+    fn now_started(&self, n: Option<&WKNavigation>) {
+        let imp = self.imp();
+        let Some(n) = n else { return };
+        let is_next = imp.nav_next.borrow().as_ref().map(|x| std::ptr::eq(Retained::as_ptr(x), n as *const WKNavigation)).unwrap_or(false);
+        if is_next {
+            let next = imp.nav_next.borrow_mut().take();
+            if let Some(old) = imp.nav_now.replace(next) {
+                self.retire(old);
             }
         }
+    }
+    /// The load asked for will not be reported on (refused, a download, stopped, process gone).
+    fn not_coming(&self) {
+        self.imp().nav_asked.set(None);
     }
     /// Is `n` a load that a later load_uri replaced?
     fn superseded(&self, n: Option<&WKNavigation>) -> bool {
@@ -1685,6 +1719,7 @@ impl WebView {
     pub fn stop_loading(&self) {
         // SAFETY: plain call.
         unsafe { self.wk().stopLoading() };
+        self.not_coming();
     }
     pub fn can_go_back(&self) -> bool {
         // SAFETY: plain property read.
@@ -2002,9 +2037,15 @@ define_class!(
                     let d = PolicyDecision { what: Box::new(NavigationPolicyDecision(act)), main, ignored: Cell::new(false) };
                     ask!(&v, policy, &d, kind);
                     if d.ignored.get() {
+                        if main {
+                            v.not_coming();
+                        }
                         return;
                     }
                     say = if a.shouldPerformDownload() { WKNavigationActionPolicy::Download } else { WKNavigationActionPolicy::Allow };
+                    if main && a.shouldPerformDownload() {
+                        v.not_coming();
+                    }
                     // lite's own scripts run in any case: this is about the page's.
                     let on = v.imp().settings.get().map(|s| s.enables_javascript() && s.enables_javascript_markup()).unwrap_or(true);
                     p.setAllowsContentJavaScript(on);
@@ -2037,6 +2078,7 @@ define_class!(
         #[unsafe(method(webView:didStartProvisionalNavigation:))]
         fn started(&self, _k: &WKWebView, _n: Option<&WKNavigation>) {
             cb("load started", || if let Some(v) = self.ivars().upgrade().filter(|v| !v.superseded(_n)) {
+                v.now_started(_n);
                 v.imp().nav_asked.set(None);
                 v.imp().killed.set(false);
                 emit!(&v, load, LoadEvent::Started)
@@ -2049,6 +2091,7 @@ define_class!(
         #[unsafe(method(webView:didCommitNavigation:))]
         fn committed(&self, _k: &WKWebView, _n: Option<&WKNavigation>) {
             cb("load committed", || if let Some(v) = self.ivars().upgrade().filter(|v| !v.superseded(_n)) {
+                v.now_started(_n);
                 v.imp().nav_asked.set(None);
                 refresh_pids();
                 v.imp().killed.set(false);
@@ -2084,6 +2127,7 @@ define_class!(
         #[unsafe(method(webViewWebContentProcessDidTerminate:))]
         fn ended(&self, _k: &WKWebView) {
             cb("page process ended", || if let Some(v) = self.ivars().upgrade() {
+                v.not_coming();
                 refresh_pids();
                 v.drop_requests();
                 // One ending that lite asked for is told once; the next is a crash.
