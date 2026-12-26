@@ -1,5 +1,8 @@
 # Hand-over: continue the Mac work here
 
+**The `lite` folder (the clone of this repository) is now the only place for building and testing Lite.**
+**The older `lite-browser` folder beside it is kept to read, not to build or test in.**
+
 Written 26 December 2026 for the session that has been doing the Mac port.
 
 ## What changed
