@@ -867,7 +867,7 @@ impl App {
         // prod4 (fault 5J): while an address an agent asked for has not arrived, reads
         // would give the previous page's text, title and address. They reply with an
         // error instead, said at the moment the reply is ready.
-        let reads = matches!(r.cmd.as_str(), "snapshot" | "read" | "find" | "outline" | "query" | "look");
+        let reads = matches!(r.cmd.as_str(), "snapshot" | "read" | "find" | "outline" | "query" | "data" | "look");
         let me_gw = self.me.clone();
         let send = move |mut v: Value| {
             // prod4: an error page (HTTP 4xx/5xx) says so, with its status number.
@@ -988,7 +988,7 @@ impl App {
         };
         self.attach(id);
         // Round 7 (#155, LITE_REF_TAB): commands that hand out refs tie them to this tab.
-        if matches!(r.cmd.as_str(), "snapshot" | "find" | "outline" | "read" | "look" | "query") {
+        if matches!(r.cmd.as_str(), "snapshot" | "find" | "outline" | "read" | "look" | "query" | "data") {
             self.refs_tab.set(Some(id));
             self.refs_by.borrow_mut().insert(r.session.clone(), id);
         }
@@ -1159,6 +1159,57 @@ impl App {
                         }
                         Ok(_) => send(json!({"ok":false,"error":"this page has no agent script (about:blank, a PDF or an error page)"})),
                         Err(e) => send(json!({"ok":false,"error":format!("look failed: {e}")})),
+                    });
+                }));
+            }
+            // data ROW NAME=SELECTOR[@ATTR]... [--from N]: records as JSON, one a line.
+            "data" => {
+                let from = flag_num(&args, "--from").unwrap_or(1).max(1) as usize;
+                let mut a: Vec<String> = args.clone();
+                if let Some(i) = a.iter().position(|x| x == "--from") {
+                    a.drain(i..(i + 2).min(a.len()));
+                }
+                let spec: Option<Vec<Value>> = a.iter().skip(1).map(|p| {
+                    let (n, s) = p.split_once('=')?;
+                    let ok = !n.is_empty() && n.chars().all(|c| c.is_alphanumeric() || c == '_' || c == '-');
+                    // `@attr` at the end only (a selector may hold an @ inside quotes).
+                    let (sel, at) = match s.rsplit_once('@') {
+                        Some((x, y)) if !y.is_empty() && y.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') => (x, y),
+                        _ => (s, ""),
+                    };
+                    ok.then(|| json!([n, sel.trim(), at.to_ascii_lowercase()]))
+                }).collect();
+                let Some(spec) = spec.filter(|s| !s.is_empty() && s.len() <= 20) else {
+                    return send(json!({"ok":false,"error":"usage: data ROW-SELECTOR NAME=SELECTOR[@ATTRIBUTE]... [--from N]",
+                        "next":"litectl data 'li.item' name=h3 price=.price link='a@href'"}));
+                };
+                let call = format!("window.__lite.data({}, {})", js_str(&a[0]), Value::Array(spec));
+                self.settle_f(id, Box::new(move |a, _ms, _capped, _f| {
+                    let Some(v) = a.view_of(id) else { return send(a.gone(id)) };
+                    a.js(&v, format!("return window.__lite && window.__lite.data ? {call} : null"), move |res| match res {
+                        Ok(Value::Object(o)) if o.get("ok") == Some(&Value::Bool(false)) => send(Value::Object(o)),
+                        Ok(Value::Object(o)) => {
+                            let lines: Vec<Value> = o["lines"].as_array().cloned().unwrap_or_default();
+                            let (mut size, mut found) = (0, vec![]);
+                            for l in lines.iter().skip(from - 1) {
+                                size += l.as_str().map(|s| s.len()).unwrap_or(0) + 1;
+                                if size > 12000 && !found.is_empty() {
+                                    break;
+                                }
+                                found.push(l.clone());
+                            }
+                            let to = from - 1 + found.len();
+                            let mut out = json!({"ok":true,"tab":id,"untrusted":true,"count":o["count"],"url":o["url"],"data":found});
+                            if to < lines.len() {
+                                out["more"] = format!("{} more records: the same command with --from {}", lines.len() - to, to + 1).into();
+                            }
+                            if lines.is_empty() {
+                                out["next"] = "no element matches the row selector: litectl query 'SELECTOR' --attrs shows what is there".into();
+                            }
+                            send(out)
+                        }
+                        Ok(_) => send(json!({"ok":false,"error":"this page has no agent script"})),
+                        Err(e) => send(json!({"ok":false,"error":format!("data failed: {e}")})),
                     });
                 }));
             }

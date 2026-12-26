@@ -649,10 +649,10 @@
       for (const e of els) {
         const n = clean(e.getAttribute('aria-label') || e.textContent, 30);
         if (n && !names.includes(n)) names.push(n);
-        if (names.length >= 10) break;
+        if (names.length >= 6) break;
       }
       if (!names.length) return '';
-      const more = els.length > names.length && names.length >= 10 ? ' ...' : '';
+      const more = els.length > names.length && names.length >= 6 ? ' ...' : '';
       return names.map((n) => `"${n}"`).join(', ') + more + ' (hidden; click the opener first)';
     } catch (_) { return ''; }
   };
@@ -666,7 +666,7 @@
   const shownOther = (el, nm) => {
     const t = el.tagName;
     if (t === 'INPUT' || t === 'SELECT' || t === 'TEXTAREA') return '';
-    const tx = clean(unhide(itext(el)), 40);
+    const tx = clean(unhide(itext(el)), 200);
     if (!tx || !/[\p{L}\p{N}]/u.test(tx)) return '';
     // Invisible format characters (zero-width space...) do not make the two differ.
     const vis = (x) => deacc(x).replace(/\p{Cf}/gu, '');
@@ -676,7 +676,7 @@
     if (!b.length || a.join(' ') === b.join(' ')) return '';
     const A = new Set(a);
     if (b.every((w) => A.has(w))) return '';
-    return tx;
+    return clean(tx, 40);
   };
   const lineOf = (el) => {
     const role = roleOf(el);
@@ -860,8 +860,16 @@
     try { all = collect(F || null); } finally { showIds = false; }
     const lines = [];
     let size = 0, i = from - 1;
+    const isLink = (x) => x && /^\[\d+\] link /.test(x.line);
+    let links = 0;
     for (; i < all.length; i++) {
       if (size + all[i].line.length > 2000 && lines.length) break;
+      // From the top, a run of 16 links or more gives its first 10 (--from N gives all).
+      links = isLink(all[i]) ? links + 1 : 0;
+      if (from === 1 && links === 11) {
+        let e = i; while (isLink(all[e])) e++;
+        if (e - i >= 6) { lines.push(`(${e - i} more links here: snapshot --from ${i + 1}, or click NAME)`); size += 60; i = e - 1; links = 0; continue; }
+      }
       let line = all[i].line;
       // Web test 3: a control that lies wholly under something else was listed like any
       // other. In a snapshot (not in every reply: it costs a hit test each) it is marked.
@@ -899,7 +907,7 @@
     if (OPTS.video) { const v = videoLine(); if (v) r.video = v; }
     if (i < all.length) r.more = `${all.length - i} more lines: litectl snapshot --from ${i + 1}`;
     // Round 5, idea 2: a cut list says how much of it has been seen.
-    if (RJ && (i < all.length || from > 1)) r.progress = `You have seen lines ${from}-${i} of ${all.length} (${pct(i, all.length)}%) of this page's controls and headings`;
+    if (RJ && (i < all.length || from > 1)) r.progress = `lines ${from}-${i} of ${all.length} (${pct(i, all.length)}%) of this page's controls and headings`;
     return r;
   };
 
@@ -942,6 +950,24 @@
         const now = sl.selectedOptions[0] ? clean(sl.selectedOptions[0].text, 80) : '';
         text = text.slice(0, i) + now + text.slice(i + all.length);
         at = i + now.length;
+      }
+    }
+    // As in look: a long menu is one line, and a name the page cut short is given whole.
+    // innerText is searched in page order, so the same words elsewhere are not touched.
+    if (el && !n) {
+      let at = 0;
+      const tidy = (x) => x.replace(/[ \t]+/g, ' ').replace(/\n\s*\n+/g, '\n').trim();
+      for (const e of el.querySelectorAll(all ? 'a[title]' : 'ul,ol,a[title]')) {
+        if (e.tagName === 'A') {
+          const t = tidy(e.innerText || ''), f = uncut(t, e), i = f === t ? -1 : text.indexOf(t, at);
+          if (i >= 0) { text = text.slice(0, i) + f + text.slice(i + t.length); at = i + f.length; }
+          continue;
+        }
+        if (!e.closest(MENU) || !shown(e)) continue;
+        const t = tidy(e.innerText || ''), names = t.split('\n').map((x) => x.trim()).filter(Boolean);
+        if (names.length < MENU_MIN || e.querySelectorAll('a[href]').length < names.length * 0.9) continue;
+        const i = text.indexOf(t, at);
+        if (i >= 0) { const m = menuLine(names); text = text.slice(0, i) + m + text.slice(i + t.length); at = i + m.length; }
       }
     }
     // Web test 12: text inside shadow roots is not part of innerText: a read left out the
@@ -1019,6 +1045,24 @@
   const IX_INLINE = new Set(['A', 'ABBR', 'B', 'BDI', 'BDO', 'CITE', 'CODE', 'DATA', 'DFN', 'EM', 'FONT', 'I', 'KBD', 'MARK', 'Q',
     'S', 'SAMP', 'SMALL', 'SPAN', 'STRONG', 'SUB', 'SUP', 'TIME', 'U', 'VAR', 'WBR', 'LABEL', 'IMG', 'BIG', 'TT', 'INS', 'DEL', 'NOBR']);
   let ix = null, ixAt = -1, ixKey = '';
+  // A name the page cut short ("The Road to Little ...") whose title attribute holds the
+  // whole of it: the whole of it, else the text as it is.
+  const uncut = (t, el) => {
+    const m = /^(.{4,}?)\s*(\.\.\.|…)$/.exec(t);
+    if (!m || !el) return t;
+    const e = el.closest('[title]') || (el.children.length === 1 && el.querySelector('[title]')), full = e ? clean(e.getAttribute('title'), 200) : '';
+    return full.length > m[1].length && full.toLowerCase().startsWith(m[1].toLowerCase()) ? full : t;
+  };
+  // Is this block one link of a menu (navigation, a side column, the page's foot)?
+  const MENU = 'nav,aside,footer,[role=navigation],[role=contentinfo],[role=complementary]';
+  const menuLink = (b) => {
+    const e = b.el;
+    if (!e || b.h || b.text.length > 80 || !e.closest(MENU) || e.closest('td,th')) return false;
+    const a = e.tagName === 'A' ? e : e.querySelector('a[href]');
+    return !!a && norm(a.textContent).length >= b.text.length - 3;
+  };
+  const MENU_MIN = 12;
+  const menuLine = (names) => `(menu of ${names.length} links: ${names.slice(0, 6).map((t) => clean(t, 40)).join(' | ')} | … ; find TEXT searches it, click NAME works)`;
   // r9t frames: `F` (see collect) adds each frame's text where its <iframe> sits, marked
   // with the frame's address. Blocks from frames have no element here: they carry the
   // frame's own ref (`ref`) and whether it is hidden (`hid`). A same-site frame with no
@@ -1064,8 +1108,8 @@
       if (!root) return;
       let cur = null, buf = '';
       const flush = () => {
-        const t = buf.replace(/\s+/g, ' ').trim();
-        if (t && cur) { blocks.push({ el: cur, text: t, start: total, h: headLevel(cur), frame, fe }); total += t.length + 1; }
+        let t = buf.replace(/\s+/g, ' ').trim();
+        if (t && cur) { t = uncut(t, cur); blocks.push({ el: cur, text: t, start: total, h: headLevel(cur), frame, fe }); total += t.length + 1; }
         buf = '';
       };
       const tw = (root.ownerDocument || root).createTreeWalker(root, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT, {
@@ -1190,10 +1234,21 @@
       let j = 0;
       for (const k of at) { while (j + 1 < I.blocks.length && I.blocks[j + 1].start <= k) j++; hitBlocks.add(j); }
     }
+    const rowsSeen = new Set();
     for (const k of at) {
       {
         while (bi + 1 < I.blocks.length && I.blocks[bi + 1].start <= k) bi++;
         const i = bi, b = I.blocks[i], o = k - b.start;
+        // A match in a table cell gives the whole row, once, under its table's caption.
+        const tr = b.el && b.el.closest('td,th') && b.el.closest('tr'), rt = tr ? norm([...tr.cells].map((c) => norm(c.innerText || c.textContent)).filter(Boolean).join(' | ')) : '';
+        if (rt && rt.length <= 300) {
+          if (rowsSeen.has(tr)) continue;
+          rowsSeen.add(tr);
+          const tb = tr.closest('table'), cap = tb && tb.caption ? norm(tb.caption.textContent) : '', sc = sectionOf(I, i), under = cap || (sc && sc !== b ? sc.text : '');
+          const w = [under ? `in "${clean(under, cap ? 80 : 40)}"` : '', bshown(b) ? '' : 'hidden'].filter(Boolean);
+          hits.push(`[${bref(b)}] ${rt}${w.length ? ` (${w.join('; ')})` : ''}`);
+          continue;
+        }
         let a = Math.max(0, o - 70), z = Math.min(b.text.length, o + want.length + 70);
         if (FIX6 && b.text.length <= 200) { a = 0; z = b.text.length; } // r9u fix6: a short block whole
         // r9u fix10: a long block gives the whole sentence that holds the match and the
@@ -1249,18 +1304,24 @@
       }
     }
     from = Math.max(1, from | 0);
+    // What the page shows comes first; more than 5 hidden matches after shown ones wait
+    // for --from.
+    const isHid = (h) => / \((?:[^()]*; )?hidden(?:; [^()]*)?\)$/.test(h), nShown = hits.filter((h) => !isHid(h)).length;
+    const fold = nShown && hits.length - nShown > 5;
+    if (fold) hits.sort((x, y) => isHid(x) - isHid(y));
     const lines = [];
     let size = 0, i = from - 1;
     for (; i < hits.length; i++) {
+      if (fold && from <= nShown && i >= nShown) break;
       if (size + hits[i].length > 3000 && lines.length) break;
       lines.push(hits[i]); size += hits[i].length + 1;
     }
     const r = { doc: lite.doc, url: location.href, matches: hits.length,
-      progress: `Searched the whole page (${I.blocks.length} text blocks, hidden text included): ${hits.length} match${hits.length === 1 ? '' : 'es'}` +
-        (hits.length > lines.length ? `; showing ${from}-${i}` : ''), found: lines };
+      found: lines };
+    if (hits.length > lines.length) r.progress = `showing matches ${from}-${i} of ${hits.length} (the whole page was searched, hidden text too)`;
     const an = awayNote(I);
     if (an) r.unsearched = an;
-    if (i < hits.length) r.more = `${hits.length - i} more matches: litectl find "${clean(q, 40)}" --from ${i + 1}`;
+    if (i < hits.length) r.more = `${hits.length - i} more matches${fold && i >= nShown ? ' (hidden text)' : ''}: litectl find "${clean(q, 40)}" --from ${i + 1}`;
     // fix2 (gap A): ids, classes and attributes are not text; say where to look.
     if (!hits.length) r.next = "not in the text? litectl query 'CSS selector' --attrs shows ids, classes, attributes";
     return r;
@@ -1351,6 +1412,26 @@
     // of steps use this; `--all` in the condition counts every match).
     if (P3) { let k = 0; for (let i = 0; i < list.length && i < 20000; i++) if (shown(list[i])) k++; r.count_shown = k; }
     return r;
+  };
+
+  // data ROW NAME=SELECTOR[@ATTR]...: one record for each element ROW matches, as JSON.
+  // An empty selector is the row itself; @href and @src give the full address. The page is
+  // only read; password values are never given. A part that is not there is null.
+  lite.data = (row, spec) => {
+    let rows;
+    try { rows = [...document.querySelectorAll(row)]; for (const [, s] of spec) if (s) document.querySelector(s); } catch (_) {
+      return { ok: false, error: 'not a valid CSS selector; nothing was read', next: "litectl data 'li.item' name=h3 price=.price link='a@href'" };
+    }
+    const one = (e, a) => {
+      if (!e) return null;
+      if (e.tagName === 'INPUT' && (e.type === 'password' || (e.type === 'hidden' && SECRETISH.test(e.name || e.id || ''))) && (!a || a === 'value')) return e.value ? '(not shown)' : '';
+      if (a) return /^(href|src)$/.test(a) && e[a] ? String(e[a]).slice(0, 500) : e.hasAttribute(a) ? clean(e.getAttribute(a), 500) : null;
+      if (/^(INPUT|TEXTAREA)$/.test(e.tagName)) return /^(checkbox|radio)$/.test(e.type) ? String(e.checked) : clean(e.value, 500);
+      if (e.tagName === 'SELECT') return clean(e.selectedOptions[0] ? e.selectedOptions[0].text : '', 200);
+      return clean(uncut(norm(e.innerText || e.textContent), e), 500);
+    };
+    const out = rows.slice(0, 1000).map((r) => JSON.stringify(Object.fromEntries(spec.map(([n, s, a]) => [n, one(s ? r.querySelector(s) : r, a)]))));
+    return { ok: true, doc: lite.doc, url: location.href, count: rows.length, lines: out };
   };
 
   // Round 9 (LITE_UPLOAD): put a file lite read from disk (the agent named its path)
@@ -1541,11 +1622,11 @@
       const fixed = vis('[role=dialog], [aria-modal=true], [class*=consent i], [id*=consent i], [class*=cookie i], [id*=cookie i]');
       if (fixed.some((e) => /cookie|consent/i.test(e.innerText || '') && e.querySelector('button, a'))) out.push('cookies');
       const groups = new Set(vis('input[type=radio]').map((r) => r.name || r.closest('fieldset, [role=radiogroup]')));
-      if (groups.size >= 3 || vis('[role=radiogroup]').length >= 3) out.push('list');
-      if (vis('input[role=combobox], input[list], input[aria-autocomplete], input[aria-controls], input[type=search]').length) out.push('suggest');
-      if (vis('[role=tab]').length >= 2 || vis('details:not([open])').length >= 1 || vis('[aria-expanded=false]').length >= 2) out.push('tabs');
-      if (vis('input:not([type=hidden]), select, textarea').length >= 2 && names.some((n) => /^(next|continue)\b/.test(n))) out.push('form');
-      if (document.querySelector('a[rel=next], [aria-label*=pagination i], [class*=pagination i]') || names.some((n) => /^(next page|page \d+|load more|show more)/.test(n)) || vis('select').some((x) => /sort/i.test((x.name || '') + (x.id || '') + (x.getAttribute('aria-label') || '')))) out.push('pages');
+      if (groups.size >= 3 || vis('[role=radiogroup]').length >= 3) { /* list: in the guide */ }
+      if (vis('input[role=combobox], input[list], input[aria-autocomplete], input[aria-controls], input[type=search]').length) { /* suggest: in the guide */ }
+      if (vis('[role=tab]').length >= 2 || vis('details:not([open])').length >= 1 || vis('[aria-expanded=false]').length >= 2) { /* tabs: in the guide */ }
+      if (vis('input:not([type=hidden]), select, textarea').length >= 2 && names.some((n) => /^(next|continue)\b/.test(n))) { /* form: in the guide */ }
+      if (document.querySelector('a[rel=next], [aria-label*=pagination i], [class*=pagination i]') || names.some((n) => /^(next page|page \d+|load more|show more)/.test(n)) || vis('select').some((x) => /sort/i.test((x.name || '') + (x.id || '') + (x.getAttribute('aria-label') || '')))) { /* pages: in the guide */ }
       if (vis('iframe').some((f) => big(f, 100, 40))) out.push('frames');
       if (vis('[aria-busy=true], [class*=loading i], [class*=spinner i], [class*=skeleton i]').length) out.push('late');
     } catch (e) { return ''; }
@@ -1564,10 +1645,10 @@
     let upto = 0;
     for (const [e, g] of M.ends) { if (e > end) break; upto = g; }
     const r = { doc: lite.doc, url: location.href, title: document.title,
-      given: `${Math.min(M.given, M.total)} of ${M.total} characters of this page's text (${M.mode})`,
+      given: `${Math.min(M.given, M.total)} of ${M.total} characters (${M.mode})`,
       given_upto: Math.min(upto, M.total), total: M.total,
       text: M.out.slice(from, end), size: M.out.length, next: end < M.out.length ? end : 0 };
-    if (M.counts.length) r.matches_for = M.counts.join(', ');
+    if (M.counts.length === 1 || M.stopped) r.matches_for = M.counts.join(', ');
     if (M.stopped) r.stopped = M.stopped;
     if (!from && !F) { const pb = pbHint(); if (pb) r.playbook = pb; }
     if (!from) { const st = styleText(); if (st.length) r.style_text = 'drawn by the page\'s style, not part of its text below: ' + st.map((t) => `"${t}"`).join(', '); }
@@ -1648,43 +1729,21 @@
       // r9u fix9: a short hidden run (a closed menu's items) is shown whole on the line,
       // so the agent can click an item without opening the menu first to read it.
       // Scorecard: the advice is given once a reply; later lines are the size and words only.
-      if (FIX9 && hidRun <= 240) out += `(hidden text left out: "${hidParts.map((t) => clean(t, 60)).join(' | ')}"${hidMenu && !toldMenu ? '; to click an item, click its menu first' : ''})\n`;
+      // A word or two for screen readers, or a closed menu's few items: only the latter is
+      // worth a line. The size of all of it is on `given:`.
+      if (hidRun < 60 && !hidMenu) { /* counted only */ }
+      else if (FIX9 && hidRun <= 240) out += `(hidden text left out: "${hidParts.map((t) => clean(t, 60)).join(' | ')}"${hidMenu && !toldMenu ? '; to click an item, click its menu first' : ''})\n`;
       else out += `(hidden text left out: ${hidRun} characters, starting "${clean(hidHead, 40)}"${toldFind ? '' : '; litectl find TEXT searches it'})\n`;
       if (hidRun <= 240) toldMenu = toldMenu || hidMenu; else toldFind = true;
       hidAll += hidRun; hidRun = 0; hidHead = ''; hidParts = []; hidMenu = false;
     };
-    if (shownTotal <= limit || !qs.length) {
+    // --for gives the items that hold the words, on a short page as on a long one (the whole
+    // page used to follow them: 8,500 characters where one row was asked for). When no word
+    // is on a page that fits, the page itself is the answer.
+    const some = qs.some((q) => findAt(q.toLowerCase()).length);
+    if (!qs.length || shownTotal <= 1500 || (!some && shownTotal <= limit)) {
       mode = shownTotal <= limit ? 'whole page' : 'start of page';
-      // r9u fix10: --for on a page that fits: the matching items come first (up to 5 per
-      // word, 300 characters each), then the whole page, so a match deep in a long list
-      // is not past the agent's own cut of the reply. Pages under 1,500 characters as before.
-      if (FIX10 && qs.length && shownTotal > 1500) {
-        for (const q of qs) {
-          const at = findAt(q.toLowerCase());
-          if (!at.length) continue;
-          out += `== matches for "${clean(q, 60)}" first (the whole page follows):\n`;
-          let bi = 0, n = 0;
-          const seenM = new Set();
-          for (const k of at) {
-            while (bi + 1 < I.blocks.length && I.blocks[bi + 1].start <= k) bi++;
-            const b = I.blocks[bi];
-            let item = b.el ? (b.el.closest && b.el.closest(ITEM)) || b.el : b;
-            for (let p = b.el ? item.parentElement : null; p && p !== document.body && p !== document.documentElement; p = p.parentElement) {
-              if (boxLen(p) > 300) break;
-              item = p;
-            }
-            if (seenM.has(item)) continue;
-            seenM.add(item);
-            let t = item === b || item === b.el ? b.text : norm(item.innerText || item.textContent);
-            if (!t.toLowerCase().includes(q.toLowerCase())) t = b.text;
-            if (t.length > 300) { const [a, z] = sentenceSpan(t, Math.max(0, t.toLowerCase().indexOf(q.toLowerCase())), q.length); t = (a > 0 ? '…' : '') + t.slice(a, z) + (z < t.length ? '…' : ''); }
-            out += `[${bref(b)}] ${t}\n`;
-            if (++n >= 5) { if (at.length > 5) out += `(${at.length - 5} more matches in the page below)\n`; break; }
-          }
-        }
-        if (out) out += '== whole page:\n';
-      }
-      let lastFrame = null, lastRow = null;
+      let lastFrame = null, lastRow = null, menuEnd = 0, menuAll = 0;
       let cutAt = -1;
       for (let bx = 0; bx < I.blocks.length; bx++) {
         const b = I.blocks[bx];
@@ -1695,6 +1754,13 @@
         if (op && !op.selected) { const sl = op.closest('select'); if (sl && !sl.multiple && sl.size < 2 && shown(sl)) continue; }
         if (skipHidden && !bshown(b)) { if (!hidRun) hidHead = b.text; hidRun += b.text.length; hidParts.push(b.text); if (inMenu(b.el)) hidMenu = true; continue; }
         flushHidden();
+        // A long menu is one line with its first names (an answer is rarely in one).
+        if (bx >= menuEnd && menuLink(b)) {
+          let e = bx; const names = [];
+          while (e < I.blocks.length && (!bshown(I.blocks[e]) || menuLink(I.blocks[e]))) { if (bshown(I.blocks[e])) names.push(I.blocks[e].text); e++; }
+          menuEnd = e;
+          if (names.length >= MENU_MIN) { out += menuLine(names) + '\n'; menuAll += names.join('').length; bx = e - 1; lastRow = null; continue; }
+        }
         if (b.frame && b.frame !== lastFrame) out += `(frame ${b.frame})\n`;
         else if (!b.frame && lastFrame) out += '(frame end)\n'; // r9t: back on the page itself
         lastFrame = b.frame;
@@ -1719,9 +1785,10 @@
         }
       }
       if (hidAll) mode += `; ${hidAll} characters of hidden text left out`;
+      if (menuAll) mode += `; ${menuAll} characters of long menus left out: read --all`;
       for (const q of qs) counts.push(`"${clean(q, 40)}": ${findAt(q.toLowerCase()).length}`);
     } else {
-      mode = 'matches only (long page)';
+      mode = 'matches only';
       const seen = new Set();
       let zero = false;
       // r9u fix9: with several --for words, the block that holds the most of them (at
@@ -1768,7 +1835,7 @@
         }
         if (!at.length) zero = true;
         counts.push(`"${clean(q, 40)}": ${alone ? 0 : at.length}${alone}`);
-        out += `== matches for "${clean(q, 60)}": ${alone ? 0 : at.length}${alone}\n`;
+        if (qs.length > 1 || alone || !at.length) out += `== matches for "${clean(q, 60)}": ${alone ? 0 : at.length}${alone}\n`;
         let bi = 0, shownN = 0;
         for (const k of at) {
           // Fix pass r9: a page-side time limit well under lite's 60 s reply limit, so
@@ -1781,7 +1848,9 @@
           // box around it that still holds at most 600 characters (a card with its heading).
           // A block from a frame (no element here) is its own item.
           let item = b.el ? (b.el.closest && b.el.closest(ITEM)) || b.el : b;
-          for (let p = b.el ? item.parentElement : null; p && p !== document.body && p !== document.documentElement; p = p.parentElement) {
+          // A table's row stands alone: its table's caption says what it is part of.
+          const row = b.el && item.tagName === 'TR' ? item : null;
+          for (let p = b.el && !row ? item.parentElement : null; p && p !== document.body && p !== document.documentElement; p = p.parentElement) {
             if (boxLen(p) > 600) break;
             item = p;
           }
@@ -1792,8 +1861,8 @@
           // r9t: a long item gives every whole sentence that holds one of the words
           // (not a 600-character window, which cut sentences and later matches off).
           if (t.length > 600) t = sentencesWith(t, qs);
-          const sec = secAt[bi];
-          out += `[${bref(b)}] ${t}${sec && sec !== b ? ` (in "${clean(sec.text, 40)}")` : ''}${bshown(b) ? '' : ' (hidden)'}${b.frame ? ` (frame ${b.frame})` : ''}\n`;
+          const cap = row && row.closest('table') && row.closest('table').caption, under = cap ? norm(cap.textContent) : secAt[bi] && secAt[bi] !== b ? secAt[bi].text : '';
+          out += `[${bref(b)}] ${t}${under ? ` (in "${clean(under, cap ? 80 : 40)}")` : ''}${bshown(b) ? '' : ' (hidden)'}${b.frame ? ` (frame ${b.frame})` : ''}\n`;
           given += t.length;
           ends.push([out.length, given]);
         }
@@ -3349,9 +3418,20 @@
       }
       if (redrawn) { added.length = 0; added.push(...keepNew); removed.length = 0; removed.push(...goneNow); }
     }
-    if (added.length) out.new = cut(added, 15);
+    let repeated = false;
+    // A choice in a list and the link inside it are one thing: the inner one is given.
+    const nameIn = (l) => (/"(.*?)"(?: |$)/.exec(l) || [])[1];
+    for (let i = added.length - 2; i >= 0; i--) if (/^\[\d+\] (option|menuitem|listitem|treeitem) /.test(added[i]) && nameIn(added[i]) && nameIn(added[i]) === nameIn(added[i + 1])) added.splice(i, 1);
+    // Text that only repeats the new controls' names, or a drop-down's options, says nothing more.
+    if (added.length && tplus.length && tplus.length <= 200) {
+      const names = added.map(nameIn).filter(Boolean).sort((x, y) => y.length - x.length), opts = new Set();
+      for (const l of added) { const e = byRef(+(/^\[(\d+)\]/.exec(l) || [])[1]); if (e && e.tagName === 'SELECT') for (const o of e.options) opts.add(clean(o.text, 160)); }
+      const said = (t) => { if (opts.has(t) || (t.length > 2 && names.some((m) => m.includes(t)))) return true; let r = t; for (const m of names) r = r.split(m).join(' '); for (const o of opts) r = r.split(o).join(' '); return !r.trim(); };
+      const only = tplus.filter((t) => !said(t)); repeated = only.length < tplus.length; tplus.length = 0; tplus.push(...only);
+    }
+    if (added.length) out.new = cut(added, 10);
     if (removed.length) out.gone = removed.length > 20 ? `${removed.length} refs` : removed;
-    if (redrawn) out.redrawn = `${redrawn} controls were drawn again with new refs (same names): act by name, or snapshot`;
+    if (redrawn) out.redrawn = `${redrawn} controls have new refs (same names): act by name`;
     // Web test 5: a section opened by this action whose words were already in the page's
     // text (squeezed shut, not removed) shows no new text. For a control that went from
     // collapsed to expanded with no new text, the start of what it opened is given.
@@ -3369,10 +3449,11 @@
       }
     }
     if (tplus.length) out.text_new = cut(tplus, 8);
-    if (tminus.length) out.text_gone = cut(tminus, 5);
+    // What went is news only when nothing came in its place.
+    if (tminus.length && !tplus.length && !added.length) out.text_gone = cut(tminus, 5);
     // r9u fix6: the same lines in a new order (a sorted table) are a change too: say so
     // and give the first lines from where the order differs.
-    if (!tplus.length && !tminus.length && a.order && b.order && a.order.join('\n') !== b.order.join('\n')) {
+    if (!repeated && !tplus.length && !tminus.length && a.order && b.order && a.order.join('\n') !== b.order.join('\n')) {
       let k = 0;
       while (k < a.order.length && a.order[k] === b.order[k]) k++;
       // Web test 30: only when it is the same lines. A line that went (a paragraph the
@@ -3417,7 +3498,7 @@
     // With fast replies (LITE_FAST_ACT) the page may not have answered yet: say so
     // rather than claim nothing changed.
     const wasClick = b.kind === 'click';
-    if (!out.text_new && !out.url && !out.opened_text && !out.redrawn) {
+    if (!out.text_new && !out.new && !out.url && !out.opened_text && !out.redrawn) {
       const acted = b.target ? byRef(parseInt(String(b.target).replace(/\D/g, ''), 10)) : null;
       // The element acted on counts when its class changed (an item that turns blue when
       // chosen); a field does not (focus styles).

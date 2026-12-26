@@ -5,7 +5,7 @@
 
 LITECTL=/path/to/litectl picks the build. Needs a screen (WAYLAND_DISPLAY). Each part
 starts its own lite with a throwaway profile under tmp/ and quits it."""
-import http.server, os, re, sys, threading, time
+import json, http.server, os, re, sys, threading, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import test_scorecard as T
 from test_scorecard import Lite, check, rows
@@ -22,6 +22,10 @@ PAGES = {
               + "<p><button onclick=\"o.textContent='one'\">Do it</button> <button onclick=\"o.textContent='two'\">Do it</button> <b id=o></b>"
               + "<form action=/found><input name=x value=1 type=hidden><button>Send</button></form><form action=/found><input name=x value=2 type=hidden><button>Send</button></form>",
     # A search box behind a Search link, as on Wikipedia's front page.
+    # A table under a caption, a long side menu, a name cut short, a product list.
+    "/shop": "<title>Shop</title><nav><ul>" + "".join(f"<li><a href=/count>Section {i}</a>" for i in range(20)) + "</ul></nav><main><table><caption>Tides in May</caption>"
+             "<tr><td>1 May<td>High 04:10<tr><td>2 May<td>High 05:02</table><p>" + "Words about the harbour. " * 90 + "</p>"
+             + "".join(f"<article class=p><h3><a href=/found?{i} title='Rope of many colours number {i}'>Rope of many ...</a></h3><b>£{i}</b></article>" for i in (1, 2)) + "</main>",
     "/hidden": "<title>Hidden</title><header><a href=/count>Home</a> <a href=/count id=s onclick=\"b.hidden=false;return false\">Search</a><div id=b hidden><form action=/found>"
                "<input type=search name=search aria-label='Search Harbourpedia'></form></div></header><p>Words</p>",
 }
@@ -58,7 +62,20 @@ def names():
             if m: l("click", m[1]); o = l(*a); check("names: and after that click the fill works", l.code == 0, o)
 
 
-ALL = ["first", "names"]
+def short():
+    # B: what a reply leaves out, and the records command.
+    with Lite("am-short") as l:
+        U = A + "/shop"
+        o = l("look", U, "--for", "2 May"); check("short: --for gives the row under its caption, not the page", "2 May High 05:02" in o and "Tides in May" in o and "Words about" not in o, o)
+        o = l("look", U); check("short: a long menu is one line and is counted", "menu of 20 links" in o and "Section 9" not in o and "long menus left out" in o, o)
+        check("short: a name the page cut is given whole", "Rope of many colours number 2" in o, o)
+        o = l("find", "Section 9"); check("short: find still finds a menu's link", "matches: 1" in o, o)
+        o = l("data", "article.p", "name=h3", "price=b", "link=a@href"); got = [json.loads(x) for x in o.splitlines() if x.startswith("{")]
+        check("short: data gives one JSON record for each row", got == [{"name": f"Rope of many colours number {i}", "price": f"£{i}", "link": f"{A}/found?{i}"} for i in (1, 2)], o)
+        o = l("data", "article.p", "name=h3["); check("short: a bad selector is refused", l.code == 1 and "selector" in o, o)
+
+
+ALL = ["first", "names", "short"]
 if __name__ == "__main__":
     for ip in ("127.0.0.1", "127.0.0.2"):
         s = http.server.ThreadingHTTPServer((ip, PORT), H); s.daemon_threads = True

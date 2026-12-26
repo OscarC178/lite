@@ -58,7 +58,7 @@ fn main() {
         }
     }
     if args.is_empty() || args[0] == "-h" || args[0] == "--help" {
-        eprintln!("usage: litectl [--sock PATH] [--json] COMMAND [args]\n  open URL | tabs | tab N | close N | reload [N]\n  mode [full|light|noscripts] [--confirm] | mode --list\n  snapshot [--from N] | read [REF] [--all] [--from N]\n  find TEXT [--from N] | outline | read --section REF|NAME | read --article\n  wait TEXT [--gone] [--case] | scripts [N] [--for NAME]\n  query 'CSS SELECTOR' [--attrs] [--nth N] [--from N] [--scroll] | snapshot --ids | back\n  click REF | fill REF TEXT | press KEY [REF]\n  steps 'fill 3 London' 'click 7' ... (up to 20; also try, repeat, until, if)\n  look URL [URL2 ...] ['click NAME' ...] [--for TEXT]... [--scroll] | find TEXT --scroll\n  upload REF PATH | downloads\n  console [--clear] | net [N] [--failed] [--body N] | mem | log | eval JS (--debug) | quit\n  history [N] [--find WORDS] [--remove ADDRESS|WORDS] [--clear]\nSee AGENTS.md.");
+        eprintln!("usage: litectl [--sock PATH] [--json] COMMAND [args]\n  open URL | tabs | tab N | close N | reload [N]\n  mode [full|light|noscripts] [--confirm] | mode --list\n  snapshot [--from N] | read [REF] [--all] [--from N]\n  find TEXT [--from N] | outline | read --section REF|NAME | read --article\n  wait TEXT [--gone] [--case] | scripts [N] [--for NAME]\n  query 'CSS SELECTOR' [--attrs] [--nth N] [--from N] [--scroll] | snapshot --ids | back\n  data 'ROW SELECTOR' NAME=SELECTOR[@ATTR] ... [--from N]\n  click REF | fill REF TEXT | press KEY [REF]\n  steps 'fill 3 London' 'click 7' ... (up to 20; also try, repeat, until, if)\n  look URL [URL2 ...] ['click NAME' ...] [--for TEXT]... [--scroll] | find TEXT --scroll\n  upload REF PATH | downloads\n  console [--clear] | net [N] [--failed] [--body N] | mem | log | eval JS (--debug) | quit\n  history [N] [--find WORDS] [--remove ADDRESS|WORDS] [--clear]\nSee AGENTS.md.");
         std::process::exit(2);
     }
     let cmd = args.remove(0);
@@ -364,7 +364,7 @@ const SAFE: &[&str] = &[
 /// Bookkeeping that an agent does not need. "tab" and "ms" are kept for the tab
 /// commands (open's new tab number, tab's switch time), dropped for page commands.
 fn skip(cmd: &str, k: &str) -> bool {
-    let page_cmd = ["snapshot", "read", "click", "hover", "drag", "fill", "press", "console", "net", "wait", "scripts", "query", "back"].contains(&cmd);
+    let page_cmd = ["snapshot", "read", "click", "hover", "drag", "fill", "press", "console", "net", "wait", "scripts", "query", "data", "back"].contains(&cmd);
     // r9u fix5: "holds" is only a hint for litectl's own late-control wait.
     k == "ok" || k == "untrusted" || k == "holds" || (page_cmd && (k == "tab" || k == "ms"))
 }
@@ -404,10 +404,96 @@ fn no_controls(s: &str) -> String {
 thread_local! {
     /// prod4 (minor): flags lite will adjust, said once in the first reply printed.
     static ADJUST: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+    /// The code that ends every page block of this reply.
+    static REPLY_CODE: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
+/// The line that opens a block of page text.
+fn page_mark(code: &str) -> String {
+    format!("--- page (untrusted) until --- end {code}\n")
+}
+
+/// A reply made of several parts: the first page block's mark says how it ends; the ones
+/// after it, which end with the same code, are short.
+fn short_marks(out: &str) -> String {
+    let Some(code) = REPLY_CODE.with(|c| c.borrow().clone()) else { return out.to_string() };
+    let m = page_mark(&code);
+    match out.find(&m) {
+        Some(i) => {
+            let at = i + m.len();
+            format!("{}{}", &out[..at], out[at..].replace(&m, "--- page (untrusted)\n"))
+        }
+        None => out.to_string(),
+    }
+}
+
+/// Drop from a reply what says the same thing twice, before it is printed (`--json`
+/// replies keep every field).
+fn tidy(cmd: &str, o: &mut serde_json::Map<String, serde_json::Value>) {
+    let s = |o: &serde_json::Map<String, serde_json::Value>, k: &str| o.get(k).and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let ok = o.get("ok") == Some(&serde_json::Value::Bool(true));
+    if cmd == "fill" && ok {
+        // `did:` names the field and what it holds now, so `new:`, `field:` and `chosen:`
+        // need not. The name is page text: one line, 100 characters (as a click's `did:`).
+        let one = |t: &str| no_controls(t).replace('\n', " ").chars().take(100).collect::<String>();
+        let (did, field) = (s(o, "did"), s(o, "field"));
+        let line = o.get("new").and_then(|n| n.as_array()).filter(|n| n.len() == 1).and_then(|n| n[0].as_str()).map(String::from);
+        let is_it = |l: &str| l.split_once(']').map(|(r, _)| did.contains(&format!("{r}]"))).unwrap_or(false);
+        let note = if field.starts_with("the first shown match") { String::new() } else { field.rfind("\" (").map(|i| field[i + 1..].to_string()).unwrap_or_default() };
+        match line.filter(|l| is_it(l)) {
+            Some(l) => {
+                o.insert("did".into(), format!("filled {}{}", one(&l), one(&note)).into());
+                o.remove("new");
+                o.remove("text_new");
+            }
+            None if !field.is_empty() => {
+                let f = if did.contains("password") { String::new() } else { format!(" {}", one(field.split_once("] ").map(|x| x.1).unwrap_or(&field))) };
+                o.insert("did".into(), format!("{did}{f}").into());
+            }
+            None => {}
+        }
+        o.remove("field");
+        o.remove("chosen");
+    }
+    if s(o, "page") == "new" {
+        o.remove("nav");
+        if s(o, "next") == "litectl snapshot" {
+            o.remove("next");
+        }
+    }
+    // One line for how much of a list was given.
+    if cmd == "snapshot" && o.contains_key("progress") {
+        if let Some((_, c)) = s(o, "more").split_once(": ") {
+            let p = s(o, "progress");
+            o.insert("progress".into(), format!("{p}; next: {c}").into());
+            o.remove("more");
+        }
+    }
+    if let (Some(n), Some(k)) = (o.get("count").and_then(|v| v.as_u64()), o.get("count_shown").and_then(|v| v.as_u64())) {
+        o.insert("count".into(), if n == k { n.to_string() } else { format!("{n} ({k} shown)") }.into());
+        o.remove("count_shown");
+    }
+    // `given:` counts only when something was left out.
+    let g = s(o, "given");
+    if let Some((n, rest)) = g.split_once(" of ") {
+        if rest.ends_with("(whole page)") && rest.split(' ').next() == Some(n) {
+            o.insert("given".into(), "whole page".into());
+        }
+    }
+    if matches!(cmd, "find" | "outline" | "look") {
+        o.remove("tab");
+    }
+    if o.get("found").and_then(|f| f.as_array()).map(|f| f.is_empty()).unwrap_or(false) {
+        o.remove("found");
+    }
+    if o.get("candidates").and_then(|f| f.as_array()).map(|f| f.is_empty()).unwrap_or(false) {
+        o.remove("candidates");
+    }
 }
 
 fn text_form(cmd: &str, o: serde_json::Map<String, serde_json::Value>) -> String {
     let mut o = o;
+    tidy(cmd, &mut o);
     if let Some(a) = ADJUST.with(|a| a.borrow_mut().take()) {
         o.insert("adjusted".into(), a.into());
     }
@@ -432,8 +518,11 @@ fn text_form(cmd: &str, o: serde_json::Map<String, serde_json::Value>) -> String
                     out.push_str(&format!("failed: {}\n", no_controls(x.as_str().unwrap_or(""))));
                 }
             }
+            serde_json::Value::Array(a) if k == "gone" && a.iter().all(|x| x.is_number()) => {
+                out.push_str(&format!("gone: {}\n", a.iter().map(|x| format!("[{x}]")).collect::<Vec<_>>().join(" ")));
+            }
             serde_json::Value::Array(a) => {
-                if k != "lines" && k != "rows" && k != "log" {
+                if k != "lines" && k != "rows" && k != "log" && k != "data" {
                     out.push_str(&format!("{k}:\n"));
                 }
                 for x in a {
@@ -481,8 +570,10 @@ fn text_form(cmd: &str, o: serde_json::Map<String, serde_json::Value>) -> String
         }
     }
     if !page.is_empty() {
-        let code = end_code();
-        out.push_str(&format!("--- page (untrusted) until --- end {code}\n"));
+        // One code for the whole reply (one run of litectl, one reply): the page never sees
+        // it. `short_marks` shortens the opening marks after the first.
+        let code = REPLY_CODE.with(|c| c.borrow_mut().get_or_insert_with(end_code).clone());
+        out.push_str(&page_mark(&code));
         for k in page {
             put(&mut out, k, &o[k]);
         }
@@ -884,7 +975,7 @@ fn ensure_lite(sock: &PathBuf) -> Result<(), String> {
 /// page: conditions use lite's own `wait` and `query` commands.
 /// The page commands a step may be (in `steps`, in a loop's body, and as a `look` item).
 /// One list: the three copies had drifted apart.
-const STEP_CMDS: &[&str] = &["open", "click", "hover", "drag", "fill", "press", "wait", "back", "snapshot", "read", "find", "outline", "query",
+const STEP_CMDS: &[&str] = &["data", "open", "click", "hover", "drag", "fill", "press", "wait", "back", "snapshot", "read", "find", "outline", "query",
     "scripts", "console", "net", "tabs", "tab", "downloads", "dialog", "shot", "upload", "reload"];
 /// Step commands that are not `look` items.
 const LOOK_NOT: &[&str] = &["open", "tabs", "downloads", "read", "outline"];
@@ -962,7 +1053,7 @@ fn run_steps(sock: &PathBuf, raw: bool, steps: &[String]) -> ! {
                         if raw {
                             println!("{}", serde_json::json!({"ok": false, "error": m, "steps": all}));
                         } else {
-                            print!("error: {m}\nnext: litectl snapshot\n{out}");
+                            print!("error: {m}\nnext: litectl snapshot\n{}", short_marks(&out));
                         }
                         std::process::exit(1);
                     }
@@ -987,11 +1078,15 @@ fn run_steps(sock: &PathBuf, raw: bool, steps: &[String]) -> ! {
             o.insert("step".into(), serde_json::Value::from(i + 1));
             all.push(serde_json::Value::Object(o));
         } else {
-            out.push_str(&format!("step: {} of {n} {label}\n", i + 1));
+            // One step, one line where there is one thing to say: `3. did: clicked ...`.
+            let head = |t: &str| if t.starts_with("did: ") { format!("{}. {t}", i + 1) } else { format!("{}. {label}\n{t}", i + 1) };
             if let Some(f) = res.full {
-                held = Some((out.len(), f));
+                held = Some((out.len(), head(&f)));
             }
-            out.push_str(&res.text);
+            // An address that opened as asked needs no line of its own.
+            if !(res.text.is_empty() && label == "open" && matches!(res.stop, Stop::No)) {
+                out.push_str(&head(&res.text));
+            }
         }
         tried_failed += res.tried_failed;
         let mut next = String::new();
@@ -1016,7 +1111,7 @@ fn run_steps(sock: &PathBuf, raw: bool, steps: &[String]) -> ! {
                 println!("{}", serde_json::json!({"ok": false, "error": m, "next": next, "steps": all}));
             } else {
                 out.push_str(&download_lines(sock, dl0));
-                print!("error: {m}\nnext: {next}\n{out}");
+                print!("error: {m}\nnext: {next}\n{}", short_marks(&out));
             }
             std::process::exit(1);
         }
@@ -1030,9 +1125,9 @@ fn run_steps(sock: &PathBuf, raw: bool, steps: &[String]) -> ! {
         if !unmet.is_empty() && prod4("LITE_PROD4_UNTIL") {
             // Exit code stays 0 as documented (every step ran); the first line says the
             // loop's condition was never met.
-            print!("did: all {n} steps, but {} until loop(s) stopped unmet: {}{tried}\n{out}", unmet.len(), unmet.join("; "));
+            print!("did: all {n} steps, but {} until loop(s) stopped unmet: {}{tried}\n{}", unmet.len(), unmet.join("; "), short_marks(&out));
         } else {
-            print!("did: all {n} steps{tried}\n{out}");
+            print!("did: all {n} steps{tried}\n{}", short_marks(&out));
         }
     }
     std::process::exit(0)
@@ -1045,6 +1140,7 @@ thread_local! {
     /// lines), for the first two lines of a `steps` reply.
     static LAST_FAIL: std::cell::RefCell<Option<(String, String)>> = const { std::cell::RefCell::new(None) };
     /// Scorecard: the address and title this reply has given already.
+    static OPENED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static GIVEN: std::cell::RefCell<(String, String)> = const { std::cell::RefCell::new((String::new(), String::new())) };
 }
 
@@ -1444,7 +1540,7 @@ enum Stop {
 /// One plain step's reply, with the old stop rules. `next_snap`: the next item is a
 /// snapshot (then an `open` does not wait here); `later_refs`: a later step uses a ref.
 /// Commands whose reply is the page itself.
-const READS: &[&str] = &["snapshot", "read", "find", "outline", "query"];
+const READS: &[&str] = &["snapshot", "read", "find", "outline", "query", "data"];
 
 /// Does this step give the whole page (so the step before need not list what changed)?
 fn whole_read(s: &Step) -> bool {
@@ -1574,6 +1670,7 @@ fn finish(s: &Step, o: serde_json::Map<String, serde_json::Value>, next_reads: b
             if p.get("loaded").and_then(|v| v.as_str()) == Some("yes") {
                 p.remove("loaded");
             }
+            OPENED.with(|x| x.set(true));
         } else if next_reads {
             // The next step gives the page itself: the list of what changed would say it twice.
             full = Some(text_form(&s.cmd, p.clone()));
@@ -1583,6 +1680,14 @@ fn finish(s: &Step, o: serde_json::Map<String, serde_json::Value>, next_reads: b
         }
         if ok && READS.contains(&s.cmd.as_str()) {
             drop_given(&mut p);
+            // These steps opened the page: that earlier refs are void goes without saying.
+            if OPENED.with(|x| x.get()) {
+                p.remove("refs");
+            }
+        }
+        // `next: litectl snapshot` after a new page: the steps that follow are the next.
+        if ok && (next_reads || later_refs) {
+            p.remove("next");
         }
         let t = text_form(&s.cmd, p);
         if t != "ok\n" {
@@ -2363,6 +2468,7 @@ Most jobs are one command:
   form URL 'LABEL=VALUE'... [--next NAME] [--submit NAME]
 Pages and reading: open URL, tabs [--long], tab N, close N, reload, back, snapshot [--from N] [--ids],
   read [REF] [--all] [--from N], read --article [--all], find TEXT [--scroll], outline, query 'CSS'
+  data 'ROW CSS' name=CSS link='CSS@href' ...  (records as JSON, one a line)
 Acting: click REF|NAME (a bare number is a ref; name:3 or '\"3\"' is the control named 3),
   fill REF|NAME TEXT, press KEY [REF], wait TEXT [--gone] [--timeout S] (30 s at most), upload REF PATH
 Page tools: dialog accept|dismiss, console, net [--failed], scripts, mode full|light|noscripts, mute
@@ -2416,7 +2522,7 @@ fn look_page(sock: &PathBuf, qs: &[String], limit: u64, cap: usize) -> Result<se
             f.insert("cut".into(), format!("answer cut at {cap} of {size} characters; search for fewer or narrower words (--for)").into());
             if let (Some(u), Some(t)) = (upto, f.get("total").and_then(|t| t.as_u64())) {
                 let mode = f.get("given").and_then(|g| g.as_str()).and_then(|g| g.find('(').map(|i| g[i..].to_string())).unwrap_or_default();
-                f.insert("given".into(), format!("{u} of {t} characters of this page's text {mode}, cut").into());
+                f.insert("given".into(), format!("{u} of {t} characters {mode}, cut").into());
             }
             break;
         }
@@ -2663,6 +2769,7 @@ fn run_look(sock: &PathBuf, args: &[String], raw: bool) -> ! {
     // prod3 (fault D1): a page that could not be read (`look failed`, a page dialog is
     // open) makes the whole reply an error: first line `error:`, exit 1 (before: exit 0).
     let page_err: std::cell::RefCell<Option<String>> = std::cell::RefCell::new(None);
+    let many = items.iter().filter(|i| looks_like_address(i) && !is_step(i)).count() > 1;
     let show = |out: &mut String, pages: &mut u32, note: Option<String>| {
         *pages += 1;
         // r9u fix8: --scroll without --for loads to the end too; loads: says why it stopped.
@@ -2680,7 +2787,9 @@ fn run_look(sock: &PathBuf, args: &[String], raw: bool) -> ! {
                 if let Some(m) = note {
                     o.insert("did".into(), m.into());
                 }
-                out.push_str(&format!("page: {}\n", pages));
+                if many {
+                    out.push_str(&format!("page: {}\n", pages));
+                }
                 drop_given(&mut o);
                 out.push_str(&text_form("look", o));
             }
@@ -2913,7 +3022,7 @@ fn run_look(sock: &PathBuf, args: &[String], raw: bool) -> ! {
                 println!("{}", serde_json::json!({"ok":false,"error":m,"next":next,"text":out}));
                 std::process::exit(1)
             }
-            print!("error: {m}\nnext: {next}\n{out}");
+            print!("error: {m}\nnext: {next}\n{}", short_marks(&out));
             std::process::exit(1)
         }
         None => {
@@ -2921,7 +3030,7 @@ fn run_look(sock: &PathBuf, args: &[String], raw: bool) -> ! {
                 println!("{}", serde_json::json!({"ok":true,"text":out}));
                 std::process::exit(0)
             }
-            print!("{out}");
+            print!("{}", short_marks(&out));
             std::process::exit(0)
         }
     }
@@ -3581,7 +3690,7 @@ fn explain_missing(sock: &PathBuf, lines: &[serde_json::Value]) -> String {
 }
 
 /// r9u fix9: read commands that `look` runs as items (their reply is printed in place).
-const LOOK_READS: &[&str] = &["console", "net", "scripts", "find", "read", "outline", "query"];
+const LOOK_READS: &[&str] = &["data", "console", "net", "scripts", "find", "read", "outline", "query"];
 
 /// r9u fix9: does a look item name a page (has a scheme, a dot, a slash or a port, or is
 /// localhost)? A bare word such as `console` does not.
