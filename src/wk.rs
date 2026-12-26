@@ -1233,6 +1233,8 @@ mod imp {
         /// about a replaced load is not passed on.
         pub(super) nav_now: RefCell<Option<Retained<WKNavigation>>>,
         pub(super) nav_old: RefCell<Vec<Retained<WKNavigation>>>,
+        /// When load_uri asked for a load that WebKit has not yet said anything about.
+        pub(super) nav_asked: Cell<Option<std::time::Instant>>,
         pub(super) killed: Cell<bool>,
         /// lite has asked for the end of this view's process; the view is not used again.
         pub(super) done_with: Cell<bool>,
@@ -1601,6 +1603,7 @@ impl WebView {
         // cancelled (taken for the new address failing) or as committed (taken for the
         // new page arriving): the first read came back blank or as "did not arrive".
         let imp = self.imp();
+        imp.nav_asked.set(Some(std::time::Instant::now()));
         if let Some(old) = imp.nav_now.replace(n) {
             let mut o = imp.nav_old.borrow_mut();
             o.push(old);
@@ -1630,6 +1633,14 @@ impl WebView {
         unsafe { self.wk().title() }.map(|s| s.to_string())
     }
     pub fn is_loading(&self) -> bool {
+        // Mac checks of 26 December (traced): on a cold machine the page process takes over
+        // a second to start, and until it has WebKit says "not loading" and reports nothing
+        // about the load just asked for. Reads took that for a load that had stopped ("did
+        // not arrive") or answered with the blank page. A load asked for and not yet heard
+        // of counts as loading, for 10 s at most.
+        if self.imp().nav_asked.get().map(|t| t.elapsed() < std::time::Duration::from_secs(10)).unwrap_or(false) {
+            return true;
+        }
         // SAFETY: plain property read.
         unsafe { self.wk().isLoading() }
     }
@@ -2026,6 +2037,7 @@ define_class!(
         #[unsafe(method(webView:didStartProvisionalNavigation:))]
         fn started(&self, _k: &WKWebView, _n: Option<&WKNavigation>) {
             cb("load started", || if let Some(v) = self.ivars().upgrade().filter(|v| !v.superseded(_n)) {
+                v.imp().nav_asked.set(None);
                 v.imp().killed.set(false);
                 emit!(&v, load, LoadEvent::Started)
             });
@@ -2037,6 +2049,7 @@ define_class!(
         #[unsafe(method(webView:didCommitNavigation:))]
         fn committed(&self, _k: &WKWebView, _n: Option<&WKNavigation>) {
             cb("load committed", || if let Some(v) = self.ivars().upgrade().filter(|v| !v.superseded(_n)) {
+                v.imp().nav_asked.set(None);
                 refresh_pids();
                 v.imp().killed.set(false);
                 v.drop_old_calls();
@@ -2053,6 +2066,7 @@ define_class!(
         #[unsafe(method(webView:didFailProvisionalNavigation:withError:))]
         fn failed_early(&self, _k: &WKWebView, _n: Option<&WKNavigation>, e: &NSError) {
             cb("load failed", || if let Some(v) = self.ivars().upgrade().filter(|v| !v.superseded(_n)) {
+                v.imp().nav_asked.set(None);
                 let u = failing_url(e).or_else(|| v.uri()).unwrap_or_default();
                 v.load_failed(LoadEvent::Started, &u, &error(e))
             });
