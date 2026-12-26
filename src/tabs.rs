@@ -3638,6 +3638,7 @@ impl App {
             }
         }
         tidy_sandbox(std::process::id(), true);
+        crate::plat::end_webkit_helpers();
         std::process::exit(0)
     }
 
