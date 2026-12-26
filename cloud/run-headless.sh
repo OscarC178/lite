@@ -22,6 +22,12 @@ export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/tmp/lite-xdg}"
 mkdir -p "$XDG_RUNTIME_DIR"; chmod 700 "$XDG_RUNTIME_DIR"
 export WAYLAND_DISPLAY="${WAYLAND_DISPLAY:-wayland-lite}"
 pidfile="$XDG_RUNTIME_DIR/sway.pid"
+# Never on a desktop: if this folder holds a Wayland socket and no sway of ours, it is
+# someone's own session. Clearing the sockets below would stop new windows opening there.
+if [ ! -e "$pidfile" ] && ls "$XDG_RUNTIME_DIR" | grep -qE '^wayland-[0-9]+$'; then
+  echo "run-headless: $XDG_RUNTIME_DIR has a Wayland session that is not ours; refusing. Set XDG_RUNTIME_DIR to an empty folder." >&2
+  exit 1
+fi
 if ! { [ -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" ] && kill -0 "$(cat "$pidfile" 2>/dev/null)" 2>/dev/null; }; then
   # None yet, or sockets left by a sway that has gone (a container restart): start afresh.
   rm -f "$XDG_RUNTIME_DIR"/wayland-* "$XDG_RUNTIME_DIR"/sway-ipc.*
