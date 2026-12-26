@@ -23,11 +23,11 @@ use std::time::{Duration, Instant};
 use webkit6::prelude::*;
 use webkit6::WebView;
 
-/// DOM must be quiet this long before we call the page settled: 50 ms (300 until 26 Dec; pending timers and requests are tracked apart, so the longer wait caught nothing more in tests), or
+/// DOM must be quiet this long before we call the page settled: 300 ms (B4; 50 was tried on 26 Dec and gave a snapshot with no controls on GitHub in 1 of 6 opens), or
 /// LITE_QUIET_MS for experiments (read once at start).
 fn quiet_ms() -> u64 {
     static Q: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
-    *Q.get_or_init(|| std::env::var("LITE_QUIET_MS").ok().and_then(|v| v.parse().ok()).unwrap_or(50))
+    *Q.get_or_init(|| std::env::var("LITE_QUIET_MS").ok().and_then(|v| v.parse().ok()).unwrap_or(300))
 }
 fn settle_log() -> bool {
     static Q: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
