@@ -1228,6 +1228,11 @@ mod imp {
         /// history, and when; None once WebKit has asked about it.
         pub(super) again: RefCell<Option<(Retained<WKNavigation>, std::time::Instant)>>,
         /// lite ended the page's process itself, and WebKit has not said yet that it ended.
+        /// The load last asked for with load_uri, and the ones it replaced (kept, so that
+        /// no later load can have the same address in memory): what WebKit still says
+        /// about a replaced load is not passed on.
+        pub(super) nav_now: RefCell<Option<Retained<WKNavigation>>>,
+        pub(super) nav_old: RefCell<Vec<Retained<WKNavigation>>>,
         pub(super) killed: Cell<bool>,
         /// lite has asked for the end of this view's process; the view is not used again.
         pub(super) done_with: Cell<bool>,
@@ -1583,14 +1588,31 @@ impl WebView {
             return;
         };
         // SAFETY: plain calls. A file: page may read the files beside it, as in WebKitGTK.
-        unsafe {
+        let n: Option<Retained<WKNavigation>> = unsafe {
             if url.isFileURL() {
                 let dir = url.URLByDeletingLastPathComponent().unwrap_or_else(|| url.clone());
-                self.wk().loadFileURL_allowingReadAccessToURL(&url, &dir);
+                self.wk().loadFileURL_allowingReadAccessToURL(&url, &dir)
             } else {
-                self.wk().loadRequest(&NSURLRequest::requestWithURL(&url));
+                self.wk().loadRequest(&NSURLRequest::requestWithURL(&url))
+            }
+        };
+        // Mac checks of 26 December: a start tab's own about:blank was still on its way
+        // when the first address was asked for. WebKit then reported the blank load as
+        // cancelled (taken for the new address failing) or as committed (taken for the
+        // new page arriving): the first read came back blank or as "did not arrive".
+        let imp = self.imp();
+        if let Some(old) = imp.nav_now.replace(n) {
+            let mut o = imp.nav_old.borrow_mut();
+            o.push(old);
+            if o.len() > 4 {
+                o.remove(0);
             }
         }
+    }
+    /// Is `n` a load that a later load_uri replaced?
+    fn superseded(&self, n: Option<&WKNavigation>) -> bool {
+        let Some(n) = n else { return false };
+        self.imp().nav_old.borrow().iter().any(|o| std::ptr::eq(Retained::as_ptr(o), n as *const WKNavigation))
     }
 
     /// macOS only: a file of the page that came from WebKit's memory, so that no request
@@ -2003,18 +2025,18 @@ define_class!(
 
         #[unsafe(method(webView:didStartProvisionalNavigation:))]
         fn started(&self, _k: &WKWebView, _n: Option<&WKNavigation>) {
-            cb("load started", || if let Some(v) = self.ivars().upgrade() {
+            cb("load started", || if let Some(v) = self.ivars().upgrade().filter(|v| !v.superseded(_n)) {
                 v.imp().killed.set(false);
                 emit!(&v, load, LoadEvent::Started)
             });
         }
         #[unsafe(method(webView:didReceiveServerRedirectForProvisionalNavigation:))]
         fn redirected(&self, _k: &WKWebView, _n: Option<&WKNavigation>) {
-            cb("load redirected", || if let Some(v) = self.ivars().upgrade() { emit!(&v, load, LoadEvent::Redirected) });
+            cb("load redirected", || if let Some(v) = self.ivars().upgrade().filter(|v| !v.superseded(_n)) { emit!(&v, load, LoadEvent::Redirected) });
         }
         #[unsafe(method(webView:didCommitNavigation:))]
         fn committed(&self, _k: &WKWebView, _n: Option<&WKNavigation>) {
-            cb("load committed", || if let Some(v) = self.ivars().upgrade() {
+            cb("load committed", || if let Some(v) = self.ivars().upgrade().filter(|v| !v.superseded(_n)) {
                 refresh_pids();
                 v.imp().killed.set(false);
                 v.drop_old_calls();
@@ -2023,21 +2045,21 @@ define_class!(
         }
         #[unsafe(method(webView:didFinishNavigation:))]
         fn finished(&self, _k: &WKWebView, _n: Option<&WKNavigation>) {
-            cb("load finished", || if let Some(v) = self.ivars().upgrade() {
+            cb("load finished", || if let Some(v) = self.ivars().upgrade().filter(|v| !v.superseded(_n)) {
                 refresh_pids();
                 emit!(&v, load, LoadEvent::Finished)
             });
         }
         #[unsafe(method(webView:didFailProvisionalNavigation:withError:))]
         fn failed_early(&self, _k: &WKWebView, _n: Option<&WKNavigation>, e: &NSError) {
-            cb("load failed", || if let Some(v) = self.ivars().upgrade() {
+            cb("load failed", || if let Some(v) = self.ivars().upgrade().filter(|v| !v.superseded(_n)) {
                 let u = failing_url(e).or_else(|| v.uri()).unwrap_or_default();
                 v.load_failed(LoadEvent::Started, &u, &error(e))
             });
         }
         #[unsafe(method(webView:didFailNavigation:withError:))]
         fn failed_late(&self, _k: &WKWebView, _n: Option<&WKNavigation>, e: &NSError) {
-            cb("load failed", || if let Some(v) = self.ivars().upgrade() {
+            cb("load failed", || if let Some(v) = self.ivars().upgrade().filter(|v| !v.superseded(_n)) {
                 let u = failing_url(e).or_else(|| v.uri()).unwrap_or_default();
                 // Part of the page is shown already: no error page over it.
                 let e = error(e);
