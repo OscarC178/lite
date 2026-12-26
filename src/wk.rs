@@ -154,6 +154,7 @@ fn refresh_pids() {
     // QA of 26 December: a process whose view has gone by quit (a closed start tab's, a
     // sleeping tab's) was in no list at quit and outlived lite. Every one ever seen is kept.
     if let Ok(mut h) = HELPERS.lock() {
+        h.retain(|p| crate::plat::alive(*p as i64));
         for p in &out {
             if *p > 0 && !h.contains(p) {
                 h.push(*p);
@@ -1602,6 +1603,8 @@ impl WebView {
             return;
         };
         // SAFETY: plain calls. A file: page may read the files beside it, as in WebKitGTK.
+        // Read before the load is asked for: afterwards the view names the new address.
+        let same_page = u.contains('#') && self.uri().map(|now| now.split('#').next().unwrap_or("") == u.split('#').next().unwrap_or("")).unwrap_or(false);
         let n: Option<Retained<WKNavigation>> = unsafe {
             if url.isFileURL() {
                 let dir = url.URLByDeletingLastPathComponent().unwrap_or_else(|| url.clone());
@@ -1615,7 +1618,8 @@ impl WebView {
         // cancelled (taken for the new address failing) or as committed (taken for the
         // new page arriving): the first read came back blank or as "did not arrive".
         let imp = self.imp();
-        if n.is_some() {
+        // A #part of the page already shown raises no start, commit or failure.
+        if n.is_some() && !same_page {
             imp.nav_asked.set(Some(std::time::Instant::now()));
         }
         // One asked for before this and never started is replaced for good.
@@ -1634,12 +1638,20 @@ impl WebView {
     fn now_started(&self, n: Option<&WKNavigation>) {
         let imp = self.imp();
         let Some(n) = n else { return };
-        let is_next = imp.nav_next.borrow().as_ref().map(|x| std::ptr::eq(Retained::as_ptr(x), n as *const WKNavigation)).unwrap_or(false);
+        let same = |x: &Option<Retained<WKNavigation>>| x.as_ref().map(|x| std::ptr::eq(Retained::as_ptr(x), n as *const WKNavigation)).unwrap_or(false);
+        let is_next = same(&imp.nav_next.borrow());
         if is_next {
             let next = imp.nav_next.borrow_mut().take();
-            if let Some(old) = imp.nav_now.replace(next) {
+            let old = imp.nav_now.replace(next);
+            if let Some(old) = old {
                 self.retire(old);
             }
+        }
+        // The wait is for the load asked for: another load's start, commit or failure
+        // (the one it replaces, say) does not end it.
+        let is_now = same(&imp.nav_now.borrow());
+        if is_next || is_now || imp.nav_next.borrow().is_none() {
+            imp.nav_asked.set(None);
         }
     }
     /// The load asked for will not be reported on (refused, a download, stopped, process gone).
@@ -2079,7 +2091,6 @@ define_class!(
         fn started(&self, _k: &WKWebView, _n: Option<&WKNavigation>) {
             cb("load started", || if let Some(v) = self.ivars().upgrade().filter(|v| !v.superseded(_n)) {
                 v.now_started(_n);
-                v.imp().nav_asked.set(None);
                 v.imp().killed.set(false);
                 emit!(&v, load, LoadEvent::Started)
             });
@@ -2092,7 +2103,6 @@ define_class!(
         fn committed(&self, _k: &WKWebView, _n: Option<&WKNavigation>) {
             cb("load committed", || if let Some(v) = self.ivars().upgrade().filter(|v| !v.superseded(_n)) {
                 v.now_started(_n);
-                v.imp().nav_asked.set(None);
                 refresh_pids();
                 v.imp().killed.set(false);
                 v.drop_old_calls();
@@ -2109,7 +2119,7 @@ define_class!(
         #[unsafe(method(webView:didFailProvisionalNavigation:withError:))]
         fn failed_early(&self, _k: &WKWebView, _n: Option<&WKNavigation>, e: &NSError) {
             cb("load failed", || if let Some(v) = self.ivars().upgrade().filter(|v| !v.superseded(_n)) {
-                v.imp().nav_asked.set(None);
+                v.now_started(_n);
                 let u = failing_url(e).or_else(|| v.uri()).unwrap_or_default();
                 v.load_failed(LoadEvent::Started, &u, &error(e))
             });
@@ -2367,7 +2377,10 @@ pub fn end_webkit_helpers() {
         // SAFETY: the buffer is ours and its size is given.
         let k = unsafe { libc::proc_pidpath(p, path.as_mut_ptr().cast(), path.len() as u32) };
         let name = String::from_utf8_lossy(&path[..k.max(0) as usize]).to_string();
-        eprintln!("lite: quit helpers: {p} {}", name.rsplit('/').next().unwrap_or(""));
+        {
+            use std::io::Write;
+            let _ = writeln!(std::io::stderr(), "lite: quit helpers: {p} {}", name.rsplit('/').next().unwrap_or(""));
+        }
         if p <= 1 || !name.contains("com.apple.WebKit.") {
             continue;
         }
