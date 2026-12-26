@@ -328,7 +328,16 @@ impl App {
                 let web = a.view_of(id).and_then(|v| v.uri()).map(|u| u.starts_with("http")).unwrap_or(false);
                 loading_now || (web && t0.elapsed() < Duration::from_millis(600))
             };
-            if matches!(r, Ok(Value::Null)) && (not_started || late_start) && t0.elapsed() < Duration::from_secs(3) {
+            // Mac checks: WKWebView runs lite's script in about:blank too, so the answer there
+            // is not "no script" but a finished blank page, and the first `look` after a start
+            // was answered with it before the load had begun (fix10, prod3_targets and
+            // prod5_stale on the Mac). A blank page counts as no answer here.
+            let on_blank = match &r {
+                Ok(Value::Null) => true,
+                Ok(x) => x["href"].as_str().map(|h| h.starts_with("about:")).unwrap_or(false),
+                Err(_) => false,
+            };
+            if on_blank && (not_started || late_start) && t0.elapsed() < Duration::from_secs(3) {
                 return again();
             }
             let quiet = match &r {

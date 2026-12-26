@@ -49,7 +49,7 @@ for f in "$@"; do
   for p in "$units"/*.pid; do [ -e "$p" ] && { kill "$(cat "$p")" 2>/dev/null; rm -f "$p"; }; done
 done
 echo
-echo "MAC CHECKS: $passed/$total, new failures: ${#new[@]} (known failures, also on Linux: $known)"
+echo "MAC CHECKS: $passed/$total, new failures: ${#new[@]} (known failures, listed in known-failures.txt: $known)"
 [ ${#new[@]} -eq 0 ] && exit 0
 printf '  NEW %s\n' "${new[@]}" | cut -c1-300
 exit 1

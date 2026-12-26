@@ -16,6 +16,13 @@ cores or M2 Pro with 5, no graphics chip, GTK 4.24.2), never on a Mac someone si
   lite's, against 3 in the run before, so some may have been left by the earlier `quit`.
   The smoke test now reports the two cases apart. Every other smoke line passed, and the
   fixed tasks passed. The longer checks were cancelled with the failure.
+- Run 51954971991 (web tests 31 and 32 in): the checks ran, 371 of 385. Six failures are on
+  the list as failing on Linux too. Seven were new. Five of them were one fault: the first
+  `look` after a start was answered with a blank page (fix10 three checks, prod3_targets,
+  prod5_stale), because WKWebView runs lite's script in about:blank; fixed since, and that
+  fix has not run on a Mac yet. fix7c and fix7d are over time limits set on Linux and are
+  now on the list as Mac-only. One is open: prod5_pin B2, a tab called asleep while a
+  command worked in it. The main job of this run was cancelled before it got a machine.
 - Still not shown on a Mac: `login`, the form-resend guard, a parent of litectl dying, the
   crash-report stand-in finding a real report, and the 39 check files on the newest build.
 
