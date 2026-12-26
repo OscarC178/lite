@@ -2015,7 +2015,10 @@ impl App {
                 // Round 6 (idea 1): observer-following wait, on unless LITE_OBSERVER_WAIT=off.
                 "'on'",
             );
-            ucm.add_script(&UserScript::new(&js, UserContentInjectedFrames::TopFrame, UserScriptInjectionTime::Start, &[], &[]));
+            // Web test 34: in every frame (was the top one only). An example shown in a frame
+            // got no animation frames and no end to its transitions in a tab that is not
+            // drawn, so a dialog in it never finished opening and could not be closed.
+            ucm.add_script(&UserScript::new(&js, UserContentInjectedFrames::AllFrames, UserScriptInjectionTime::Start, &[], &[]));
         }
         // Round 5: settings agent.js reads (in lite's own world, out of the page's reach).
         let opts = format!("window.__liteOpts = {};", agent_opts());
