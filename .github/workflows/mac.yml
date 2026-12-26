@@ -96,6 +96,8 @@ jobs:
           shared-key: mac
       - name: build
         run: cargo build --release 2>&1 | grep -E '^error|Finished|ld:' -A12 | tail -80; test "${PIPESTATUS[0]}" = 0
+      - name: first read, cold (trace)
+        run: cloud/mac/first.sh
       - name: checks
         run: |
           hostname | sudo tee /etc/hostname

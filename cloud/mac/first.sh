@@ -20,8 +20,8 @@ http.server.ThreadingHTTPServer(('127.0.0.1', 8876), H).serve_forever()
 PY
 python3 $D/s.py & srv=$!
 sleep 0.5
-for u in "slow?k=0" "fast?k=0 snapshot" "slow?k=1"; do
-  cloud/run-headless.sh -- target/release/lite about:blank >/dev/null 2>&1 &
+for u in "fast?k=0 snapshot" "slow?k=0" "fast?k=1 snapshot"; do
+  cloud/run-headless.sh -- target/release/lite about:blank >$D/rt/lite.log 2>&1 &
   for _ in $(seq 100); do [ -S $D/rt/ctl.sock ] && break; sleep 0.05; done
   echo "FIRST \$ litectl look http://127.0.0.1:8876/$u"
   # shellcheck disable=SC2086

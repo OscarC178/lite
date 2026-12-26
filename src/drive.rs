@@ -304,7 +304,11 @@ impl App {
             let arrived = r.as_ref().ok().map(|x| (x["ready"] == "interactive" || x["ready"] == "complete") && x["href"].as_str().map(|h| h.starts_with("http")).unwrap_or(false) && x["href"].as_str() == here.as_deref()).unwrap_or(false);
             // LITE_SETTLE_LOG=1: what each look at the page said, in lite.log (to trace a slow read).
             if settle_log() {
-                eprintln!("settle tab {id} at {} ms (clock {}) loading={loading} {}", t0.elapsed().as_millis(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() % 100000).unwrap_or(0),
+                let st = me.upgrade().map(|a| {
+                    let (gw, cu, tu) = a.with(id, |t| (t.go_wait.as_ref().map(|g| g.1.clone()), t.committed_uri.clone(), t.uri.clone())).unwrap_or_default();
+                    format!("view={:?} now_loading={:?} go_wait={gw:?} committed={cu:?} tab_uri={tu:?}", a.view_of(id).and_then(|v| v.uri()).map(|u| u.to_string()), a.view_of(id).map(|v| v.is_loading()))
+                }).unwrap_or_default();
+                eprintln!("settle tab {id} at {} ms (clock {}) loading={loading} {st} {}", t0.elapsed().as_millis(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() % 100000).unwrap_or(0),
                     r.as_ref().map(|x| x.to_string()).unwrap_or_else(|e| format!("error {e}")));
             }
             if loading && !arrived {
