@@ -532,3 +532,13 @@ shared virtual machine that sometimes draws late; it is not proved, and only a r
 settle it.
 
 Not shown by any of these: a real Mac, and an AI driving the Mac build on public sites.
+
+## Run 52165206752 (27 December, night; commit 9f038f5: the final Linux source, with the QA fixes)
+
+Every job passed on GitHub's hosted Apple-silicon Mac: build, unit tests, smoke and quit tests,
+and checks 149 of 151, 94 of 96 and 135 of 138 = **378 of 385, no new failure**.
+Timing, two passes, ms: small page look 182 / 175, click 54 / 66, five steps 242 / 363;
+6,000-element page look 287 / 276, click 166 / 171, five steps 682 / 734 (Linux: 166, 54, 260;
+245 to 312, 138 to 146, 692).
+
+Still not shown: a real Mac, and an AI driving the Mac build on public sites.
