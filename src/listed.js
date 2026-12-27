@@ -6,10 +6,13 @@
     host = host.toLowerCase().replace(/\.$/, '');
     let p = path;
     if (p !== null) {
-      try { p = decodeURIComponent(p); } catch (_) {}
-      p = p.replace(/\\/g, '/').toLowerCase().split('/').filter(Boolean).join('/');
+      // As norm_path in signed.rs: both forms, with `..` resolved and left in.
+      p = p.replace(/(?:%[0-9a-f]{2})+/gi, (m) => new TextDecoder().decode(Uint8Array.from(m.slice(1).split('%'), (x) => parseInt(x, 16))));
+      const segs = p.replace(/\\/g, '/').toLowerCase().split('/').map((s) => s.split(';')[0]).filter((s) => s && s !== '.'), up = [];
+      for (const s of segs) if (s === '..') up.pop(); else up.push(s);
+      p = [up.join('/'), segs.join('/')];
     }
-    const e = list.find(([site, part]) => (host === site || host.endsWith('.' + site)) && (!part || (p !== null && (p === part || p.startsWith(part + '/')))));
+    const e = list.find(([site, part]) => (host === site || host.endsWith('.' + site)) && (!part || (p !== null && p.some((x) => x === part || x.startsWith(part + '/')))));
     return e ? e[0] + (e[1] ? '/' + e[1] : '') : null;
   };
   const outer = location.ancestorOrigins;

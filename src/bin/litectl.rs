@@ -629,6 +629,14 @@ mod tests {
         assert_eq!(raw_fill(r#"fill 3 "say \"hi\" now""#).unwrap().1, r#"say "hi" now"#);
     }
     #[test]
+    fn confirm_as_a_step() {
+        let f = |s: &[&str]| lone_confirm(&s.iter().map(|x| x.to_string()).collect::<Vec<_>>()).map(|(k, v)| (k, v.join("|")));
+        assert_eq!(f(&["click Add", "click Delete Paint hull", "--confirm", "read"]), Some((2, "click Add|click Delete Paint hull --confirm|read".into())));
+        assert_eq!(f(&["--confirm", "click Send"]), Some((0, "click Send --confirm".into())));
+        assert_eq!(f(&["click Send --confirm", "read"]), None);
+        assert_eq!(f(&["--confirm"]), None);
+    }
+    #[test]
     fn confirm_is_a_flag_not_text() {
         let c = |s: &str| cut_confirm(s);
         assert_eq!(c(r#"fill "Your post" Hello --confirm"#), (r#"fill "Your post" Hello"#.into(), true));
@@ -857,6 +865,19 @@ fn dialog_held(sock: &PathBuf) -> Option<serde_json::Map<String, serde_json::Val
     }
     let o = ask(sock, "snapshot", &[])?;
     (o.get("ok") == Some(&serde_json::Value::Bool(false)) && o.contains_key("dialog")).then_some(o)
+}
+
+/// `--confirm` given as a step of its own: which one, and the steps with it on the step before
+/// (the first step: on the one after). None: no such step, or nothing it could belong to.
+fn lone_confirm(steps: &[String]) -> Option<(usize, Vec<String>)> {
+    let k = steps.iter().position(|s| s.trim() == "--confirm").filter(|_| steps.len() > 1)?;
+    let mut v = steps.to_vec();
+    v.remove(k);
+    let on = &mut v[k.saturating_sub(1)];
+    if !words(on).iter().any(|w| w == "--confirm") {
+        on.push_str(" --confirm");
+    }
+    Some((k, v))
 }
 
 /// A `fill` step without its `--confirm`, and whether it had one: a word of its own, wherever
@@ -1156,6 +1177,11 @@ fn run_steps(sock: &PathBuf, raw: bool, steps: &[String]) -> ! {
     // Check every step before running any.
     let mut plan: Vec<Item> = vec![];
     let mut written = 0;
+    if let Some((k, fixed)) = lone_confirm(steps) {
+        println!("error: step {} is --confirm on its own: it belongs on the step that needs it, as '{}'; nothing was done\nnext: litectl steps {} # only if the person asked for that very action",
+            k + 1, fixed[k.saturating_sub(1)], fixed.iter().map(|s| format!("'{}'", s.replace('\'', "'\\''"))).collect::<Vec<_>>().join(" "));
+        std::process::exit(1)
+    }
     for (i, st) in steps.iter().enumerate() {
         let it = if flow { parse_item(st, allowed) } else { parse_step(st, allowed).map(Item::One) };
         match it {

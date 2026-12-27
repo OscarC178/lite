@@ -58,8 +58,9 @@ of it** (`progress:` or `given:` shows a part was left out).
   lists them, `pictures REF` saves one, `look URL --pictures` loads all; `shot FILE.png`
   always shows the whole page. `mode: stopped` is a bot check: stop and report it.
 - `needs --confirm`: you act freely on every site, but a control that plainly says it pays,
-  buys, deletes, posts, sends or signs out wants `--confirm` (on `click`, `press`, a step, or
-  `form`). Add it only when the person asked for that very action.
+  buys, deletes, posts, sends, applies or signs out wants `--confirm` (on `click` or `press`,
+  inside that step: `'click Send --confirm'`, or on `form`). Add it only when the person asked
+  for that very action.
 - `signed_in: yes`: the person signed in on this site by hand. Never type a password.
 - `block_list: yes`: a bank, mail, tax or password site. You may read it, signed out, and
   nothing else; `--confirm` does not help. Never change the list, or where the confirm is off.

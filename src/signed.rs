@@ -19,7 +19,7 @@
 //! signed-in store sends nothing at all to a listed address; an ordinary agent's tab may open
 //! one to read it, but no form or script of another page may send there.
 //!
-//! `LITE_AGENT_ONLY=1` (an agent launcher sets it): every command counts as an agent's, and the
+//! `LITE_AGENT_ONLY=1` (an agent launcher sets it where it starts lite): every command counts as an agent's, and the
 //! two files are read from the person's own config folder whatever the settings below say.
 //! None of this stops an agent with a full shell from editing those files.
 //!
@@ -39,7 +39,9 @@
 use crate::control::Request;
 use crate::tabs::App;
 use serde_json::{json, Value};
+use std::cell::RefCell;
 use std::path::PathBuf;
+use std::rc::Rc;
 use gtk4::glib;
 use webkit6::{prelude::*, NetworkSession};
 
@@ -50,7 +52,8 @@ fn home(p: &str) -> PathBuf {
     PathBuf::from(std::env::var("HOME").unwrap_or_default()).join(p)
 }
 
-/// `LITE_AGENT_ONLY`: every command on this socket is an agent's.
+/// `LITE_AGENT_ONLY`, as it was when this lite was started: every command on this socket is an
+/// agent's, whatever the client that sends it has in its own environment.
 pub fn agent_only() -> bool {
     std::env::var("LITE_AGENT_ONLY").map(|v| !matches!(v.trim(), "" | "0" | "off")).unwrap_or(false)
 }
@@ -95,15 +98,48 @@ fn store_dir() -> PathBuf {
     std::env::var("LITE_SIGNED_PROFILE").map(PathBuf::from).unwrap_or_else(|_| home(".local/share/lite-signed-in"))
 }
 
-/// (scheme, host, path) of a web address, the host as the browser would take it.
-fn parts(uri: &str) -> Option<(String, String, String)> {
+/// `%xx` read as the byte it stands for, once.
+fn decode(s: &str) -> String {
+    let hex = |c: Option<&u8>| c.and_then(|c| (*c as char).to_digit(16)).map(|d| d as u8);
+    let (b, mut out, mut i) = (s.as_bytes(), vec![], 0);
+    while i < b.len() {
+        match (b[i], hex(b.get(i + 1)), hex(b.get(i + 2))) {
+            (b'%', Some(h), Some(l)) => { out.push(h * 16 + l); i += 3; }
+            (c, ..) => { out.push(c); i += 1; }
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// A path as the list is matched against it, however it is spelt: `%xx` decoded, small letters,
+/// no doubled slash, `;` and what follows it in a part dropped, `.` and `..` resolved. The second
+/// form leaves a `..` in that only some servers take for one (`..;`, `..%2f`): either may match.
+/// The one rule for every check: listed.js does the same in the page, `part_patterns` says it
+/// for WebKit's filter.
+fn norm_path(raw: &str) -> [String; 2] {
+    let up = |mut v: Vec<String>, s: String| { if s == ".." { v.pop(); } else { v.push(s); } v };
+    // First what the browser itself resolves before it asks for anything.
+    let raw = raw.replace('\\', "/");
+    let seen = raw.split('/').map(|s| if s.len() <= 6 && matches!(decode(s).as_str(), "." | "..") { decode(s) } else { s.to_string() }).fold(vec![], up).join("/");
+    let path = decode(&seen).replace('\\', "/").to_lowercase();
+    let segs: Vec<String> = path.split('/').map(|s| s.split(';').next().unwrap_or("")).filter(|s| !s.is_empty() && *s != ".").map(String::from).collect();
+    let left = segs.join("/");
+    [segs.into_iter().fold(vec![], up).join("/"), left]
+}
+
+/// (scheme, host, path as written) of a web address, the host as the browser would take it.
+fn split(uri: &str) -> Option<(String, String, &str)> {
     let (scheme, rest) = uri.split_once("://")?;
     let end = rest.find(['/', '?', '#', '\\']).unwrap_or(rest.len());
-    let host = rest[..end].rsplit('@').next()?.split(':').next()?.trim_end_matches('.').to_ascii_lowercase();
-    let path = rest[end..].split(['?', '#']).next().unwrap_or("").replace('\\', "/");
-    let path = glib::Uri::unescape_string(&path, None::<&str>).map(|s| s.to_string()).unwrap_or(path).to_lowercase();
-    let path = path.split('/').filter(|s| !s.is_empty()).collect::<Vec<_>>().join("/");
-    (!host.is_empty()).then(|| (scheme.to_ascii_lowercase(), host, path))
+    let host = decode(rest[..end].rsplit('@').next()?.split(':').next()?).trim_end_matches('.').to_lowercase();
+    (!host.is_empty()).then(|| (scheme.to_ascii_lowercase(), host, rest[end..].split(['?', '#']).next().unwrap_or("")))
+}
+
+/// (scheme, host, path) of a web address, normalised.
+fn parts(uri: &str) -> Option<(String, String, String)> {
+    let (scheme, host, raw) = split(uri)?;
+    let [path, _] = norm_path(raw);
+    Some((scheme, host, path))
 }
 
 fn covers(site: &str, host: &str) -> bool {
@@ -132,18 +168,20 @@ fn entries(list: &str) -> Option<Vec<String>> {
 /// (site, part) of an entry, as addresses have them. None: not a site.
 fn entry(e: &str) -> Option<(String, String)> {
     let e = e.trim();
-    let e = e.split_once("://").map(|x| x.1).unwrap_or(e).to_lowercase();
-    let (site, part) = e.split_once('/').unwrap_or((&e, ""));
+    let e = e.split_once("://").map(|x| x.1).unwrap_or(e);
+    let (site, part) = e.split_once('/').unwrap_or((e, ""));
+    let site = site.to_lowercase();
     let site = site.trim_start_matches("www.").trim_start_matches("*.").trim_end_matches('.');
     let site = if site.is_ascii() { site.to_string() } else { glib::hostname_to_ascii(site)?.to_string() };
-    (site.len() > 1).then(|| (site, part.trim_matches('/').to_string()))
+    (site.len() > 1).then(|| (site, norm_path(part)[0].clone()))
 }
 
 /// The entry of `list` that covers `uri`.
 fn blocked_in(list: &[String], uri: &str) -> Option<String> {
-    let (_, host, path) = parts(uri)?;
+    let (_, host, raw) = split(uri)?;
+    let paths = norm_path(raw);
     list.iter().map(|e| e.trim()).find(|e| {
-        entry(e).map(|(site, part)| covers(&site, &host) && (part.is_empty() || path == part || path.starts_with(&format!("{part}/")))).unwrap_or(false)
+        entry(e).map(|(site, part)| covers(&site, &host) && (part.is_empty() || paths.iter().any(|p| p.strip_prefix(part.as_str()).map(|r| r.is_empty() || r.starts_with('/')).unwrap_or(false)))).unwrap_or(false)
     }).map(String::from)
 }
 
@@ -160,6 +198,44 @@ pub fn js_guard(list: &Value) -> String {
     if list.is_null() { String::new() } else { format!("{{ const b = window.__liteListed({list}); if (b) return {{ ok: false, listed: b }}; }} ") }
 }
 
+/// The addresses under `part` of a site as patterns for WebKit's filter, in every spelling
+/// `norm_path` reads as it. `base` ends with the slash after the site. A pattern has no "or", so
+/// there is one for each place the first `%xx` can stand; up to there the name is as it is, and
+/// after it a letter may be either (a little more than the spellings meant, never less).
+fn part_patterns(base: &str, part: &str) -> Vec<String> {
+    // Empty parts, `.` and `;...` before a name.
+    const LEAD: &str = "(\\.?(%2e)?(;[^/?#]*)?(%3b[^/?#]*)?[/%][25]?[fc]?)*";
+    const PARAMS: &str = "(;[^/?#]*)?(%3b[^/?#]*)?";
+    // (as it is, as %xx, either)
+    let toks: Vec<(String, String, String)> = part.bytes().map(|c| {
+        let (h, l) = (c >> 4, c & 15);
+        match c {
+            b'/' => (format!("{PARAMS}/{LEAD}"), format!("{PARAMS}%[25][fc]{LEAD}"), format!("{PARAMS}[/%][25]?[fc]?{LEAD}")),
+            b'a'..=b'z' => (char::from(c).to_string(), format!("%[{:x}{h:x}]{l:x}", h - 2), format!("[{}%][{:x}{h:x}]?{l:x}?", char::from(c), h - 2)),
+            b'0'..=b'9' => (char::from(c).to_string(), format!("%{c:02x}"), format!("[{}%]{h:x}?{l:x}?", char::from(c))),
+            33..=126 => (format!("\\{}", char::from(c)), format!("%{c:02x}"), format!("[\\{}%]{h:x}?{l:x}?", char::from(c))),
+            // Never sent as it is.
+            _ => (format!("%{c:02x}"), format!("%{c:02x}"), format!("%{c:02x}")),
+        }
+    }).collect();
+    let all: String = toks.iter().map(|t| t.0.as_str()).collect();
+    let mut out: Vec<String> = ["[/?#;]", "$", "%[25][fc]", "%3b"].iter().map(|end| format!("{base}{LEAD}{all}{end}")).collect();
+    for i in (0..toks.len()).filter(|i| toks[*i].0 != toks[*i].1) {
+        let (a, b): (String, String) = (toks[..i].iter().map(|t| t.0.as_str()).collect(), toks[i + 1..].iter().map(|t| t.2.as_str()).collect());
+        out.extend(["[/?#;%]", "$"].iter().map(|end| format!("{base}{LEAD}{a}{}{b}{end}", toks[i].1)));
+    }
+    out
+}
+
+/// On a site with a listed part: a `..` the browser leaves in the address and a server may still
+/// resolve (`/a/..;/settings`, `/a%2f..%2fsettings`). Where it leads a filter cannot work out.
+fn odd_dots(base: &str) -> Vec<String> {
+    let two = "[.%]2?e?[.%]2?e?";
+    let mut v: Vec<String> = [";", "%3b", "%[25][fc]"].iter().map(|end| format!("{base}([^?#]*/)?{two}{end}")).collect();
+    v.extend(["[/;?#%]", "$"].iter().map(|end| format!("{base}[^?#]*%[25][fc]{two}{end}")));
+    v
+}
+
 /// The block list as filters for WebKit: for tabs of the signed-in store, and for an agent's
 /// other tabs (two ways to say it: the second is for a WebKit that does not know the first).
 ///
@@ -168,15 +244,11 @@ pub fn js_guard(list: &Value) -> String {
 /// page of another site makes by script goes there; pages are asked about in `listed_stop`.
 fn listed_json(list: &[String]) -> (String, [String; 2]) {
     let (mut signed, mut other, mut other2) = (vec![], vec![], vec![]);
-    let esc = |s: &str| s.chars().map(|c| if c.is_ascii_alphanumeric() || "-_/%".contains(c) { c.to_string() } else { format!("\\{c}") }).collect::<String>();
-    for (site, part) in list.iter().filter_map(|e| entry(e)).filter(|(s, p)| s.is_ascii() && p.is_ascii()) {
+    let esc = |s: &str| s.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' { c.to_string() } else { format!("\\{c}") }).collect::<String>();
+    for (site, part) in list.iter().filter_map(|e| entry(e)).filter(|(s, _)| s.is_ascii()) {
         let base = format!("^[a-z]+://([^/?#]*[@.])?{}\\.?(:[0-9]+)?/", esc(&site));
-        // A filter's pattern has no "or": the part's end is said twice.
-        let pats = if part.is_empty() { vec![base] } else {
-            let p = part.split('/').filter(|s| !s.is_empty()).map(esc).collect::<Vec<_>>().join("/+");
-            vec![format!("{base}/*{p}[/?#]"), format!("{base}/*{p}$")]
-        };
-        for p in &pats {
+        let (pats, odd) = if part.is_empty() { (vec![base], vec![]) } else { (part_patterns(&base, &part), odd_dots(&base)) };
+        for p in pats.iter().chain(&odd) {
             signed.push(json!({"trigger":{"url-filter":p,"resource-type":["document","fetch","websocket","ping","other"]},"action":{"type":"block"}}));
             signed.push(json!({"trigger":{"url-filter":p,"resource-type":["script","style-sheet","image","font","media","svg-document"]},"action":{"type":"block-cookies"}}));
             other.push(json!({"trigger":{"url-filter":p,"resource-type":["fetch","websocket","ping","other"],"unless-frame-url":pats},"action":{"type":"block"}}));
@@ -191,14 +263,53 @@ fn listed_json(list: &[String]) -> (String, [String; 2]) {
     (text(signed), [text(other), text(other2)])
 }
 
-/// The list as it stands (read each time, so an edit counts at once), and whether the file is
-/// there but cannot be used: then the list lite comes with holds.
-fn list() -> (Vec<String>, bool) {
-    let own = || entries(FIRST).unwrap_or_default();
-    match std::fs::read_to_string(blocked_file()) {
-        Ok(s) => entries(&s).map(|l| (l, false)).unwrap_or_else(|| (own(), true)),
-        Err(e) => (own(), e.kind() != std::io::ErrorKind::NotFound),
-    }
+/// The list as it stands (the file is read each time, so an edit counts at once), and whether the
+/// file is there but cannot be used: then the list lite comes with holds. The words are taken
+/// from it again only when it has changed: every command asks, many times over.
+fn list() -> (Rc<Vec<String>>, bool) {
+    // What the file said (None: no file; Err: it cannot be read), and what was made of it.
+    type Read = Result<Option<String>, ()>;
+    thread_local!(static LAST: RefCell<Option<(Read, (Rc<Vec<String>>, bool))>> = const { RefCell::new(None) });
+    let now: Read = match std::fs::read_to_string(blocked_file()) {
+        Ok(s) => Ok(Some(s)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(_) => Err(()),
+    };
+    LAST.with(|l| {
+        let mut l = l.borrow_mut();
+        if let Some((was, made)) = l.as_ref() {
+            if *was == now {
+                return made.clone();
+            }
+        }
+        let own = |bad| (Rc::new(entries(FIRST).unwrap_or_default()), bad);
+        let made = match &now {
+            Ok(Some(s)) => entries(s).map(|l| (Rc::new(l), false)).unwrap_or_else(|| own(true)),
+            Ok(None) => own(false),
+            Err(()) => own(true),
+        };
+        *l = Some((now, made.clone()));
+        made
+    })
+}
+
+/// The filters' texts for `list`, and a name for them; made again only for another list.
+fn listed_texts(list: &Rc<Vec<String>>) -> Rc<(String, String, [String; 2])> {
+    type Made = (Rc<Vec<String>>, Rc<(String, String, [String; 2])>);
+    thread_local!(static LAST: RefCell<Option<Made>> = const { RefCell::new(None) });
+    LAST.with(|l| {
+        let mut l = l.borrow_mut();
+        if let Some((was, made)) = l.as_ref() {
+            if Rc::ptr_eq(was, list) || was == list {
+                return made.clone();
+            }
+        }
+        let (signed, other) = listed_json(list);
+        let key = crate::modes::Modes::light_id(&format!("{signed}{}", other[0])).replace("lite-light-", "");
+        let made = Rc::new((key, signed, other));
+        *l = Some((list.clone(), made.clone()));
+        made
+    })
 }
 
 /// The block-list entry `uri` falls under.
@@ -513,11 +624,11 @@ impl App {
     /// The filters for the list as it stands. False: they are not built yet, and `r` is kept
     /// and handled when they are, so an agent's command never runs ahead of an edited list.
     pub fn listed_ready(&self, r: Request) -> Option<Request> {
-        let (signed, other) = listed_json(&list().0);
-        let key = crate::modes::Modes::light_id(&format!("{signed}{}", other[0])).replace("lite-light-", "");
+        let texts = listed_texts(&list().0);
+        let key = &texts.0;
         if self.listed_key.borrow().as_str() == key {
             return match self.listed.borrow().as_ref() {
-                Some((k, _, _)) if *k == key => Some(r),
+                Some((k, _, _)) if k == key => Some(r),
                 // Not built: `listed_bad` says so, or it is on its way.
                 _ if self.listed_bad.get() => {
                     let _ = r.reply.send(json!({"ok":false,"error":"the block list could not be put in force, so agents may not use the browser; nothing was done","next":format!("litectl log # says why; the list is {}", blocked_name())}));
@@ -527,7 +638,7 @@ impl App {
             };
         }
         self.listed_wait.borrow_mut().push(r);
-        self.build_listed(key, signed, other);
+        self.build_listed(key.clone(), texts.1.clone(), texts.2.clone());
         None
     }
 
@@ -672,11 +783,12 @@ mod tests {
         let l = entries(FIRST).expect("the list lite comes with is JSON");
         let hit = |u: &str| blocked_in(&l, u);
         for y in ["https://monzo.com/", "https://app.monzo.com/x", "http://MONZO.com.:443/", "https://me@monzo.com/", "https://monzo.com\\@evil.org/", "https://www.tax.service.gov.uk/a", "https://mail.google.com/mail/u/0/",
-                  "https://github.com/settings", "https://github.com/settings/keys?x", "https://github.com//Settings/", "https://github.com/%73ettings", "https://access.login.nhs.uk/"] {
+                  "https://github.com/settings", "https://github.com/settings/keys?x", "https://github.com//Settings/", "https://github.com/%73ettings", "https://GitHub.com/settin%67s", "https://github.com/settings;a/", "https://github.com/;x/settings;a", "https://github.com/a/../settings", "https://github.com/a/..;/settings", "https://github.com/a%2f..%2fsettings",
+                  "https://github.com/settings/..;/a", "https://github.com/settings/%ff", "https://github.com/%2e/settings%2Fkeys", "https://%6donzo.com/", "https://access.login.nhs.uk/"] {
             assert!(hit(y).is_some(), "{y}");
         }
         for n in ["https://notmonzo.com/", "https://monzo.com.evil.org/", "https://evil.org/?monzo.com", "https://monzo.com@evil.org/", "https://www.gov.uk/vat-rates", "https://www.nhs.uk/conditions/", "https://docs.google.com/",
-                  "https://github.com/", "https://github.com/settings-app/x", "https://github.com/a/settings", "about:blank"] {
+                  "https://github.com/", "https://github.com/settings-app/x", "https://github.com/a/settings", "https://github.com/settings/../a", "https://github.com/a;/settings", "https://github.com/settings%20x", "about:blank"] {
             assert_eq!(hit(n), None, "{n}");
         }
         assert!(!l.iter().any(|e| e.contains(' ')), "a note is not a site");
@@ -699,6 +811,23 @@ mod tests {
         let p = first(&listed_json(&l[1..2]).0);
         assert!(m(&p, "https://github.com/Settings/keys") && m(&p, "https://github.com//settings?x") && !m(&p, "https://github.com/settings-app") && !m(&p, "https://github.com/a/settings/"));
         assert_ne!(listed_json(&[]).0, "[]");
+        // The filter and `blocked_in` agree, whatever the spelling.
+        let l: Vec<String> = ["github.com/settings", "x.org/u/1", "y.org/\u{e9}t\u{e9} a", "z.org/a/b"].map(String::from).to_vec();
+        let j: Value = serde_json::from_str(&listed_json(&l).0).unwrap();
+        let pats: Vec<&str> = j.as_array().unwrap().iter().map(|r| r["trigger"]["url-filter"].as_str().unwrap()).collect();
+        for u in ["github.com/settings", "github.com/%73ettings", "github.com/%53ETTINGS?a", "github.com/settin%67s", "github.com/settin%67%73/x", "github.com/%73%65%74%74%69%6e%67%73", "github.com/settings;a/", "github.com/settings%3Ba", "github.com/settings%2Fkeys", "github.com/settings%5ckeys",
+                  "github.com//settings", "github.com/;x/settings", "github.com/.;/settings", "github.com/%2fsettings#a", "github.com/a/..;/settings", "github.com/a/%2e%2e;/settings", "github.com/a%2f..%2fsettings", "github.com/a/..%2fsettings", "github.com/settings/..;/a",
+                  "x.org/u/1", "x.org/%75/%31", "x.org/u;a/1", "x.org/u%2f1", "x.org/u//1/", "y.org/%C3%A9t%c3%a9%20a", "y.org/%C3%A9%74%c3%a9%20a/b", "z.org/a/b", "z.org/a/;q/b", "z.org/%61%2F%62"] {
+            let u = format!("https://{u}");
+            assert!(blocked_in(&l, &u).is_some(), "{u}");
+            assert!(pats.iter().any(|p| m(p, &u)), "filter: {u}");
+        }
+        for u in ["github.com/", "github.com/settings-app", "github.com/settingsx", "github.com/settings3", "github.com/a/settings", "github.com/a%20b/settings", "github.com/%E4%BD%A0/settings", "github.com/a/compare/main...x%2Fy", "github.com/?/settings", "github.com/a?b=/../settings",
+                  "x.org/u/11", "x.org/u/2", "x.org/u1", "x.org/5u/1", "z.org/a/cb", "z.org/a/2b", "z.org/ab", "z.org/a", "notz.org/a/b"] {
+            let u = format!("https://{u}");
+            assert_eq!(blocked_in(&l, &u), None, "{u}");
+            assert!(!pats.iter().any(|p| m(p, &u)), "filter: {u}");
+        }
     }
     #[test]
     fn persons_files() {
