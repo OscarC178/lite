@@ -506,3 +506,29 @@ Correction to earlier notes: some Mac runs listed as "cancelled by GitHub" were 
 a later run of this same workflow (it cancels a run in progress). One run at a time now.
 
 Not shown by this run: any real Mac, and an AI driving the Mac build on public sites.
+
+## Runs of 27 December, evening (branch `mac-first-read`)
+
+All on GitHub's hosted Apple-silicon Mac (a shared virtual machine, no real Mac).
+
+| Run | Source | Result |
+|---|---|---|
+| 52146054829 | Linux fixes through site test 111 | every job passed |
+| 52151456710 | through test 112 | one new failure: `test_prod9_polish.py` P3 (tab-switch timing against the same build with a setting off); the machine drew no frame for 3 s during it. Other jobs were cancelled when it failed. |
+| 52155409951 | same commit, run again | build job and two check groups passed; one new failure in the third: `test_prod4_stall.py` set-up ("switching back to the stuck tab replies drawn: false") |
+| 52158474269 | through test 114 | two check groups passed (150 of 151, 134 of 138, no new failure); GitHub gave the build job and the third group no machine and cancelled them |
+| 52161530121 | through test 114, run again | **every job passed**: unit tests 35 and 4, smoke test, quit test 6 rounds, checks 94 of 96, 149 of 151 and 134 of 138 = 377 of 385, no new failure |
+
+Timing in run 52161530121, two passes, ms: small page look 203 / 189, click 62 / 61, fill 56 / 63,
+five steps 302 / 394; 6,000-element page look 323 / 312, click 169 / 208, fill 127 / 154, five
+steps 794 / 963. Linux on the cloud machine at the same source: 166, 54, 56, 260; 245 to 312,
+138 to 146, 149 to 158, 692. This pass was slower than run 52142399544 (176 to 185, 66 to 86;
+210 to 261, 128 to 137): the hosted machine varies that much from run to run.
+
+What the failures of the middle runs say: one of the checks that wait for a drawn frame after a
+tab switch (stall set-up, pinned tab, polish P3) failed in three of today's seven complete or
+part runs, a different one each time, and none in the others on the same code. That fits a
+shared virtual machine that sometimes draws late; it is not proved, and only a real Mac can
+settle it.
+
+Not shown by any of these: a real Mac, and an AI driving the Mac build on public sites.
