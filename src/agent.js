@@ -196,6 +196,21 @@
       // A control that opens a pop-up was clicked while closed, is not open yet, and the
       // page still has a short timer to run: the opening is what that timer brings
       // (measured: the list came 0.55 s after the click).
+      // Site test 77 (oruga-ui.com): a hover replied "no visible change" while the
+      // tooltip the trigger names (aria-describedby) was displayed but still fully
+      // see-through for its first frames. That is still starting too (0.8 s at most).
+      if (performance.now() - actT < 800) {
+        for (let e = actEl, k = 0; e && e.nodeType === 1 && k < 4; e = e.parentElement, k++) {
+          const d = e.getAttribute('aria-describedby');
+          if (!d) continue;
+          const root = e.getRootNode(), t = root.getElementById ? root.getElementById(d.split(/\s+/)[0]) : null;
+          if (t && t.getAttribute('role') === 'tooltip') {
+            const cs = getComputedStyle(t);
+            if (cs.display !== 'none' && +cs.opacity === 0) return true;
+          }
+          break;
+        }
+      }
       if (actEl.getAttribute('aria-expanded') !== 'true') return !actWasOpen && actEl.hasAttribute('aria-haspopup') && pendT > 0 && performance.now() - actT < 800;
       const id = actEl.getAttribute('aria-controls') || actEl.getAttribute('aria-owns');
       if (!id) return false;
@@ -1149,6 +1164,7 @@
     // item is a block of its own, so "<span class=f>Name</span><span class=f>Type...</span>"
     // reads as two pieces, not "NameType". Only inline tags are looked at (cached).
     const disp = new Map();
+    const inHid = new Map();
     const asBlock = (e) => {
       if (!FIX6) return false;
       let v = disp.get(e);
@@ -1218,7 +1234,15 @@
         },
       });
       for (let n = tw.nextNode(); n; n = tw.nextNode()) {
-        const b = blockOf(n);
+        let b = blockOf(n);
+        // Site test 73: words in an inline element that is not displayed (a label a
+        // style rule hides at this width) inside a shown block were read as shown.
+        // They are a block of their own, read as hidden.
+        for (let x = n.parentElement; x && x !== b; x = x.parentElement) {
+          let h = inHid.get(x);
+          if (h === undefined) { h = !!(x.checkVisibility && !x.checkVisibility()); inHid.set(x, h); }
+          if (h) { b = x; break; }
+        }
         if (b !== cur) { flush(); cur = b; }
         buf += n.data;
       }
@@ -2505,13 +2529,15 @@
     const tcount = new Map();
     for (const l of order) tcount.set(l, (tcount.get(l) || 0) + 1);
     text.counts = tcount;
+    // Site test 77 (oruga-ui.com): such lines are counted as well: a tooltip in a shadow
+    // tree whose one word ("Tooltip") is also the page's heading was not seen as new.
     // Evals 2: text inside this page's own frames and open shadow roots counts too (a
     // click on a button in a frame replied "no visible change" while its answer showed
     // there). Bounded: 20 frames, 300 shadow hosts, 400 lines.
     {
       try {
         let n = 0;
-        const add = (t) => { for (const l of String(t || '').split('\n')) { const c = clean(l, 120); if (c && n < 400) { text.add(c); n++; } } };
+        const add = (t) => { for (const l of String(t || '').split('\n')) { const c = clean(l, 120); if (c && n < 400) { text.add(c); tcount.set(c, (tcount.get(c) || 0) + 1); n++; } } };
         const walk = (doc, depth) => {
           if (!doc || depth > 2) return;
           let h = 0;
@@ -3192,6 +3218,7 @@
     } else if (kind === 'click' && lite.hover) {
       // Web test 6: a box that grows under the pointer (more of its text shows, no new
       // text in the page) read as "no visible change".
+      actEl = el; actT = performance.now(); actWasOpen = true;
       const hb = el.getBoundingClientRect();
       // Web test 7: text that was there but not shown (opacity 0, moved out of sight) and
       // shows under the pointer is in the page's text before and after, so no text_new
@@ -3439,7 +3466,12 @@
       }
     } else if (kind === 'press') {
       if (el) el.focus({ preventScroll: true });
-      const tgt = el || document.activeElement || document.body;
+      // Site test 77 (oruga-ui.com): with the focus inside a shadow tree, the document's
+      // active element is the tree's host, and a key with no target went to the host:
+      // the slider thumb or dialog inside never got it ("key events only"). The key
+      // goes to the focused element itself, however deep.
+      let tgt = el || document.activeElement || document.body;
+      if (!el) for (let k = 0; k < 20 && tgt.shadowRoot && tgt.shadowRoot.activeElement; k++) tgt = tgt.shadowRoot.activeElement;
       r = press(tgt, String(arg));
       if (!r.ok) before = null;
     }

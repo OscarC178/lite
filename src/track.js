@@ -165,6 +165,25 @@
       return a;
     };
   })();
+  // Site test 73 (carbon components svelte): the examples sit in frames marked
+  // loading=lazy, which load when they come into view on a drawn page; in a tab that is
+  // never drawn they stayed empty for good. There, such a frame is told to load at once.
+  (() => {
+    try {
+      const eager = (f) => { try { if (f.getAttribute('loading') === 'lazy') f.setAttribute('loading', 'eager'); } catch (_) {} };
+      new MutationObserver((ms) => {
+        if (document.visibilityState === 'visible') return;
+        for (const m of ms) {
+          if (m.type === 'attributes') { if (m.target.tagName === 'IFRAME') eager(m.target); continue; }
+          for (const n of m.addedNodes) {
+            if (n.nodeType !== 1) continue;
+            if (n.tagName === 'IFRAME') eager(n);
+            else if (n.firstElementChild && n.getElementsByTagName) { const fs = n.getElementsByTagName('iframe'); for (let k = 0; k < fs.length && k < 50; k++) eager(fs[k]); }
+          }
+        }
+      }).observe(document, { subtree: true, childList: true, attributes: true, attributeFilter: ['loading'] });
+    } catch (_) {}
+  })();
   // Web test 23: a CSS animation or transition never ends in a tab that is not drawn (its
   // end is found when a frame is drawn), so a page that waits for "animationend" (a
   // modal closing) kept the closed modal over the page. There, each one that has an end

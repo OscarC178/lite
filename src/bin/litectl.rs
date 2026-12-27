@@ -245,7 +245,11 @@ fn main() {
     // Web test 16 (and the audit): `press KEY css:SEL` and `upload css:SEL PATH` were
     // resolved only inside `steps`; alone, the target was ignored. They go the same way
     // here (`ask` resolves the selector and sends the command as one client).
-    if (cmd == "press" || cmd == "upload") && args.iter().take(2).any(|a| a.len() > 4 && a.get(..4).is_some_and(|p| p.eq_ignore_ascii_case("css:"))) {
+    // Site test 74 (preline.co): `hover css:SEL` and `click css:SEL` as commands of their
+    // own looked in the main page only ("no shown element matches", with 12 shown matches
+    // in the example frames); inside `steps` they found them. Both go the same way now.
+    let css_first = (cmd == "click" || cmd == "hover") && args.first().map(|a| a.len() > 4 && a.get(..4).is_some_and(|p| p.eq_ignore_ascii_case("css:"))).unwrap_or(false);
+    if css_first || (cmd == "press" || cmd == "upload") && args.iter().take(2).any(|a| a.len() > 4 && a.get(..4).is_some_and(|p| p.eq_ignore_ascii_case("css:"))) {
         let mut a2 = args.clone();
         if cmd == "upload" && a2.len() > 1 && !a2[1].starts_with('/') {
             if let Ok(d) = std::env::current_dir() {
