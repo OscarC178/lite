@@ -70,6 +70,9 @@
   // row that turned green, a face that changed) with no new text: such a change read as
   // "no visible change". At most 200 are kept.
   const looks = new Set();
+  // Site test 61 (and six before it): elements the page itself added or changed since the
+  // last action, so a control that only scrolled into view is not listed as "new".
+  const moved = new Set();
   new MutationObserver((ms) => {
     lastMut = performance.now();
     for (const m of ms) {
@@ -77,6 +80,12 @@
       if (m.type !== 'attributes' || !/^(class|style|src|hidden|checked|aria-(checked|selected|pressed|current|invalid))$/.test(m.attributeName || '')) continue;
       const e = m.target;
       if (e.nodeType === 1 && !(e.hasAttribute && e.hasAttribute('data-lite'))) looks.add(e);
+    }
+    for (const m of ms) {
+      if (moved.size >= 400) break;
+      if (m.type === 'attributes') { if (m.target.nodeType === 1 && !/^data-lite/.test(m.attributeName || '')) moved.add(m.target); }
+      else if (m.type === 'childList') { for (const nd of m.addedNodes) if (nd.nodeType === 1) moved.add(nd); else if (nd.parentElement) moved.add(nd.parentElement); }
+      else if (m.target.parentElement) moved.add(m.target.parentElement);
     }
     if (!noteTouched) return;
     for (const m of ms) {
@@ -176,7 +185,31 @@
     } catch (e) { return 0; }
   };
   let navWant = null;
-  lite.idle = () => ({ ps: pendingScripts(), start: (performance.now() - lastMut < 1000 && !!document.querySelector('[data-starting-style]')) || !!(navWant && performance.now() - navWant.t < 900 && (navWant.from === location.href
+  // Site test 59 (base-ui.com): a click that opened a select replied "no visible change"
+  // 120 ms before its list showed (the page opens it on a timer, late in a hidden tab).
+  // The control just acted on says it is open (aria-expanded) and names its list
+  // (aria-controls), and that list is not there yet: still starting (0.9 s at most).
+  let actEl = null, actT = 0, actWasOpen = false;
+  const popupDue = () => {
+    try {
+      if (!actEl || performance.now() - actT > 1200 || !actEl.isConnected) return false;
+      // A control that opens a pop-up was clicked while closed, is not open yet, and the
+      // page still has a short timer to run: the opening is what that timer brings
+      // (measured: the list came 0.55 s after the click).
+      if (actEl.getAttribute('aria-expanded') !== 'true') return !actWasOpen && actEl.hasAttribute('aria-haspopup') && pendT > 0 && performance.now() - actT < 800;
+      const id = actEl.getAttribute('aria-controls') || actEl.getAttribute('aria-owns');
+      if (!id) return false;
+      const p = document.getElementById(id.split(/\s+/)[0]);
+      if (!p || !shown(p)) return true;
+      // ...or it is there but still see-through (it fades in from a timer).
+      for (let e = p, k = 0; e && e.nodeType === 1 && k < 5; e = e.parentElement, k++) {
+        const cs = getComputedStyle(e);
+        if (+cs.opacity === 0 || cs.visibility === 'hidden') return true;
+      }
+      return false;
+    } catch (_) { return false; }
+  };
+  lite.idle = () => ({ ps: pendingScripts(), start: popupDue() || (performance.now() - lastMut < 1000 && !!document.querySelector('[data-starting-style]')) || !!(navWant && performance.now() - navWant.t < 900 && (navWant.from === location.href
       // Site test 49 (mantine.dev): the address had changed and the old page's heading was
       // still there. The new page's title is waited for too (within the same 0.9 s).
       || (navWant.title === document.title && performance.now() - navWant.t < 900))), doc: lite.doc, href: location.href.split('#')[0], ms: Math.round(performance.now() - lastMut), ready: document.readyState, fade: fadeNow(), moving: movingNow(),
@@ -2059,7 +2092,18 @@
           next: `litectl click ref:${n} (the ref) or litectl click name:NAME (the control named so, see below)`, candidates: [lineOf(el), ...other.slice(0, 3).map((x) => x.line)] };
       }
     }
-    if (!shown(el)) {
+    // Site test 57 (primereact.dev): a slider whose real control is a range input hidden
+    // the accessible way (1 px, clipped, still focusable) could not be given keys:
+    // "[N] is hidden". Keys go to whatever has the focus, seen or not, so a key press on
+    // such a field is allowed.
+    const srOnly = () => {
+      if (!lite.pressing || !/^(INPUT|SELECT|TEXTAREA)$/.test(el.tagName) || el.disabled || el.type === 'hidden') return false;
+      const cs = getComputedStyle(el);
+      if (cs.display === 'none' || cs.visibility === 'hidden') return false;
+      const pr = el.parentElement;
+      return !!pr && shown(pr);
+    };
+    if (!shown(el) && !srOnly()) {
       // r9u fix6: name the control(s) that open the closed part around it, by ref, so
       // the agent does not go round snapshot -> hidden -> snapshot.
       const chain = FIX6 ? openChain(el) : [];
@@ -2298,6 +2342,18 @@
         if (nx) { nx.focus(); did = 'focus moved'; }
       } else if (key === ' ' && plain && !isText(el) && (t === 'BUTTON' || (t === 'INPUT' && ['checkbox', 'radio'].includes(el.type)) || el.getAttribute('role') === 'button')) {
         el.click(); did = 'clicked';
+      } else if (t === 'INPUT' && el.type === 'range' && plain && ['ArrowRight', 'ArrowUp', 'ArrowLeft', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown'].includes(key)) {
+        // ...and arrow keys on a range input did nothing ("key events only"): made keys do
+        // not move it. The value is stepped as the browser would, with input and change.
+        const min = parseFloat(el.min || el.getAttribute('aria-valuemin') || '0'), max = parseFloat(el.max || el.getAttribute('aria-valuemax') || '100'), st = parseFloat(el.step) || 1, v0 = parseFloat(el.value);
+        const big = Math.max(st, (max - min) / 10);
+        const v = key === 'Home' ? min : key === 'End' ? max : v0 + ({ ArrowRight: st, ArrowUp: st, ArrowLeft: -st, ArrowDown: -st, PageUp: big, PageDown: -big })[key];
+        const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+        set.call(el, String(Math.min(max, Math.max(min, v))));
+        if (parseFloat(el.value) !== v0) {
+          el.dispatchEvent(new Event('input', { bubbles: true, composed: true })); el.dispatchEvent(new Event('change', { bubbles: true }));
+          did = `moved the slider to ${el.value}`;
+        } else did = `the slider stays at ${el.value} (its ${v0 <= min ? 'lowest' : 'highest'} value)`;
       } else if ((key === 'Backspace' || key === 'Delete') && isText(el)) {
         document.execCommand(key === 'Backspace' ? 'delete' : 'forwardDelete'); did = 'deleted';
       } else if (key.length === 1 && plain && isText(el)) {
@@ -2509,6 +2565,8 @@
       const r = { ok, ms: Math.round(performance.now() - t0) };
       if (!ok) {
         r.timeout = true;
+        // Site test 61: the text was on the page before the action (a tooltip still open).
+        if (!gone && base > 0) r.already = base;
         // Same visibility test as the match itself: off-screen, transparent and
         // zero-size text is neither matched nor shown.
         const now = visLines().map((x) => clean(x, 80)).filter(Boolean);
@@ -2808,9 +2866,11 @@
   };
   let lastResized = false;
   const actInner = (kind, n, arg, doc, w, fh) => {
+    lite.pressing = kind === 'press';
     pendingWait = null;
     lastResized = false;
     looks.clear();
+    moved.clear();
     // An action counts as a change: a read straight after it still waits for quiet
     // from this moment (matters with LITE_FAST_ACT, where the reply does not wait).
     lastMut = performance.now();
@@ -3103,6 +3163,7 @@
         const la = el.closest && el.closest('a[href]');
         navWant = la && !la.target && la.origin === location.origin && la.href.split('#')[0] !== location.href.split('#')[0] ? { from: location.href, title: document.title, t: performance.now() } : null;
       } catch (_) { navWant = null; }
+      actEl = el; actT = performance.now(); actWasOpen = el.getAttribute && el.getAttribute('aria-expanded') === 'true';
       let clicked = clickAt(el, pt.x, pt.y);
       const wasDbl = lite.dbl;
       if (lite.dbl) {
@@ -3220,6 +3281,14 @@
         // in this tab, and the budget may put it to sleep once hidden.
         post(P3 ? { t: 'edited', agent: true } : { t: 'edited' });
         r.did = el.type === 'password' ? `filled [${n}] (password, not shown)` : `filled [${n}]`;
+        // Site test 54 (bits-ui.com): a digits-only field threw the text away and the reply
+        // said "filled". What the field holds is compared with what was typed; when the
+        // page (or the field's type) refused or changed it, the reply says what it holds.
+        if (el.type !== 'password' && !el.isContentEditable && typeof el.value === 'string' && el.value !== String(arg)) {
+          r.did = el.value === ''
+            ? `typed into [${n}], but the field is EMPTY now: the page or the field's type refused "${clean(String(arg), 40)}" (a field for digits, a date or a set pattern takes only that)`
+            : `typed into [${n}], but the field now holds "${clean(el.value, 60)}", not the text given (the page changed or cut it)`;
+        }
       } else if (t === 'INPUT' && el.type === 'color') {
         // Web test 6: a colour field takes #rrggbb (or #rgb); it has no text to type into.
         let c = String(arg).trim().toLowerCase();
@@ -3353,6 +3422,25 @@
         if (m && !b.lines.has(+m[1]) && same && same.length) { goneNow.delete(same.shift()); redrawn++; } else keepNew.push(l);
       }
       if (redrawn) { added.length = 0; added.push(...keepNew); removed.length = 0; removed.push(...goneNow); }
+    }
+    // Site test 61: a side menu that was still scrolling to its place put its links under
+    // `new:` after a click on something else (seven tests reported it; once it pushed a
+    // menu's last items out of the list). A control that is newly in view, and that the
+    // page neither added nor changed (nor anything around it), is counted, not listed,
+    // when the action did list something the page did change.
+    if (added.length > 1 && moved.size < 400) {
+      const tref = b.target ? parseInt(String(b.target).replace(/\D/g, ''), 10) : 0;
+      const keep = [], view = [];
+      for (const l of added) {
+        const m = /^\[(\d+)\]/.exec(l), r = m ? +m[1] : 0, e = r ? byRef(r) : null;
+        let hit = !e || r === tref || b.lines.has(r);
+        for (let x = e, k = 0; !hit && x && x.nodeType === 1 && x !== document.body && k < 60; x = x.parentElement, k++) if (moved.has(x)) hit = true;
+        (hit ? keep : view).push(l);
+      }
+      if (keep.length && view.length) {
+        added.length = 0; added.push(...keep);
+        out.in_view = `${view.length} more control${view.length === 1 ? ' is' : 's are'} in view now that the page did not change (scrolled into view): litectl snapshot`;
+      }
     }
     if (added.length) out.new = cut(added, 15);
     if (removed.length) out.gone = removed.length > 20 ? `${removed.length} refs` : removed;

@@ -353,7 +353,7 @@ const SAFE: &[&str] = &[
     // fix2: query's number of matches (a number lite counts; the page cannot choose it).
     "count",
     // r9u fix6: lite's own fixed sentences (the page text goes in order_now / frame_now).
-    "reordered", "frame_loaded", "again", "redrawn", "playbook", "moved", "resized", "looks", "style_text", "shown_now", "order_changed",
+    "reordered", "frame_loaded", "again", "redrawn", "in_view", "playbook", "moved", "resized", "looks", "style_text", "shown_now", "order_changed",
     // prod3: how many tabs came back from the last session; how many query matches are shown.
     "restored", "count_shown",
     // prod4: lite's fixed drawn:false warning goes above the page block; the main

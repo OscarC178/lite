@@ -656,7 +656,8 @@ impl App {
                     // Timed out on this page and no newer page took over.
                     if let Some(d) = slot.borrow_mut().take() {
                         d(&a, json!({"ok":false,"timeout":true,"ms":t0.elapsed().as_millis() as u64,"seen":o.get("seen").cloned().unwrap_or(json!([])),
-                            "new_controls":o.get("new_controls").cloned().unwrap_or(json!([]))}));
+                            "new_controls":o.get("new_controls").cloned().unwrap_or(json!([])),
+                            "already":o.get("already").cloned().unwrap_or(json!(0))}));
                     }
                 }
                 // No agent script yet, an error (page being replaced), or no pending
@@ -1805,6 +1806,11 @@ pub fn wait_failed(res: &Value, gone: bool, ms: u64, did: Option<&str>) -> Value
             v["seen_on_page"] = j.join(" | ").chars().take(160).collect::<String>().into();
         }
         _ => v["nothing"] = "no new text appeared".into(),
+    }
+    // Site test 61: a wait that failed because the words were showing already said only
+    // "did not appear".
+    if !gone && res["already"].as_u64().unwrap_or(0) > 0 {
+        v["nothing"] = "no NEW text appeared, but these words were already shown on the page before the action (--wait counts only new text): litectl find TEXT shows where".into();
     }
     // Cloud race 3: controls that came while waiting (the text may need one of them).
     if let Some(a) = res["new_controls"].as_array().filter(|a| !a.is_empty()) {

@@ -31,6 +31,63 @@
     };
   })();
   const ST = W.setTimeout, CT = W.clearTimeout, RAF = W.requestAnimationFrame, CAF = W.cancelAnimationFrame;
+  // Site test 56 (naiveui.com): a select's list opened blank. In a tab that is never
+  // drawn (an agent's tab) WebKit does not run the step that tells ResizeObserver
+  // callbacks about sizes, so a page that sizes a list, a chart or a panel that way got
+  // nothing, ever. Each observer is the real one, plus a watch on its targets' sizes
+  // that calls the page when the real one stays silent. Once any real callback has come
+  // (a drawn tab), the watch stops for good.
+  (function () {
+    const N = W.ResizeObserver;
+    if (!N || N.__lite) return;
+    let real = false;
+    const all = new Set();
+    let timer = 0, gap = 120;
+    const size = (el) => { const r = el.getBoundingClientRect(); return [Math.round(r.width * 100) / 100, Math.round(r.height * 100) / 100]; };
+    const entry = (el) => {
+      const cs = getComputedStyle(el), f = (v) => parseFloat(v) || 0;
+      const r = el.getBoundingClientRect();
+      const cw = Math.max(0, r.width - f(cs.paddingLeft) - f(cs.paddingRight) - f(cs.borderLeftWidth) - f(cs.borderRightWidth));
+      const ch = Math.max(0, r.height - f(cs.paddingTop) - f(cs.paddingBottom) - f(cs.borderTopWidth) - f(cs.borderBottomWidth));
+      const box = (w, h) => [{ inlineSize: w, blockSize: h }];
+      return { target: el, contentRect: new DOMRectReadOnly(f(cs.paddingLeft), f(cs.paddingTop), cw, ch),
+        borderBoxSize: box(r.width, r.height), contentBoxSize: box(cw, ch), devicePixelContentBoxSize: box(cw, ch) };
+    };
+    const tick = () => {
+      timer = 0;
+      if (real) return;
+      let any = false, changed = false;
+      for (const o of all) {
+        const list = [];
+        for (const [el, was] of o.t) {
+          if (!el.isConnected) { if (was[0] || was[1]) { o.t.set(el, [0, 0]); } continue; }
+          any = true;
+          const now = size(el);
+          if (was[0] !== now[0] || was[1] !== now[1]) { o.t.set(el, now); try { list.push(entry(el)); } catch (_) {} }
+        }
+        if (list.length) changed = true;
+        if (list.length) { try { o.cb.call(o.self, list, o.self); } catch (e) { ST.call(W, () => { throw e; }, 0); } }
+      }
+      // Quiet pages are looked at less often (to 600 ms); a change or a new target
+      // brings it back to 120 ms.
+      gap = changed ? 120 : Math.min(600, gap + 60);
+      if (any || all.size) timer = ST.call(W, tick, gap);
+    };
+    const kick = () => { gap = 120; if (!real && !timer) timer = ST.call(W, tick, 30); };
+    class RO {
+      constructor(cb) {
+        const me = { cb, self: this, t: new Map() };
+        this.__m = me;
+        this.__n = new N((list, o) => { real = true; cb.call(this, list, this); });
+      }
+      observe(el, opt) { this.__n.observe(el, opt); if (el && el.nodeType === 1 && !this.__m.t.has(el)) { this.__m.t.set(el, [-1, -1]); all.add(this.__m); kick(); } }
+      unobserve(el) { this.__n.unobserve(el); this.__m.t.delete(el); if (!this.__m.t.size) all.delete(this.__m); }
+      disconnect() { this.__n.disconnect(); this.__m.t.clear(); all.delete(this.__m); }
+    }
+    RO.__lite = true;
+    try { Object.defineProperty(RO, 'name', { value: 'ResizeObserver' }); } catch (_) {}
+    W.ResizeObserver = RO;
+  })();
   const F = W.fetch, QM = W.queueMicrotask ? W.queueMicrotask.bind(W) : (f) => Promise.resolve().then(f);
   const XS = W.XMLHttpRequest && W.XMLHttpRequest.prototype.send;
   const MP = W.MessagePort && W.MessagePort.prototype.postMessage;
@@ -138,10 +195,49 @@
         if (!el || !el.isConnected) continue;
         try {
           if (isT) el.dispatchEvent(new TransitionEvent('transitionend', { propertyName: a.transitionProperty, elapsedTime: (+end || 0) / 1000, bubbles: true }));
-          else el.dispatchEvent(new AnimationEvent('animationend', { animationName: a.animationName, elapsedTime: (+end || 0) / 1000, bubbles: true }));
+          else { sent.set(el, [a.animationName, performance.now()]); el.dispatchEvent(new AnimationEvent('animationend', { animationName: a.animationName, elapsedTime: (+end || 0) / 1000, bubbles: true })); }
         } catch (_) {}
       }
     }, 60);
+    // Site test 58 (shadcn-vue.com): a dialog marked closed stayed on the page. Its
+    // closing animation lasts 0 s: it is over at once, is never in the list above, and
+    // its end event (sent with a drawn frame) never comes. An element whose class,
+    // state or style changed and that now names an animation which is not running gets
+    // that animation's end 130 ms later, unless the end above was already sent.
+    const sent = new WeakMap(), named = new WeakMap();
+    const T0 = W.setTimeout;
+    const look = (el) => {
+      if (!el.isConnected) return;
+      let name;
+      try { name = getComputedStyle(el).animationName; } catch (_) { return; }
+      const was = named.get(el);
+      named.set(el, name);
+      if (!name || name === 'none' || name === was) return;
+      // Counted as work under way, so an action's reply waits for it (the closed dialog
+      // is gone in the same reply).
+      const g = gen; ev('t+');
+      T0.call(W, () => {
+        evEnd('t-', g);
+        try {
+          if (!el.isConnected || document.visibilityState === 'visible' || getComputedStyle(el).animationName !== name) return;
+          if (el.getAnimations().some((a) => a.animationName && a.playState !== 'finished')) return;
+          const p = sent.get(el);
+          if (p && p[0] === name && performance.now() - p[1] < 1000) return;
+          for (const one of name.split(',').map((x) => x.trim()).filter((x) => x && x !== 'none')) {
+            sent.set(el, [one, performance.now()]);
+            el.dispatchEvent(new AnimationEvent('animationend', { animationName: one, elapsedTime: 0, bubbles: true }));
+          }
+        } catch (_) {}
+      }, 130);
+    };
+    try {
+      new MutationObserver((list) => {
+        if (document.visibilityState === 'visible') return;
+        const els = new Set();
+        for (const m of list) { if (m.target.nodeType === 1) els.add(m.target); if (els.size >= 40) break; }
+        for (const el of els) look(el);
+      }).observe(document, { subtree: true, attributes: true, attributeFilter: ['class', 'data-state', 'style', 'hidden', 'open', 'data-status', 'data-open', 'data-closed'] });
+    } catch (_) {}
   })();
   // Web test 29: a page the server drew whole (Nuxt, Next, a React or Vue root) shows its
   // buttons before its script has taken them over; a click made then does nothing and
