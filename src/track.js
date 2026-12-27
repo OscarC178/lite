@@ -171,11 +171,18 @@
     try {
       const AP = W.Animation && W.Animation.prototype, pl = AP && AP.play;
       if (typeof pl === 'function') {
+        const played = new WeakMap();
         AP.play = function () {
           const r = pl.apply(this, arguments);
           try {
             if (document.visibilityState !== 'visible' && !this.animationName && !this.transitionProperty && this.effect && isFinite(this.effect.getComputedTiming().endTime) && this.playbackRate > 0) {
               const a = this;
+              // (QA: a page that plays the animation again from its finish handler would
+              // go round for ever; after 3 ends in one second it is left to the page.)
+              const now = performance.now(), c = played.get(a) || [0, now];
+              if (now - c[1] > 1000) { c[0] = 0; c[1] = now; }
+              c[0]++; played.set(a, c);
+              if (c[0] > 3) return r;
               a.finish();
               let got = false;
               a.addEventListener('finish', () => { got = true; }, { once: true });
@@ -192,7 +199,10 @@
   // never drawn they stayed empty for good. There, such a frame is told to load at once.
   (() => {
     try {
-      const eager = (f) => { try { if (f.getAttribute('loading') === 'lazy') f.setAttribute('loading', 'eager'); } catch (_) {} };
+      // (QA: the first 12 only. A page of dozens of lazy embeds would load them all at
+      // once: slow, and a lot of memory.)
+      let eagerN = 0;
+      const eager = (f) => { try { if (eagerN < 12 && f.getAttribute('loading') === 'lazy') { eagerN++; f.setAttribute('loading', 'eager'); } } catch (_) {} };
       new MutationObserver((ms) => {
         if (document.visibilityState === 'visible') return;
         for (const m of ms) {
@@ -327,7 +337,7 @@
   // has taken the page over yet: the framework leaves its own marks on the root
   // controls. Asked only in the first 12 seconds of a page.
   let hqN = -1, hqT = 0;
-  let sv5 = null, svL = 0;
+  let sv5 = null, svL = 0, svC = 0, svS = 0;
   // When a page script last put a click, pointer or key handler on anything (read only
   // for the Svelte rule below, in a page's first 12 seconds).
   try {
@@ -362,7 +372,17 @@
       if (sv5) {
         // Taken over = the page's script has put its click, pointer or key handlers on
         // (none are there before), and 300 ms have passed since the last one.
-        if (!W.__svelte || !svL || t - svL < 300) e.preventDefault();
+        // QA (27 Dec): bounded, so a page that never does (no script at all: csr off;
+        // no handlers on its elements) is not held till it is 12 s old. No Svelte object
+        // 1.5 s after the page has loaded, or no handler 2.5 s after the object came:
+        // nothing more is waited for.
+        if (!W.__svelte) {
+          if (document.readyState === 'complete') { if (!svC) svC = t; if (t - svC > 1500) return; }
+          return e.preventDefault();
+        }
+        if (!svS) svS = t;
+        if (!svL) { if (t - svS > 2500) return; return e.preventDefault(); }
+        if (t - svL < 300) e.preventDefault();
         return;
       }
       // Only a page whose server drew it for a script to take over: the marks those leave.

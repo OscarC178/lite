@@ -1687,7 +1687,7 @@ fn query_cmd(a: &App, id: u32, args: Vec<String>, send: Rc<dyn Fn(Value)>) {
     while k < args.len() {
         match args[k].as_str() {
             "--nth" | "--from" | "--limit" => k += 2,
-            "--attrs" | "--scroll" => k += 1,
+            "--attrs" | "--scroll" | "--act" => k += 1,
             // Web test 2: `query .quote --help` ran as a query for nothing. An option
             // lite does not know is refused (a selector never starts with --).
             x if x.starts_with("--") && x.len() > 2 && x[2..].chars().all(|c| c.is_ascii_lowercase() || c == '-') => {
@@ -1704,8 +1704,15 @@ fn query_cmd(a: &App, id: u32, args: Vec<String>, send: Rc<dyn Fn(Value)>) {
     if sel.trim().is_empty() {
         return send(json!({"ok":false,"error":"usage: query SELECTOR [--attrs] [--nth N] [--from N] [--scroll]","next":"litectl query 'input#entries' --attrs"}));
     }
+    // Site test 99 (ui.vuestic.dev): `fill css:SEL` and `press KEY css:SEL` straight after
+    // `open` were refused as stale: litectl finds the selector's element first (this
+    // query) and then acts on its ref, and the page's script redrew the page in between
+    // (it was taking over a page drawn by the server). With --act (sent by litectl for
+    // that look-up only) the query waits for that as an action does.
+    let act = args.iter().any(|x| x == "--act");
     let call = format!(
-        "return window.__lite && window.__lite.query ? window.__lite.query({}, {attrs}) : null",
+        "{}return window.__lite && window.__lite.query ? window.__lite.query({}, {attrs}) : null",
+        if act { "if (window.__lite && window.__lite.hydWait) await window.__lite.hydWait(); " } else { "" },
         Value::String(sel.clone())
     );
     let me = a.me.clone();

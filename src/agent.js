@@ -278,9 +278,12 @@
     // was read in that time: no text, "100% read". It has controls, so it did not count
     // as blank; a page under 12 s old that has headings or paragraphs and shows no text
     // at all does now.
-    blank: /^http/.test(location.protocol) && !!document.body && !document.body.innerText.trim()
-      && (!document.querySelector('a[href],button,input,img,canvas,video,svg,iframe')
-          || (performance.now() < 12000 && !!document.querySelector('h1, h2, p, main, article'))) });
+    // (QA: the cheap tests come first, since this is asked every 15 ms while an action
+    // settles; and the page must hold a heading or paragraph with words that is not
+    // drawn, so a page of pictures or a canvas with no text is not waited for.)
+    blank: /^http/.test(location.protocol) && !!document.body
+      && (!document.querySelector('a[href],button,input,img,canvas,video,svg,iframe') ? !document.body.innerText.trim()
+          : (performance.now() < 12000 && (() => { try { const h = document.querySelector('h1, h2, p'); return !!h && !!h.textContent.trim() && !drawnChain(h) && !document.body.innerText.trim(); } catch (_) { return false; } })())) });
   // Round 5 (LITE_SMART_WAIT): counts of timers/frames (pendT) and requests (pendN)
   // that the last action started, reported by track.js in the page's world.
   let pendT = 0, pendN = 0, longT = 0; // longT: timers too long to wait for
@@ -916,13 +919,17 @@
   // nothing (keyboard and screen reader only) was in no list, was skipped by Tab and
   // could not be named by selector. A field hidden that way, in a shown parent, is
   // listed and takes keys.
+  // QA (27 Dec): these rules looked at the element's own style only, so a field or a
+  // named part inside a closed pane (an ancestor with display: none or visibility:
+  // hidden) passed. The whole chain is asked.
+  const drawnChain = (el) => { try { return el.checkVisibility ? el.checkVisibility({ visibilityProperty: true }) : true; } catch (_) { return true; } };
   const kbdField = (el, rangeOnly) => {
     if (el.tagName !== 'INPUT' && (rangeOnly || !/^(SELECT|TEXTAREA)$/.test(el.tagName))) return false;
     if (rangeOnly && el.type !== 'range') return false;
     if (el.disabled || el.type === 'hidden' || +(el.getAttribute('tabindex') || 0) < 0) return false;
     try {
       const cs = getComputedStyle(el);
-      if (cs.display === 'none' || cs.visibility === 'hidden') return false;
+      if (cs.display === 'none' || cs.visibility === 'hidden' || !drawnChain(el)) return false;
       // (the thumb that holds it may have no size of its own: three levels up)
       for (let x = el.parentElement, k = 0; x && k < 3; x = x.parentElement, k++) if (shown(x)) return true;
       return false;
@@ -957,13 +964,31 @@
           if (h && shown(el)) out.push({ ref: 0, line: '#'.repeat(+el.tagName[1]) + ' ' + h });
         } else if (interactive(el) && shown(el)) {
           out.push({ ref: refOf(el), line: lineOf(el) });
+        } else if (el.tagName === 'INPUT' && (el.type === 'checkbox' || el.type === 'radio') && !el.disabled && drawnChain(el)
+                   && !(el.labels && [...el.labels].some(shown))) {
+          // Site test 99 (ui.vuestic.dev): a drawn checkbox with no label, whose real
+          // input is hidden, was in no list. The nearest shown box that holds it (and no
+          // other field) is listed in its place, with the input's state.
+          try {
+            for (let x = el.parentElement, k = 0; x && x !== document.body && k < 3; x = x.parentElement, k++) {
+              if (interactive(x) || x.querySelectorAll('input, select, textarea').length !== 1) break;
+              const q = x.getBoundingClientRect();
+              if (shown(x) && q.width >= 8 && q.height >= 8 && q.width <= 400 && q.height <= 120) {
+                if (!interactiveInside.has(x)) {
+                  interactiveInside.add(x);
+                  out.push({ ref: refOf(x), line: `[${refOf(x)}] ${el.type} "${clean(norm(el.getAttribute('aria-label') || ''), 60)}" (now: ${el.checked ? 'checked' : 'unchecked'}; this is its drawn box, the input itself is hidden)` });
+                }
+                break;
+              }
+            }
+          } catch (_) { /* not rendered */ }
         } else if (el.hasAttribute('tabindex') && el.hasAttribute('aria-label') && !interactiveInside.has(el)) {
           // Site test 68: a page picker whose only named, focusable part has no size (the
           // drawn box around it takes the click) was in no list. The nearest shown box
           // that holds it is listed under its name.
           try {
             const cs = getComputedStyle(el);
-            if (+el.getAttribute('tabindex') >= 0 && cs.display !== 'none' && cs.visibility !== 'hidden' && el.getAttribute('aria-disabled') !== 'true') {
+            if (+el.getAttribute('tabindex') >= 0 && cs.display !== 'none' && cs.visibility !== 'hidden' && drawnChain(el) && el.getAttribute('aria-disabled') !== 'true') {
               for (let x = el.parentElement, k = 0; x && x !== document.body && k < 4; x = x.parentElement, k++) {
                 if (interactive(x)) break;
                 if (shown(x)) {
@@ -2271,7 +2296,7 @@
       if (!lite.pressing || !/^(INPUT|SELECT|TEXTAREA)$/.test(el.tagName) || el.disabled || el.type === 'hidden') return false;
       if (lite.pressing === 2 && el.type !== 'range') return false; // a value only for a clipped slider
       const cs = getComputedStyle(el);
-      if (cs.display === 'none' || cs.visibility === 'hidden') return false;
+      if (cs.display === 'none' || cs.visibility === 'hidden' || !drawnChain(el)) return false;
       for (let x = el.parentElement, k = 0; x && k < 3; x = x.parentElement, k++) if (shown(x)) return true;
       return false;
     };
@@ -2945,7 +2970,9 @@
             const o = byRef(x.ref);
             if (!o || !e) return false;
             const lb = o.getAttribute('aria-labelledby'), c1 = o.getAttribute('aria-controls'), c0 = e.getAttribute('aria-controls');
-            return !!((lb && e.id && lb.split(/\s+/).includes(e.id)) || (c1 && c0 && c1 === c0));
+            // (QA: the same aria-controls alone is not enough: "Sort" and "Sort descending"
+            // can share one. The two must also have the same name.)
+            return !!((lb && e.id && lb.split(/\s+/).includes(e.id)) || (c1 && c0 && c1 === c0 && nameOf(o) === nm));
           } catch (_) { return false; }
         };
         const others = all.filter((x) => x.ref !== hits[0].ref && tw && wn(x).some((t) => (' ' + t + ' ').includes(' ' + tw + ' ')) && !twin(x));

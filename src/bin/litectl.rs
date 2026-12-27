@@ -251,6 +251,17 @@ fn main() {
     let css_first = (cmd == "click" || cmd == "hover") && args.first().map(|a| a.len() > 4 && a.get(..4).is_some_and(|p| p.eq_ignore_ascii_case("css:"))).unwrap_or(false);
     if css_first || (cmd == "press" || cmd == "upload") && args.iter().take(2).any(|a| a.len() > 4 && a.get(..4).is_some_and(|p| p.eq_ignore_ascii_case("css:"))) {
         let mut a2 = args.clone();
+        // QA (27 Dec): `click css:nav a.missing` typed without quotes came as two words,
+        // and when the whole selector matched nothing the first word alone (css:nav) was
+        // looked up and clicked. The words up to the first option are one selector, as
+        // in `steps`.
+        if css_first {
+            let n = a2.iter().position(|a| a.starts_with("--")).unwrap_or(a2.len());
+            if n > 1 {
+                let sel = a2[..n].join(" ");
+                a2.splice(..n, std::iter::once(sel));
+            }
+        }
         if cmd == "upload" && a2.len() > 1 && !a2[1].starts_with('/') {
             if let Ok(d) = std::env::current_dir() {
                 a2[1] = d.join(&a2[1]).to_string_lossy().into_owned();
@@ -1842,7 +1853,7 @@ fn run_if(sock: &PathBuf, reads: bool, c: &IfItem, later_refs: bool) -> Ran {
 /// names a field is the name and the rest is the text. On a refusal, the reply to print.
 /// Evals 4: the ref of the first shown element a CSS selector matches (for fill and upload).
 fn css_ref(sock: &PathBuf, sel: &str) -> Option<String> {
-    let o = ask(sock, "query", &[sel.to_string()])?;
+    let o = ask(sock, "query", &[sel.to_string(), "--act".to_string()])?;
     for l in o.get("found")?.as_array()? {
         let l = l.as_str()?;
         if let (Some(a), Some(b)) = (l.find('['), l.find(']')) {
