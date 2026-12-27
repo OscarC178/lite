@@ -2184,6 +2184,9 @@ fn not_ready(r: &Value, out: &mut Value) {
         out["stale"] = "the address changed but the text did not; if you expect new text: wait TEXT".into();
     } else if r["s"] == "bare" {
         out["not ready"] = if r["notice"] == true { "the page shows only a loading notice after 3 s; wait TEXT" } else { "the page shows almost no text after 3 s and is still fetching; wait TEXT" }.into();
+    } else if r["same"] == true {
+        // Build 12: printed as `note:`. Never the old text in silence.
+        out["same_text"] = "address changed, text did not; wait TEXT if you expected new text".into();
     }
 }
 

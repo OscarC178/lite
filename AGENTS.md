@@ -57,7 +57,8 @@ of it** (`progress:` or `given:` shows a part was left out).
   `failed:` a request failed. `page: new`: old refs are void.
 - `stale:` the address changed, the text did not: the text is given all the same. It may be right (a
   filter with the same result). `not ready:` only a loading notice shows. If you expect other text:
-  `wait "WORDS YOU EXPECT"`, then read.
+  `wait "WORDS YOU EXPECT"`, then read. `note: address changed, text did not`: the same, said
+  without waiting, when only the `?` or `#` part changed and nothing was seen on its way.
 - `mode: lean`: pictures, fonts and video were left out (`pictures:` names them). `pictures`
   lists them, `pictures REF` saves one, `look URL --pictures` loads all; `shot FILE.png`
   always shows the whole page. `mode: stopped` is a bot check: stop and report it.

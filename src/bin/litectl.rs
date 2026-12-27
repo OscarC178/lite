@@ -367,7 +367,7 @@ const SAFE: &[&str] = &[
     // document's HTTP status (a number lite read from the response).
     "drawn", "warning", "status", "adjusted",
     // Build 10: lite's own fixed sentences on a page that has not come yet.
-    "stale", "not ready", "title_left_out",
+    "stale", "not ready", "same_text", "title_left_out",
 ];
 /// Bookkeeping that an agent does not need. "tab" and "ms" are kept for the tab
 /// commands (open's new tab number, tab's switch time), dropped for page commands.
@@ -438,6 +438,7 @@ fn short_marks(out: &str) -> String {
 /// Drop from a reply what says the same thing twice, before it is printed (`--json`
 /// replies keep every field).
 fn tidy(cmd: &str, o: &mut serde_json::Map<String, serde_json::Value>) {
+    o.remove("mark"); // for look_page and parts_all only
     let s = |o: &serde_json::Map<String, serde_json::Value>, k: &str| o.get(k).and_then(|v| v.as_str()).unwrap_or("").to_string();
     let ok = o.get("ok") == Some(&serde_json::Value::Bool(true));
     if cmd == "look" {
@@ -511,7 +512,7 @@ fn tidy(cmd: &str, o: &mut serde_json::Map<String, serde_json::Value>) {
 }
 
 thread_local! {
-    /// Build 11: the `stale:` line of the last reply about the page, for the first line of a
+    /// Build 11: the `stale:` (build 12: or `note: address changed`) line of the last reply about the page, for the first line of a
     /// `steps` or `look` that ends on it.
     static STALE: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
 }
@@ -519,7 +520,7 @@ thread_local! {
 /// Build 11: a joined reply with `stale:` as its first line, when its last word on the page was that.
 fn stale_first(out: String) -> String {
     match STALE.with(|s| s.borrow().clone()) {
-        Some(m) if !out.starts_with("stale: ") => format!("stale: {m}\n{out}"),
+        Some(m) if !out.starts_with(&m) => format!("{m}\n{out}"),
         _ => out,
     }
 }
@@ -528,7 +529,7 @@ fn text_form(cmd: &str, o: serde_json::Map<String, serde_json::Value>) -> String
     let mut o = o;
     tidy(cmd, &mut o);
     if READS.contains(&cmd) || matches!(cmd, "look" | "open" | "click" | "fill" | "press" | "hover" | "drag" | "wait") {
-        STALE.with(|s| *s.borrow_mut() = o.get("stale").and_then(|v| v.as_str()).map(String::from));
+        STALE.with(|s| *s.borrow_mut() = [("stale", "stale"), ("same_text", "note")].iter().find_map(|(k, name)| Some(format!("{name}: {}", o.get(*k)?.as_str()?))));
     }
     if let Some(a) = ADJUST.with(|a| a.borrow_mut().take()) {
         o.insert("adjusted".into(), a.into());
@@ -547,7 +548,7 @@ fn text_form(cmd: &str, o: serde_json::Map<String, serde_json::Value>) -> String
                 out.push_str(&no_controls(s));
                 out.push('\n');
             }
-            serde_json::Value::String(s) => out.push_str(&format!("{k}: {}\n", no_controls(s))),
+            serde_json::Value::String(s) => out.push_str(&format!("{}: {}\n", if k == "same_text" { "note" } else { k }, no_controls(s))),
             // fix3: each failed request on its own `failed:` line.
             serde_json::Value::Array(a) if k == "failed" => {
                 for x in a {
@@ -581,13 +582,13 @@ fn text_form(cmd: &str, o: serde_json::Map<String, serde_json::Value>) -> String
     let mut out = String::new();
     // "error" and "next" first, so a refusal is the first thing read; then (round 5)
     // "progress", how much of the page a cut reply covers.
-    for k in ["stale", "not ready", "error", "next", "progress", "left_out"] {
+    for k in ["stale", "not ready", "same_text", "error", "next", "progress", "left_out"] {
         if let Some(v) = o.get(k) {
             put(&mut out, k, v);
         }
     }
     for (k, v) in &o {
-        if !skip(cmd, k) && SAFE.contains(&k.as_str()) && !["stale", "not ready", "error", "next", "progress", "left_out"].contains(&k.as_str()) {
+        if !skip(cmd, k) && SAFE.contains(&k.as_str()) && !["stale", "not ready", "same_text", "error", "next", "progress", "left_out"].contains(&k.as_str()) {
             put(&mut out, k, v);
         }
     }
@@ -648,6 +649,38 @@ mod tests {
         let o = run(vec![("a", "1", 1), ("b", "2", 0), ("c", "3", 1), ("d", "4", 1), ("e", "4", 0)]);
         assert!(o["note"].as_str().unwrap().contains("kept changing"));
         assert_eq!(o["text"].as_str(), Some("cde")); // all of it, though it changed again
+    }
+    // Build 12: the same for `read --all` and `read --article --all`.
+    #[test]
+    fn read_all_is_one_page_too() {
+        use std::io::{BufRead, Write};
+        let run = |name: &str, flag: &str, parts: Vec<(&'static str, &'static str, u32)>| {
+            let dir = std::env::temp_dir().join(format!("lite-mixed-read-{}", std::process::id()));
+            let _ = std::fs::create_dir_all(&dir);
+            let sock = dir.join(name);
+            let _ = std::fs::remove_file(&sock);
+            let on = std::os::unix::net::UnixListener::bind(&sock).unwrap();
+            std::thread::spawn(move || for (text, mark, next) in parts {
+                let (mut c, _) = on.accept().unwrap();
+                let mut line = String::new();
+                std::io::BufReader::new(&c).read_line(&mut line).unwrap();
+                let mut o = serde_json::json!({"ok": true, "text": text, "mark": mark});
+                if next > 0 {
+                    o["more"] = format!("9 more characters: litectl read --all --from {next}").into();
+                }
+                writeln!(c, "{o}").unwrap();
+            });
+            super::parts_all(&sock, flag).unwrap()
+        };
+        for flag in ["--all", "--article"] {
+            let o = run("a", flag, vec![("README", "old", 6), ("es-nightly", "new", 0), ("Issues of ", "new", 10), ("rust", "new", 0)]);
+            assert_eq!((o["text"].as_str(), o.get("note"), o.get("mark")), (Some("Issues of rust"), None, None));
+            let o = run("b", flag, vec![("a", "1", 1), ("b", "1", 0)]);
+            assert_eq!((o["text"].as_str(), o.get("note")), (Some("ab"), None));
+            let o = run("c", flag, vec![("a", "1", 1), ("b", "2", 0), ("c", "3", 1), ("d", "4", 2), ("e", "4", 0)]);
+            assert!(o["note"].as_str().unwrap().contains("kept changing"));
+            assert_eq!(o["text"].as_str(), Some("cde"));
+        }
     }
     use super::*;
     fn j(v: serde_json::Value) -> serde_json::Map<String, serde_json::Value> {
@@ -4026,21 +4059,40 @@ fn read_all(sock: &PathBuf) -> Option<serde_json::Map<String, serde_json::Value>
 }
 
 /// Read every part (`read FLAG --from N` in turn) and join them; FLAG is --article or --all.
+/// Build 12: once more when the page changed between two parts, as look_page does.
 fn parts_all(sock: &PathBuf, flag: &str) -> Option<serde_json::Map<String, serde_json::Value>> {
+    let (o, mixed) = parts_once(sock, flag, true)?;
+    if !mixed {
+        return Some(o);
+    }
+    let (mut o, mixed) = parts_once(sock, flag, false)?;
+    if mixed {
+        o.insert("note".into(), "the page kept changing while it was read: parts of this text may be from different moments".into());
+    }
+    Some(o)
+}
+
+/// The parts joined, and whether the page changed between them (`stop`: then the rest is not read).
+fn parts_once(sock: &PathBuf, flag: &str, stop: bool) -> Option<(serde_json::Map<String, serde_json::Value>, bool)> {
+    let mut mixed = false;
     let mut from = 0u64;
     let mut first: Option<serde_json::Map<String, serde_json::Value>> = None;
     let mut text = String::new();
     for _ in 0..60 {
         let mut o = ask(sock, "read", &[flag.into(), "--from".into(), from.to_string()])?;
         if o.get("ok") != Some(&serde_json::Value::Bool(true)) {
-            return Some(o); // refused: print lite's own reply
+            return Some((o, false)); // refused: print lite's own reply
         }
         let part = o.get("text").and_then(|t| t.as_str()).unwrap_or("").to_string();
         // The next part starts where `more:` says ("... litectl read --article --from N").
         let next = o.get("more").and_then(|m| m.as_str()).and_then(|m| m.rsplit(' ').next()).and_then(|n| n.parse::<u64>().ok());
         let progress = o.get("progress").cloned();
-        if first.is_none() {
-            first = Some(o);
+        match &first {
+            Some(f) => mixed |= f.get("mark") != o.get("mark"),
+            None => first = Some(o),
+        }
+        if mixed && stop {
+            break;
         }
         // Parts are cut at character counts, so they join with nothing in between.
         text.push_str(&part);
@@ -4076,7 +4128,8 @@ fn parts_all(sock: &PathBuf, flag: &str) -> Option<serde_json::Map<String, serde
         f.remove("more");
     }
     f.insert("text".into(), text.into());
-    Some(f)
+    f.remove("mark");
+    Some((f, mixed))
 }
 
 /// r9u fix5: `form [URL] 'LABEL=VALUE' ... ['click NAME'] [--next NAME] [--submit NAME]`:

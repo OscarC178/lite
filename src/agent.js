@@ -975,6 +975,7 @@
         if (i >= 0) { const m = menuLine(names); text = text.slice(0, i) + m + text.slice(i + t.length); at = i + m.length; }
       }
     }
+    const mark = `${lite.doc} ${text.length} ${location.href}`; // (as in look; before what only the first part adds)
     // Web test 12: text inside shadow roots is not part of innerText: a read left out the
     // labels a page shows there. Open roots follow, each under a "(shadow root ...)" line;
     // a custom element that draws something yet has no content lite can reach is named as
@@ -1028,7 +1029,7 @@
       from = Math.max(0, text.length - 3300);
     }
     const part = text.slice(from, from + 3300);
-    const r = { doc: lite.doc, url: location.href, text: part };
+    const r = { doc: lite.doc, url: location.href, text: part, mark };
     if (n) r.part = `[${n}]`;
     if (from + 3300 < text.length) r.more = `${text.length - from - 3300} more characters: litectl read ${n ? n + ' ' : ''}${all ? '--all ' : ''}--from ${from + 3300}`;
     else if (!n && !all && el !== document.body) r.more = 'main part only: litectl read --all for the whole page';
@@ -2162,7 +2163,8 @@
     const text = parts.join('\n');
     from = Math.max(0, from | 0);
     const part = text.slice(from, from + 3300);
-    const r = { doc: lite.doc, url: location.href, text: part };
+    // (mark: as in look, the same in every part unless the page changed between two)
+    const r = { doc: lite.doc, url: location.href, text: part, mark: `${lite.doc} ${text.length} ${I.total} ${location.href}` };
     const end = Math.min(text.length, from + 3300);
     r.progress = `You have read ${pct(end, I.total)}% of this page` + (end < text.length ? ` (${pct(end, text.length)}% of this part)` : ' (all of this part)');
     if (end < text.length) r.more = `${text.length - end} more characters: litectl ${cmd} --from ${end}`;
@@ -2673,11 +2675,20 @@
   //   bare:    only a loading notice shows, or next to nothing while scripts still fetch.
   const READY_MS = 3000, SHORT = 80;
   // (Build 11: not when only the query or the fragment differs and nothing is on its way: a
-  // sort, a filter or a tab may rightly keep its text.)
+  // sort, a filter or a tab may rightly keep its text. Build 12: the reply says so, `same`.)
   // An address is another page's when more than an ordinary #anchor differs.
   const navKey = () => location.href.replace(/#(?![/!]).*$/, '');
   const LOADING = /^(?:(?:loading|fetching)(?:\W*$|\s+[\w-]+$|\b.{0,60}(?:\.\.\.|\u2026)$)|(?:please wait|one moment)\b.{0,60}$|(?:searching|working|processing|preparing)\b.{0,40}(?:\.\.\.|\u2026)$)/i;
-  let left = null;   // the page being left: { key, path, title, text, order, frames, at (when the address was seen to change) }
+  // Build 12: '#/tides' and '#!/tides' name a page, as a path does.
+  const route = () => location.pathname + (/^#!?\//.test(location.hash) ? location.hash : '');
+  // Build 12: a timer of 5 s or less, or an open WebSocket or EventSource (track.js).
+  const onWay = () => {
+    if (!TRK) return false;
+    const q = new Event(TRK + 'way', { cancelable: true });
+    dispatchEvent(q);
+    return q.defaultPrevented;
+  };
+  let left = null;   // the page being left: { key, href, calm (answered without a wait), path (route), title, text, order, frames, at (when the address was seen to change) }
   let late = null;   // Build 11: { title, key, at }: the title of the page left, while its new address may still show it
   let actAt = 0, leftSeen = -1, actSeen = -1, bareAt = 0, bareOld = null, shortKey = null;
   // Rows of pictures with no words: a picture's address and description stand for the row.
@@ -2757,7 +2768,7 @@
   // At the start of an action.
   const readyMark = () => {
     // (a page still awaited stays so for its 3 s; after that what shows is the page there is)
-    if (!(left && left.at && performance.now() - left.at < READY_MS && navKey() !== left.key && !arrived(left, before))) left = { key: navKey(), path: location.pathname, title: document.title, text: before.text, order: before.order, frames: before.frames, pics: new Set(picRows()), menus: menuLines(), at: 0 };
+    if (!(left && left.at && !left.calm && performance.now() - left.at < READY_MS && navKey() !== left.key && !arrived(left, before))) left = { key: navKey(), href: location.href, calm: false, path: route(), title: document.title, text: before.text, order: before.order, frames: before.frames, pics: new Set(picRows()), menus: menuLines(), at: 0 };
     actAt = performance.now(); leftSeen = actSeen = -1; bareAt = 0;
     shortKey = shortText() ? navKey() : null;
   };
@@ -2773,20 +2784,24 @@
       if (![...a.text].some((t) => !b.text.has(t)) && ![...b.text].some((t) => !a.text.has(t)) && a.lines.size === b.lines.size && ![...a.lines].some(([r, l]) => b.lines.get(r) !== l)) { actSeen = seen; return { s: 'nothing', wait: true }; }
     }
     if (!page) return { s: 'ok' };
-    if (left && navKey() !== left.key) {
+    let kept = false; // Build 12: the address changed, the text did not, and that is the answer
+    if (left && location.href !== left.href) {
       if (!left.at) left.at = now;
       const same = leftSeen === lastMut;
       leftSeen = lastMut;
       if (same || !arrived(left, textNow())) {
-        const settled = location.pathname === left.path && !busy && !act && pendT <= 0 && pendN <= 0;
-        if (!settled) return { s: 'stale', wait: now - left.at < READY_MS };
+        // (an ordinary #anchor is never waited for; `calm` is kept, so later reads do not wait either)
+        left.calm = left.calm || navKey() === left.key || (route() === left.path && !busy && !act && pendT <= 0 && pendN <= 0 && !onWay());
+        if (!left.calm) return { s: 'stale', wait: now - left.at < READY_MS };
+        kept = true;
+      } else {
+        if (route() !== left.path) late = { title: left.title, key: navKey(), at: left.at };
+        left = null;
       }
-      if (location.pathname !== left.path) late = { title: left.title, key: navKey(), at: left.at };
-      left = null;
     }
     const b = shortText();
     // (a page that was as short before the action, at the same address, is just a short page)
-    if (!b || !(b.notice || (busy && shortKey !== navKey()))) { bareAt = 0; return { s: 'ok' }; }
+    if (!b || !(b.notice || (busy && shortKey !== navKey()))) { bareAt = 0; return { s: 'ok', same: kept }; }
     const r = { s: 'bare', notice: b.notice, wait: false };
     if (b.t === bareOld) return r;
     if (!bareAt) bareAt = now;

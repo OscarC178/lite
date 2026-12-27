@@ -329,7 +329,26 @@
   const SI = W.setInterval;
   if (typeof SI === 'function') W.setInterval = function () { if (armed) ev('l+'); return SI.apply(this, arguments); };
   const timers = new Map();
+  // Build 12: what may still bring new text, whoever started it: timers of 5 s or less that
+  // have not fired, and open WebSockets and EventSources. agent.js asks by a cancelable event,
+  // and only when the address changed and the text did not (lite.ready).
+  const waiting = new Set(), lines = new Set();
+  const openLine = () => { for (const s of lines) if (s.readyState === 2 || s.readyState === 3) lines.delete(s); return lines.size > 0; };
+  for (const name of ['WebSocket', 'EventSource']) {
+    const C = W[name];
+    if (typeof C !== 'function') continue;
+    W[name] = new Proxy(C, { construct(t, a, n) { const s = Reflect.construct(t, a, n); openLine(); lines.add(s); return s; } });
+    try { C.prototype.constructor = W[name]; } catch (_) {}
+  }
+  W.addEventListener(P + 'way', (e) => { if (waiting.size || openLine()) e.preventDefault(); });
   W.setTimeout = function (fn, ms, ...a) {
+    if (typeof fn !== 'function' || +ms > 5000) return laterOn.call(this, fn, ms, ...a);
+    const f = fn;
+    const id = laterOn.call(this, function () { waiting.delete(id); return f.apply(this, arguments); }, ms, ...a);
+    waiting.add(id);
+    return id;
+  };
+  const laterOn = function (fn, ms, ...a) {
     if (armed && +ms >= MAXMS) ev('l+');
     if (!armed || typeof fn !== 'function' || depth >= MAXD || +ms >= MAXMS) return ST.call(this, fn, ms, ...a);
     let done = false;
@@ -342,7 +361,11 @@
     timers.set(id, end);
     return id;
   };
+  // (a timer may be stopped by either name)
+  const CI = W.clearInterval;
+  if (typeof CI === 'function') W.clearInterval = function (id) { waiting.delete(+id); return CI.call(this, id); };
   W.clearTimeout = function (id) {
+    waiting.delete(+id);
     const e = timers.get(id);
     if (e) { timers.delete(id); e(); }
     return CT.call(this, id);
