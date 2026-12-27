@@ -257,8 +257,14 @@
       // still there. The new page's title is waited for too (within the same 0.9 s).
       || (navWant.title === document.title && performance.now() - navWant.t < 900))), doc: lite.doc, href: location.href.split('#')[0], ms: Math.round(performance.now() - lastMut), ready: document.readyState, fade: fadeNow(), moving: movingNow(),
     pt: Math.max(pendT, 0), pn: Math.max(pendN, 0), pf: Math.max(pendF, 0),
-    blank: /^http/.test(location.protocol) && !!document.body && !document.querySelector('a[href],button,input,img,canvas,video,svg,iframe')
-      && !document.body.innerText.trim() });
+    // Site test 93 (garden.zendesk.com): a page that keeps itself invisible for its
+    // first second or two (visibility: hidden on the body, till its script has drawn it)
+    // was read in that time: no text, "100% read". It has controls, so it did not count
+    // as blank; a page under 12 s old that has headings or paragraphs and shows no text
+    // at all does now.
+    blank: /^http/.test(location.protocol) && !!document.body && !document.body.innerText.trim()
+      && (!document.querySelector('a[href],button,input,img,canvas,video,svg,iframe')
+          || (performance.now() < 12000 && !!document.querySelector('h1, h2, p, main, article'))) });
   // Round 5 (LITE_SMART_WAIT): counts of timers/frames (pendT) and requests (pendN)
   // that the last action started, reported by track.js in the page's world.
   let pendT = 0, pendN = 0, longT = 0; // longT: timers too long to wait for
@@ -1306,7 +1312,12 @@
   // End (exclusive) of the section that starts at heading block i.
   const sectionEnd = (I, i) => {
     const lv = I.blocks[i].h;
-    for (let j = i + 1; j < I.blocks.length; j++) if (I.blocks[j].h && I.blocks[j].h <= lv) return j;
+    // Site test 94 (primer.style): a live example held a heading for screen readers only
+    // ("Repository navigation", not shown), and it ended the section "Default" after its
+    // one word: `read --section Default` gave the heading alone and "all of this part".
+    // A heading that is not shown does not end a section whose own heading is shown.
+    const own = bshown(I.blocks[i]);
+    for (let j = i + 1; j < I.blocks.length; j++) if (I.blocks[j].h && I.blocks[j].h <= lv && !(own && !bshown(I.blocks[j]))) return j;
     return I.blocks.length;
   };
   const off = () => ({ ok: false, error: 'this command is off (LITE_READ_JOBS=off)' });
