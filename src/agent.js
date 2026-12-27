@@ -2283,7 +2283,10 @@
         next: 'open it first: ' + chain.map((o) => `litectl click ${refOf(o)}`).join(', then ') + `, then litectl click ${n}` };
       return { ok: false, error: `[${n}] is hidden`, next: 'litectl snapshot (it may sit in a closed menu or tab)' };
     }
-    if (el.disabled || el.getAttribute('aria-disabled') === 'true') return { ok: false, error: `[${n}] is disabled`, next: 'litectl snapshot' };
+    // Site test 97 (lightningdesignsystem.com): `hover` on a button marked aria-disabled
+    // (its tooltip says why) was refused as disabled. A person can put the pointer on
+    // it; only a click, a fill or a key is refused there.
+    if (el.disabled || (el.getAttribute('aria-disabled') === 'true' && !lite.hover)) return { ok: false, error: `[${n}] is disabled`, next: 'litectl snapshot' };
     return null;
   }
 

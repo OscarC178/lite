@@ -124,6 +124,27 @@ fn main() {
     downloads::watch(&ses);
     ses.prefetch_dns("localhost");
 
+    // Site test 97 (lightningdesignsystem.com): a page of 12 embedded example frames took
+    // 1.4 to 1.9 GB in its web process, 1.3 GB stayed after the tab had left it, and the
+    // unit's 2 GB cap then ended the process on later pages four times ("tab crashed").
+    // WebKit gives memory back only when told a limit: each web process now has one
+    // (LITE_WEB_MEM_MB, default 1200; off = none, as before). From a third of it WebKit
+    // frees what it can spare, from half it frees all it can; it never ends the process
+    // itself (the unit's cap still does). Linux only: the Mac's WebKit has its own.
+    #[cfg(not(target_os = "macos"))]
+    let ctx = match std::env::var("LITE_WEB_MEM_MB").ok().as_deref() {
+        Some("off") => WebContext::new(),
+        v => {
+            let mb = v.and_then(|x| x.parse::<u32>().ok()).filter(|x| *x >= 200).unwrap_or(1200);
+            let mut m = webkit6::MemoryPressureSettings::new();
+            m.set_memory_limit(mb);
+            m.set_conservative_threshold(0.33);
+            m.set_strict_threshold(0.5);
+            m.set_poll_interval(2.0);
+            WebContext::builder().memory_pressure_settings(&m).build()
+        }
+    };
+    #[cfg(target_os = "macos")]
     let ctx = WebContext::new();
     // DocumentViewer: no back/forward page cache and no web-process cache, so a web
     // process is never handed from one tab to another (that would break freezing).
