@@ -946,6 +946,11 @@ impl App {
                 return;
             }
         }
+        // Site test 85 (blueprintjs.com, pages after a # sign): an `open` that only changes
+        // the address inside one document left the tab marked "settled after an action",
+        // so the next read took 50 ms of quiet and ran before the new page was drawn
+        // (`query select`: 0 matches, three times). A new address is a new start.
+        self.with(id, |t| t.smart_doc = None);
         v.load_uri(u);
     }
 

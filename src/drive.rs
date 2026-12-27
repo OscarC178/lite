@@ -544,7 +544,7 @@ impl App {
                 // Site test 43: a pop-up the action opened is still marked as about to appear
                 // (see-through until its next frame): the reply said "no visible change".
                 // Its frame is waited for, 900 ms at most.
-                let starting = r.as_ref().ok().map(|x| x["start"] == true).unwrap_or(false) && e < Duration::from_millis(900);
+                let starting = r.as_ref().ok().map(|x| x["start"] == true).unwrap_or(false) && e < Duration::from_millis(1600);
                 if (settled || animated) && !starting {
                     fin = Some(false);
                 }
@@ -780,7 +780,7 @@ impl App {
         let mut r = r;
         if r.cmd == "click" && crate::frames::has_frames(id) {
             let marked = r.args.iter().any(|a| a == "--frames-asked");
-            let by_name = r.args.first().map(|a| parse_ref(a).is_none() && !a.starts_with("--") && (!a.contains(':') || a.starts_with("name:"))).unwrap_or(false);
+            let by_name = r.args.first().map(|a| parse_ref(a).is_none() && !a.starts_with("--") && (!has_prefix(a) || a.starts_with("name:"))).unwrap_or(false);
             if by_name && !marked {
                 let name: String = r.args.iter().take_while(|a| !a.starts_with("--")).cloned().collect::<Vec<_>>().join(" ");
                 let name = name.strip_prefix("name:").unwrap_or(&name).trim().trim_matches('"').trim_matches('\'').to_string();
@@ -1382,7 +1382,7 @@ impl App {
                     }
                 }
                 let by_name = kind == "click"
-                    && args.first().map(|a| parse_ref(a).is_none() && !a.starts_with("--") && (!a.contains(':') || is_css(a) || (a.starts_with('"')))).unwrap_or(false);
+                    && args.first().map(|a| parse_ref(a).is_none() && !a.starts_with("--") && (!has_prefix(a) || is_css(a) || (a.starts_with('"')))).unwrap_or(false);
                 let name_arg = if by_name {
                     let t = args.iter().filter(|a| !a.starts_with("--")).cloned().collect::<Vec<_>>().join(" ");
                     let t = t.trim();
@@ -1519,7 +1519,11 @@ impl App {
                     }
                     // r9t frames: `click NAME` with no such control on the top page: look in
                     // the frames. Exactly one match there is clicked.
-                    let no_name = first.get("error").and_then(|e| e.as_str()).map(|e| e.starts_with("no shown control has exactly that name")).unwrap_or(false);
+                    let no_name = first.get("error").and_then(|e| e.as_str()).map(|e| e.starts_with("no shown control has exactly that name")
+                        // Site test 80 (ionicframework.com): plain words of the top page (code
+                        // samples holding "Cancel") were offered, and the button "Cancel" in
+                        // the example's frame was never looked for. A control comes first.
+                        || e.contains("have exactly those words and none is a listed control")).unwrap_or(false);
                     if no_name && framed && by_name {
                         return name_in_frames(&a, id, arg, wait, first, frame_opts.clone(), send);
                     }
@@ -1606,6 +1610,16 @@ impl App {
     }
 }
 
+/// Site test 82 (v2.grommet.io): `click "Open Drop; Selected: medium"`, the name as
+/// `snapshot` printed it, was refused with a usage error: any colon was read as a prefix
+/// (css:, 2:7). A prefix is a short word right before the colon with no space after it.
+fn has_prefix(a: &str) -> bool {
+    match a.split_once(':') {
+        Some((p, rest)) => !p.is_empty() && p.len() <= 8 && p.chars().all(|c| c.is_ascii_alphanumeric()) && !rest.is_empty() && !rest.starts_with(' '),
+        None => false,
+    }
+}
+
 /// r9t frames: `click NAME` found nothing on the top page (`top` is that refusal). Ask
 /// every frame; exactly one control with that name in all of them is clicked there.
 fn name_in_frames(a: &App, id: u32, name: String, wait: Option<WaitSpec>, top: serde_json::Map<String, Value>, opts: Option<Value>, send: Rc<dyn Fn(Value)>) {
@@ -1621,6 +1635,15 @@ fn name_in_frames(a: &App, id: u32, name: String, wait: Option<WaitSpec>, top: s
                 }
             }
             near.extend(r["near"].as_array().cloned().unwrap_or_default().iter().filter_map(|x| x.as_str().map(String::from)));
+        }
+        // Site test 80: a button and a plain "clickable" with the same words in one frame
+        // (the button's own inner part) are one control: the button is taken.
+        if hits.len() > 1 {
+            let real: Vec<usize> = hits.iter().enumerate().filter(|(_, h)| !h.2.contains("] clickable \"")).map(|(i, _)| i).collect();
+            if real.len() == 1 && hits.iter().all(|h| h.0 == hits[real[0]].0) {
+                let keep = hits.remove(real[0]);
+                hits = vec![keep];
+            }
         }
         if hits.len() == 1 {
             let (fid, n, _) = hits.remove(0);

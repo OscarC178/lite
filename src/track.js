@@ -164,6 +164,28 @@
       } catch (_) {}
       return a;
     };
+    // Site test 80 (ionicframework.com): the same for an animation that is made first
+    // and played later (or played again from its start): play() left it running at
+    // time 0 for good, so a dialog stayed slid out of its frame and its buttons were
+    // "off screen". A script-made animation with an end is taken to its end when played.
+    try {
+      const AP = W.Animation && W.Animation.prototype, pl = AP && AP.play;
+      if (typeof pl === 'function') {
+        AP.play = function () {
+          const r = pl.apply(this, arguments);
+          try {
+            if (document.visibilityState !== 'visible' && !this.animationName && !this.transitionProperty && this.effect && isFinite(this.effect.getComputedTiming().endTime) && this.playbackRate > 0) {
+              const a = this;
+              a.finish();
+              let got = false;
+              a.addEventListener('finish', () => { got = true; }, { once: true });
+              W.setTimeout(() => { if (!got) { try { a.dispatchEvent(new AnimationPlaybackEvent('finish', { currentTime: a.currentTime })); } catch (_) {} } }, 0);
+            }
+          } catch (_) {}
+          return r;
+        };
+      }
+    } catch (_) {}
   })();
   // Site test 73 (carbon components svelte): the examples sit in frames marked
   // loading=lazy, which load when they come into view on a drawn page; in a tab that is

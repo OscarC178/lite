@@ -189,13 +189,41 @@
   // 120 ms before its list showed (the page opens it on a timer, late in a hidden tab).
   // The control just acted on says it is open (aria-expanded) and names its list
   // (aria-controls), and that list is not there yet: still starting (0.9 s at most).
-  let actEl = null, actT = 0, actWasOpen = false;
+  let actEl = null, actT = 0, actWasOpen = false, actHover = false;
+  // Site test 81 (shopify.dev): a click on a button inside an open <dialog> closed it
+  // (`open` went at once), but it stays drawn until its closing transition ends, late in
+  // a tab that is not drawn: the reply said "no visible change" and the dialog went a
+  // second later. The dialog the click was in is watched: closed but still drawn is
+  // still closing (1.2 s at most).
+  let actDlg = null;
+  const dlgOf = (el) => {
+    for (let x = el, k = 0; x && k < 40; x = x.assignedSlot || x.parentElement || (x.parentNode && x.parentNode.host), k++) {
+      if (x.tagName === 'DIALOG') return x.open ? x : null;
+    }
+    return null;
+  };
+  const dlgClosing = () => {
+    try {
+      return !!(actDlg && performance.now() - actT < 1200 && actDlg.isConnected && !actDlg.open && actDlg.checkVisibility && actDlg.checkVisibility());
+    } catch (_) { return false; }
+  };
   const popupDue = () => {
     try {
-      if (!actEl || performance.now() - actT > 1200 || !actEl.isConnected) return false;
+      if (!actEl || performance.now() - actT > 1500 || !actEl.isConnected) return false;
       // A control that opens a pop-up was clicked while closed, is not open yet, and the
       // page still has a short timer to run: the opening is what that timer brings
       // (measured: the list came 0.55 s after the click).
+      // Site test 79 (atlassian.design): a tooltip that the page shows from a timer the
+      // hover started (0.3 s there) came after the reply, which named only a style
+      // change. While such a timer is still to run and no tooltip is shown, a hover is
+      // still starting.
+      // Site test 83 (ui.nuxt.com): that page's tooltips come 0.7 s after the pointer,
+      // 1.3 s in a tab that is not drawn: 1.5 s.
+      if (actHover && pendT > 0 && performance.now() - actT < 1500) {
+        let tip = false;
+        for (const t of document.querySelectorAll('[role=tooltip]')) if (shown(t)) { tip = true; break; }
+        if (!tip) return true;
+      }
       // Site test 77 (oruga-ui.com): a hover replied "no visible change" while the
       // tooltip the trigger names (aria-describedby) was displayed but still fully
       // see-through for its first frames. That is still starting too (0.8 s at most).
@@ -224,7 +252,7 @@
       return false;
     } catch (_) { return false; }
   };
-  lite.idle = () => ({ ps: pendingScripts(), start: popupDue() || (performance.now() - lastMut < 1000 && !!document.querySelector('[data-starting-style]')) || !!(navWant && performance.now() - navWant.t < 900 && (navWant.from === location.href
+  lite.idle = () => ({ ps: pendingScripts(), start: popupDue() || dlgClosing() || (performance.now() - lastMut < 1000 && !!document.querySelector('[data-starting-style]')) || !!(navWant && performance.now() - navWant.t < 900 && (navWant.from === location.href
       // Site test 49 (mantine.dev): the address had changed and the old page's heading was
       // still there. The new page's title is waited for too (within the same 0.9 s).
       || (navWant.title === document.title && performance.now() - navWant.t < 900))), doc: lite.doc, href: location.href.split('#')[0], ms: Math.round(performance.now() - lastMut), ready: document.readyState, fade: fadeNow(), moving: movingNow(),
@@ -252,7 +280,7 @@
       if (now - t0 < 700) {
         try { moving = document.getAnimations().some((a) => a instanceof CSSTransition && (a.playState === 'running' || a.playState === 'pending')); } catch (e) { moving = false; }
       }
-      if ((pt <= 0 && pendN <= 0 && still >= q && !moving) || now - t0 >= ms) return done(lite.idle());
+      if ((pt <= 0 && pendN <= 0 && still >= q && !moving && !dlgClosing()) || now - t0 >= ms) return done(lite.idle());
       setTimeout(look, pt <= 0 && pendN <= 0 ? Math.max(1, q - still) : 4);
     };
     look();
@@ -2483,6 +2511,22 @@
         const mark = (e) => { if (e.target === document || e.target === window) seen = true; };
         addEventListener('scroll', mark, { capture: true });
         scrollBy({ top: dy, behavior: 'instant' }); did = 'scrolled';
+        // Site test 80 (ionicframework.com): with the focus in an example's frame, PageUp
+        // went to the frame, which does not scroll, and the reply still said "scrolled".
+        // A person's key scrolls the page around the frame then; so does this one (a
+        // frame of the same site), and a key that moved nothing says so.
+        if (scrollY === y0) {
+          let moved = false;
+          try {
+            for (let w = window, k = 0; !moved && w.parent && w.parent !== w && k < 5; k++) {
+              w = w.parent;
+              const p0 = w.scrollY;
+              w.scrollBy({ top: dy < 0 ? Math.max(dy, -w.innerHeight * 0.85) : Math.min(dy, w.innerHeight * 0.85), behavior: 'instant' });
+              if (w.scrollY !== p0) { moved = true; try { w.document.dispatchEvent(new Event('scroll', { bubbles: true })); } catch (_) {} }
+            }
+          } catch (_) { /* a frame of another site */ }
+          did = moved ? 'scrolled the page around this frame' : 'no scroll (nothing here scrolls further that way)';
+        }
         const tell = () => { removeEventListener('scroll', mark, { capture: true }); if (!seen && scrollY !== y0) document.dispatchEvent(new Event('scroll', { bubbles: true })); };
         if (document.visibilityState !== 'visible') tell(); else setTimeout(tell, 100);
       }
@@ -2999,7 +3043,10 @@
     if (kind === 'click' && !n && arg && !/^css:/i.test(arg) && !lite.dragTo) {
       let nh = null;
       try { nh = nameHits(arg); } catch (e) { nh = null; }
-      if (nh && !nh.hits.length) {
+      // Site test 81 (shopify.dev): `click Done` clicked a line of a code editor in the
+      // page whose words were "Done", while the example's frame had a button "Done".
+      // Plain words of the page are taken only when no frame has a control of that name.
+      if (nh && !nh.hits.length && !(Array.isArray(fh) && fh.length)) {
         const want = norm(arg).toLowerCase(), m = [];
         const all = document.querySelectorAll('body *');
         // The words may be split over tags inside (<b>Uni</b>ted Kingdom): the innermost
@@ -3218,7 +3265,7 @@
     } else if (kind === 'click' && lite.hover) {
       // Web test 6: a box that grows under the pointer (more of its text shows, no new
       // text in the page) read as "no visible change".
-      actEl = el; actT = performance.now(); actWasOpen = true;
+      actEl = el; actT = performance.now(); actWasOpen = true; actHover = true;
       const hb = el.getBoundingClientRect();
       // Web test 7: text that was there but not shown (opacity 0, moved out of sight) and
       // shows under the pointer is in the page's text before and after, so no text_new
@@ -3281,7 +3328,7 @@
         const la = el.closest && el.closest('a[href]');
         navWant = la && !la.target && la.origin === location.origin && la.href.split('#')[0] !== location.href.split('#')[0] ? { from: location.href, title: document.title, t: performance.now() } : null;
       } catch (_) { navWant = null; }
-      actEl = el; actT = performance.now(); actWasOpen = el.getAttribute && el.getAttribute('aria-expanded') === 'true';
+      actEl = el; actT = performance.now(); actWasOpen = el.getAttribute && el.getAttribute('aria-expanded') === 'true'; actHover = false; actDlg = dlgOf(el);
       let clicked = clickAt(el, pt.x, pt.y);
       const wasDbl = lite.dbl;
       if (lite.dbl) {
