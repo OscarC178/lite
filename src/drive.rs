@@ -814,9 +814,11 @@ impl App {
                 });
             }
             if !marked {
+                FRAME_SILENT.with(|c| c.set(0));
                 FRAME_HITS.with(|f| f.borrow_mut().clear());
             }
         } else {
+            FRAME_SILENT.with(|c| c.set(0));
             FRAME_HITS.with(|f| f.borrow_mut().clear());
         }
         // Loop 1 (LITE_AGENT_SHOWN=on; default off: measured slower, 45 s against 22 s on a

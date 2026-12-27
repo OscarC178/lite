@@ -241,7 +241,9 @@
         const d = actRole.el;
         if (!d.isConnected || !d.checkVisibility || !d.checkVisibility({ opacityProperty: true, visibilityProperty: true })) actRole = null;
         else if ((d.getAttribute('aria-hidden') === 'true' && actRole.hid !== 'true') || (d.getAttribute('data-state') === 'closed' && actRole.st !== 'closed')
-          || d.className !== actRole.cls || d.getAttribute('style') !== actRole.sty) return true;
+          // (QA: a class or style change alone counts for 500 ms only: a dialog that stays
+          // open and marks a step or an error that way cost every click in it 1.2 s)
+          || (performance.now() - actT < 500 && (d.className !== actRole.cls || d.getAttribute('style') !== actRole.sty))) return true;
       }
       return !!(actDlg && performance.now() - actT < 1200 && actDlg.isConnected && !actDlg.open && actDlg.checkVisibility && actDlg.checkVisibility());
     } catch (_) { return false; }

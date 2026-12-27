@@ -333,6 +333,17 @@
         }
         roots.length = w;
       }
+      // QA: an animation held as work under way that the page cancelled, paused or took
+      // away before its end was never let go: the action waited to its limit, and after
+      // 40 of them no fade on the page was waited for. Let go here.
+      if (held.size) {
+        const inList = new Set(list);
+        for (const [a, g] of held) {
+          let ps = 'idle';
+          try { ps = a.playState; } catch (_) {}
+          if (!inList.has(a) || (ps !== 'running' && !a.pending)) { evEnd('t-', g); held.delete(a); }
+        }
+      }
       for (const a of list) {
         if (done.has(a)) continue;
         const isT = typeof CSSTransition === 'function' && a instanceof CSSTransition;

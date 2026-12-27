@@ -154,7 +154,8 @@ fn main() {
     {
         let loc = ["LC_ALL", "LC_MESSAGES", "LANG"].iter().find_map(|k| std::env::var(k).ok().filter(|v| !v.is_empty())).unwrap_or_default();
         let base = loc.split('.').next().unwrap_or("").to_ascii_uppercase();
-        if !loc.is_empty() && (base == "C" || base == "POSIX") {
+        // (QA: no locale variable at all is the C locale too)
+        if loc.is_empty() || base == "C" || base == "POSIX" {
             ctx.set_preferred_languages(&["en-US"]);
         }
     }
