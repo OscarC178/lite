@@ -279,6 +279,7 @@
     const S0 = W.setInterval, done = new WeakSet(), seen = new WeakMap();
     if (typeof document.getAnimations !== 'function' || 'CSSEND' === 'off') return;
     const roots = [], held = new Map();
+    const waapi = new WeakMap();
     try {
       const AS = Element.prototype.attachShadow;
       if (typeof WeakRef === 'function' && typeof AS === 'function') {
@@ -312,7 +313,25 @@
         if (done.has(a)) continue;
         const isT = typeof CSSTransition === 'function' && a instanceof CSSTransition;
         const isA = typeof CSSAnimation === 'function' && a instanceof CSSAnimation;
-        if (!isT && !isA) continue;
+        if (!isT && !isA) {
+          // Site test 109 (rewind-ui.dev): an animation made by script (element.animate)
+          // and then played backwards to close a dialog: nothing advances it in a tab
+          // that is not drawn, so it stayed "running" and the closed dialog stayed
+          // shown for good. One that has an end and has been running for 120 ms is
+          // taken to it (backwards ones to their start); its own finish event follows.
+          try {
+            if (a.playState !== 'running' || !a.effect) { waapi.delete(a); continue; }
+            const endW = a.effect.getComputedTiming().endTime;
+            if (!isFinite(endW) || !a.playbackRate) continue;
+            const w = waapi.get(a), nowW = performance.now();
+            if (!w) { waapi.set(a, [nowW, 0]); if (endW <= 1000 && held.size < 40) { held.set(a, gen); ev('t+'); } continue; }
+            if (nowW - w[0] < 120 || w[1] >= 20) continue;
+            w[1]++; w[0] = nowW;
+            if (held.has(a)) { evEnd('t-', held.get(a)); held.delete(a); }
+            a.finish();
+          } catch (_) {}
+          continue;
+        }
         let end;
         try { end = a.effect && a.effect.getComputedTiming().endTime; } catch (_) { continue; }
         if (!isFinite(end)) continue;

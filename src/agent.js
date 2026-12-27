@@ -196,6 +196,7 @@
   // second later. The dialog the click was in is watched: closed but still drawn is
   // still closing (1.2 s at most).
   let actDlg = null;
+  let actRole = null;
   const dlgOf = (el) => {
     for (let x = el, k = 0; x && k < 40; x = x.assignedSlot || x.parentElement || (x.parentNode && x.parentNode.host), k++) {
       if (x.tagName === 'DIALOG') return x.open ? x : null;
@@ -204,6 +205,16 @@
   };
   const dlgClosing = () => {
     try {
+      // Site test 109: a click inside a role=dialog that then says it is closing (aria-hidden,
+      // data-state, or its own class or style changed) but is still drawn: its closing
+      // animation is under way, and the reply came before it went (no `gone:` lines,
+      // and its words still read as shown). Waited for, 1.2 s at most.
+      if (actRole && performance.now() - actT < 1200) {
+        const d = actRole.el;
+        if (!d.isConnected || !d.checkVisibility || !d.checkVisibility({ opacityProperty: true, visibilityProperty: true })) actRole = null;
+        else if ((d.getAttribute('aria-hidden') === 'true' && actRole.hid !== 'true') || (d.getAttribute('data-state') === 'closed' && actRole.st !== 'closed')
+          || d.className !== actRole.cls || d.getAttribute('style') !== actRole.sty) return true;
+      }
       return !!(actDlg && performance.now() - actT < 1200 && actDlg.isConnected && !actDlg.open && actDlg.checkVisibility && actDlg.checkVisibility());
     } catch (_) { return false; }
   };
@@ -3547,6 +3558,13 @@
         if (!navWant && la && !la.target && la.origin === location.origin && /^#\//.test(la.hash || '') && la.hash !== location.hash) navWant = { from: location.href, title: document.title, t: performance.now(), hash: true };
       } catch (_) { navWant = null; }
       actEl = el; actT = performance.now(); actWasOpen = el.getAttribute && el.getAttribute('aria-expanded') === 'true'; actHover = false; actDlg = dlgOf(el);
+      // Site test 109 (rewind-ui.dev): the same for a dialog that is not a <dialog>
+      // (role=dialog, aria-modal): what it said of itself when the click came is kept.
+      actRole = null;
+      try {
+        const rd = !actDlg && el.closest && el.closest('[role=dialog],[role=alertdialog],[aria-modal=true]');
+        if (rd) actRole = { el: rd, hid: rd.getAttribute('aria-hidden'), st: rd.getAttribute('data-state'), cls: rd.className, sty: rd.getAttribute('style') };
+      } catch (_) {}
       let clicked = clickAt(el, pt.x, pt.y);
       const wasDbl = lite.dbl;
       if (lite.dbl) {
