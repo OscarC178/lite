@@ -268,7 +268,7 @@
     }).observe({ type: 'resource', buffered: true });
   } catch (_) {}
   const jsDue = () => { const t = performance.now(); return t < 8000 && t - lastJs < 450; };
-  lite.idle = () => ({ ps: pendingScripts(), js: jsDue(), start: popupDue() || dlgClosing() || (performance.now() - lastMut < 1000 && !!document.querySelector('[data-starting-style]')) || !!(navWant && performance.now() - navWant.t < 900 && (navWant.from === location.href
+  lite.idle = () => ({ ps: pendingScripts(), js: jsDue(), start: popupDue() || dlgClosing() || (performance.now() - lastMut < 1000 && !!document.querySelector('[data-starting-style]')) || !!(navWant && navWant.hash && navWant.from === location.href && performance.now() - navWant.t < 2500) || !!(navWant && performance.now() - navWant.t < 900 && (navWant.from === location.href
       // Site test 49 (mantine.dev): the address had changed and the old page's heading was
       // still there. The new page's title is waited for too (within the same 0.9 s).
       || (navWant.title === document.title && performance.now() - navWant.t < 900))), doc: lite.doc, href: location.href.split('#')[0], ms: Math.round(performance.now() - lastMut), ready: document.readyState, fade: fadeNow(), moving: movingNow(),
@@ -3535,6 +3535,11 @@
       try {
         const la = el.closest && el.closest('a[href]');
         navWant = la && !la.target && la.origin === location.origin && la.href.split('#')[0] !== location.href.split('#')[0] ? { from: location.href, title: document.title, t: performance.now() } : null;
+        // Site test 107 (vant-ui.github.io): a link to another route after the # ("#/en-US/badge").
+        // On a first visit the route's script took over a second to come: the reply was
+        // "no visible change yet" and the page changed just after it. The address is
+        // waited for up to 2.5 s; once it has changed the page's own changes are followed.
+        if (!navWant && la && !la.target && la.origin === location.origin && /^#\//.test(la.hash || '') && la.hash !== location.hash) navWant = { from: location.href, title: document.title, t: performance.now(), hash: true };
       } catch (_) { navWant = null; }
       actEl = el; actT = performance.now(); actWasOpen = el.getAttribute && el.getAttribute('aria-expanded') === 'true'; actHover = false; actDlg = dlgOf(el);
       let clicked = clickAt(el, pt.x, pt.y);
