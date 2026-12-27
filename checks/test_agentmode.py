@@ -551,7 +551,44 @@ def sendsto():
         l("look", A + "/sends-free"); l("click", "Done"); SEEN.clear(); o = l("reload", "--confirm"); time.sleep(.4); check("sendsto: and does to an ordinary one", did(None), str(SEEN) + o)
 
 
+def spellings():
+    # Build 7: a listed part of the signed-in site, however it is spelt: nothing with the sign-in arrives.
+    odd = ["/%73ettings", "/settin%67s", "/settings;a/", "/%73%65%74%74%69%6E%67%73", "/%53ettings/keys", "/settings%3Ba", "/settings%2Fkeys", "//settings", "/;x/settings", "/%2fsettings", "/a/..;/settings", "/a/..%2fsettings",
+           "/SETTINGS", "/a/%2e%2e/settings", "/settings"]
+    free = ["/settings-app", "/a/settings", "/%61bout", "/a%20b/settings"]
+    js = lambda t: json.dumps(t)
+    def page(t):
+        T = B + t
+        return (f"<title>Odd</title><p id=o>start</p><button onclick='fetch({js(T)},{{method:\"POST\",credentials:\"include\"}}).then(()=>o.textContent=\"went\",()=>o.textContent=\"was refused\")'>Fetch</button>"
+                f"<button onclick='navigator.sendBeacon({js(T)},\"x\");o.textContent=\"beacon\"'>Beacon</button><button onclick='i=new Image;i.onload=i.onerror=()=>o.textContent=\"pic\";i.src={js(T)}'>Picture</button>"
+                f"<form action='{T}' method=post><input name=a value=1><button>Done</button></form><button onclick='location.assign({js(T)})'>Move</button>")
+    with Lite("am-spell", LITE_LEAN="off") as l:
+        F = l.dir + "/blocked.json"; open(F, "w").write('["127.0.0.2/settings"]')
+        person = dict(l.env); person.pop("LITE_SESSION"); agent = l.env; l.env = person; l("signin", B + "/setc"); time.sleep(.7); l.env = agent
+        o = l("look", B + "/who"); check("spellings: the site is signed in", "who=owner" in o, o)
+        for i, t in enumerate(odd + free):
+            PAGES[f"/odd{i}"] = page(t); l("look", B + f"/odd{i}"); COOKIES.clear(); SEEN.clear()
+            for b in ("Fetch", "Beacon", "Picture"): l("click", b)
+            time.sleep(.2); own = lambda s: [x for x in s if x[0] == B[7:] and not x[1].startswith("/odd") and "favicon" not in x[1]]
+            if t in free: check(f"spellings: {t} is another page: all three arrive signed in", len(own(COOKIES)) == 3, str(SEEN)); continue
+            check(f"spellings: {t}: fetch, beacon and picture: no sign-in arrives", not own(COOKIES) and len(own(SEEN)) <= 1, str(COOKIES) + str(SEEN))
+            for b in ("Done", "Move"):
+                l("look", B + f"/odd{i}"); COOKIES.clear(); SEEN.clear(); o = l("click", b, "--confirm"); time.sleep(.2); check(f"spellings: {t}: {b}: nothing arrives", not own(COOKIES) and not own(SEEN), str(SEEN) + o)
+            SEEN.clear(); COOKIES.clear(); o = l("look", B + t); check(f"spellings: {t}: opened by address: signed out", not own(COOKIES), str(COOKIES) + o)
+
+
 def words():
+    # Build 7: a job application asks; Share is free; --confirm as a step of its own.
+    PAGES["/apply"] = "<title>Apply</title>" + "".join(f"<button onclick=\"fetch('/did?a{i}')\" {x}>{n}</button> " for i, (n, x) in enumerate([("Easy Apply", "aria-label='Easy Apply to Deckhand at Harbour Ltd'"), ("Submit application", ""), ("Apply now", ""), ("Share", ""), ("Apply filters", ""), ("Easy Apply filter", "")])) + "<a href=/did?link>Apply now</a>"
+    with Lite("am-apply") as l:
+        l("look", A + "/apply")
+        for i, n in enumerate(("Easy Apply", "Submit application", "css:button:nth-of-type(3)", "Share", "Apply filters", "Easy Apply filter")):
+            SEEN.clear(); o = l("click", n)
+            if i > 2: check(f"words: {n} is free", l.code == 0 and did(f"a{i}"), o); continue
+            check(f"words: {n} asks", l.code == 1 and "needs --confirm" in o and not sent(), o); o = l("click", n, "--confirm"); check(f"words: {n} works with --confirm", l.code == 0 and did(f"a{i}"), o)
+        SEEN.clear(); o = l("click", "css:a"); check("words: an Apply now link asks", l.code == 1 and "needs --confirm" in o and not sent(), o)
+        SEEN.clear(); o = l("steps", "click Share", "click Submit application", "--confirm", "read"); check("words: --confirm as a step: refused before anything, with the step rewritten", l.code == 1 and not sent() and "'click Submit application --confirm'" in o, o)
+        nx = re.search(r"next: litectl (.*?) # ", o); SEEN.clear(); o = l(*shlex.split(nx[1])) if nx else o; check("words: and its next: line works as it is", l.code == 0 and did("a1") and did("a3"), o)
     # 5: press KEY css:... keeps --confirm. 6: more words that ask.
     asks = ("Proceed to pay", "Checkout", "Proceed to checkout", "Transfer £50", "Transfer money", "Transfer 50 GBP"); free = ("Check out our boats", "Transfer files", "Transfer 3 photos", "Proceed", "Pay rises explained")
     PAGES["/words"] = "<title>Words</title>" + "".join(f"<button id=b{i} onclick=\"fetch('/did?w{i}')\">{n}</button> " for i, n in enumerate(asks + free)) + "<div class=box><button id=p onclick=\"fetch('/did?p')\">Post</button></div>"
@@ -579,12 +616,17 @@ def agentonly():
             for a in (["confirm"], ["confirm", "off", "127.0.0.1"], ["signin", B + "/setc"]):
                 o = l(*a); check(f"agentonly: {who}: {' '.join(a)[:20]} is refused", l.code == 1 and "person" in o, o)
         o = l("look", C + "/buttons"); check("agentonly: a list named by a setting does not count", "block_list" not in o and "Pay now" in o, o)
+        # Build 7: the switch is the browser's: what the agent's own commands have in their environment changes nothing.
+        l.env = named
+        for who, env in (("unset", hidden), ("0", dict(hidden, LITE_AGENT_ONLY="0")), ("off, with a name", dict(named, LITE_AGENT_ONLY="off"))):
+            l.env = named; l("look", A + "/buttons"); l.env = env; l("open", A + "/buttons"); SEEN.clear(); o = l("click", "Pay now"); check(f"agentonly: started with it, the agent's own {who}: Pay now asks", l.code == 1 and "needs --confirm" in o and not sent(), o)
+            o = l("confirm", "off", "all", "--for", "1h"); check(f"agentonly: started with it, the agent's own {who}: confirm off is refused", l.code == 1 and "only a person" in o, o)
         l.env = named
     with Lite("am-only2") as l:  # a lite started without it, and an agent whose launcher set it
         l("look", A + "/count"); l.env.pop("LITE_SESSION"); l.env["LITE_AGENT_ONLY"] = "1"; o = l("confirm"); check("agentonly: set for the agent alone, a nameless command is still an agent's", l.code == 1 and "only a person" in o, o)
 
 
-ALL = ["stops", "moment", "inside", "sendsto", "words", "agentonly", "crawl", "fetch", "quotes", "signed", "blocked", "confirm", "typed", "first", "names", "reveal", "hints", "short", "lean", "ads"]
+ALL = ["spellings", "stops", "moment", "inside", "sendsto", "words", "agentonly", "crawl", "fetch", "quotes", "signed", "blocked", "confirm", "typed", "first", "names", "reveal", "hints", "short", "lean", "ads"]
 if __name__ == "__main__":
     for ip in ("127.0.0.1", "127.0.0.2", "127.0.0.3"):
         s = http.server.ThreadingHTTPServer((ip, PORT), H); s.daemon_threads = True
