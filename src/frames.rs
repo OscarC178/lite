@@ -553,6 +553,12 @@ pub fn act(a: &App, tab: u32, fid: String, n: Option<u32>, kind: String, arg: St
     let urls_before = frame_state(tab);
     // Text that is already in the other frames does not count for a later wait.
     broadcast(a, tab, json!({"op":"mark"}), Some(&fid));
+    // Site test 40 (jqueryui.com): nor does text already on the page around the frames.
+    // After a fill inside a demo frame, `wait Java` passed in 7 ms on the page's own
+    // description, before the frame's suggestions had come.
+    if let Some(v) = a.view_of(tab) {
+        a.js(&v, "return window.__lite ? window.__lite.mark() : null".into(), |_| {});
+    }
     let w = wait.as_ref().map(|w| json!({"text":w.text,"gone":w.gone,"ms":w.ms,"exact":w.exact}));
     let req = json!({"op":"act","kind":kind,"n":n,"arg":arg,"w":w,"opts":opts});
     let t0 = Instant::now();

@@ -314,6 +314,11 @@ impl App {
             if loading && !arrived {
                 return again();
             }
+            // Site test 38: the page's own script files are still on their way (its buttons
+            // do nothing yet). Wait for them, up to the 5 s limit, not the 2 s one.
+            if loading && r.as_ref().ok().map(|x| x["ps"].as_u64().unwrap_or(0) > 0).unwrap_or(false) && t0.elapsed() < CAP - Duration::from_millis(300) {
+                return again();
+            }
             let Some(a) = me.upgrade() else { return };
             // No agent script (about:blank and the like): nothing to wait for, unless the
             // tab was asked for a real page that has not started loading yet (a new
@@ -481,7 +486,17 @@ impl App {
             // limit on every action in a hidden (session) tab. There, after 300 ms, pending
             // timers and frames no longer block; requests still do, and so does quiet.
             let hidden = (a.current.get() != Some(id) || a.frames_known_off()) && crate::sessions::prod6("LITE_HIDDEN_FRAMES");
-            let pt = if hidden && e >= Duration::from_millis(300) { 0 } else { pt };
+            // Site test 43 (ui.shadcn.com): a select's list was put in the page 475 ms after the
+            // click and shown by the frame after that; the first look at the page came at
+            // 600 ms, past the 300 ms above, so the frame was not waited for and the reply
+            // said "no visible change". While the page changed within the last 200 ms and a
+            // frame it asked for is still to come, the wait goes on (2.5 s at most; on a cold
+            // page the first look came at 1.2 s).
+            let busy_frame = quiet < 200 && e < Duration::from_millis(2500) && r.as_ref().ok().and_then(|x| x["pf"].as_u64()).unwrap_or(0) > 0;
+            let pt = if hidden && e >= Duration::from_millis(300) && !busy_frame { 0 } else { pt };
+            if settle_log() {
+                eprintln!("act tab {id} at {} ms: pt={pt} pn={pn} quiet={quiet} hidden={hidden} fast={fast} raw={}", e.as_millis(), r.as_ref().map(|x| x.to_string().chars().skip(60).take(260).collect::<String>()).unwrap_or_default());
+            }
             let blocked = (pt > 0 || pn > 0) && e < most;
             let mut fin = None;
             if !blocked {
@@ -494,7 +509,11 @@ impl App {
                 let fading = r.as_ref().ok().map(|x| x["fade"] == true).unwrap_or(false) && e < Duration::from_millis(900);
                 let anim_ms = if fading { 700 } else if fast { 100 } else { 500 };
                 let animated = if was_blocked { f.elapsed() >= Duration::from_millis(anim_ms) } else { e >= Duration::from_millis(900) };
-                if settled || animated {
+                // Site test 43: a pop-up the action opened is still marked as about to appear
+                // (see-through until its next frame): the reply said "no visible change".
+                // Its frame is waited for, 900 ms at most.
+                let starting = r.as_ref().ok().map(|x| x["start"] == true).unwrap_or(false) && e < Duration::from_millis(900);
+                if (settled || animated) && !starting {
                     fin = Some(false);
                 }
             } else {
@@ -1126,8 +1145,19 @@ impl App {
                 let mut k = 0;
                 while k < args.len() {
                     if args[k] == "--from" { k += 2; continue; }
+                    if args[k] == "--scroll" { k += 1; continue; }
                     words.push(args[k].clone());
                     k += 1;
+                }
+                // Site test 42: `find "bear Arms" --limit 3` searched for the option as part
+                // of the words and said `matches: 0` of text that was on the page. An option
+                // lite does not know, beside other words, is refused.
+                if words.len() > 1 {
+                    if let Some(x) = words.iter().find(|x| x.starts_with("--") && x.len() > 2 && x[2..].chars().all(|c| c.is_ascii_lowercase() || c == '-')) {
+                        let b: String = x.chars().take(24).collect();
+                        return send(json!({"ok":false,"error":format!("{} has no option {b}; nothing was done", r.cmd),
+                            "next": if r.cmd == "find" { "litectl find TEXT [--from N] [--scroll]" } else { "litectl outline [--from N]" }}));
+                    }
                 }
                 let call = if r.cmd == "find" {
                     if words.is_empty() {
@@ -1584,17 +1614,20 @@ fn query_cmd(a: &App, id: u32, args: Vec<String>, send: Rc<dyn Fn(Value)>) {
     let attrs = args.iter().any(|x| x == "--attrs");
     let nth = flag_num(&args, "--nth").map(|n| n as usize);
     let from = flag_num(&args, "--from").unwrap_or(1).max(1) as usize;
+    // Site tests 42 to 49: runners in five tests gave query `--limit N` (look and read
+    // have it) and lost the command. It is now the most matches to list.
+    let limit = flag_num(&args, "--limit").map(|n| (n as usize).max(1));
     let mut sel = vec![];
     let mut k = 0;
     while k < args.len() {
         match args[k].as_str() {
-            "--nth" | "--from" => k += 2,
+            "--nth" | "--from" | "--limit" => k += 2,
             "--attrs" | "--scroll" => k += 1,
             // Web test 2: `query .quote --help` ran as a query for nothing. An option
             // lite does not know is refused (a selector never starts with --).
             x if x.starts_with("--") && x.len() > 2 && x[2..].chars().all(|c| c.is_ascii_lowercase() || c == '-') => {
                 let b: String = x.chars().take(24).collect();
-                return send(json!({"ok":false,"error":format!("query has no option {b}; nothing was done"),"next":"litectl query 'CSS' [--attrs] [--nth N] [--from N] [--scroll]"}));
+                return send(json!({"ok":false,"error":format!("query has no option {b}; nothing was done"),"next":"litectl query 'CSS' [--attrs] [--nth N] [--from N] [--limit N] [--scroll]"}));
             }
             _ => {
                 sel.push(args[k].clone());
@@ -1693,7 +1726,7 @@ fn query_cmd(a: &App, id: u32, args: Vec<String>, send: Rc<dyn Fn(Value)>) {
                     let mut i = from - 1;
                     while i < rows.len() {
                         let (h, l) = &rows[i];
-                        if size + l.len() > 3300 && !found.is_empty() {
+                        if (size + l.len() > 3300 && !found.is_empty()) || limit.map(|m| i + 1 - (from - 1) > m).unwrap_or(false) {
                             break;
                         }
                         size += l.len() + 6;

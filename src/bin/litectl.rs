@@ -144,6 +144,21 @@ fn main() {
     if cmd == "steps" && std::env::var("LITE_STEPS").as_deref() != Ok("off") {
         run_steps(&sock, raw, &args);
     }
+    // Site test 46: `wait load` on its own went to the text wait (it worked only as a step).
+    if cmd == "wait" && args.first().map(|a| a == "load").unwrap_or(false)
+        && (args.len() == 1 || (args.len() == 3 && args[1] == "--timeout")) {
+        match ask(&sock, "wait", &args) {
+            Some(o) if o.get("ok") == Some(&serde_json::Value::Bool(true)) => {
+                println!("waited: {}", o.get("waited").and_then(|w| w.as_str()).unwrap_or(""));
+                std::process::exit(0);
+            }
+            Some(o) => {
+                println!("error: {}\nnext: {}", o.get("error").and_then(|w| w.as_str()).unwrap_or("no answer"), o.get("next").and_then(|w| w.as_str()).unwrap_or("litectl snapshot"));
+                std::process::exit(1);
+            }
+            None => { println!("error: no answer from lite\nnext: litectl tabs"); std::process::exit(1); }
+        }
+    }
     // fix4: `litectl fill "Full name" Ada`: a field named by its label (no ref). A
     // quoted name stays one word in args; it is put back in quotes for fill_by_name.
     if cmd == "fill" && args.first().map(|a| !is_ref(a) && !a.starts_with("--")).unwrap_or(false) {
@@ -331,14 +346,14 @@ const PLAYBOOKS: &[(&str, &str, &str)] = &[
 /// the untrusted marker; every other field (titles, addresses, page text, console lines,
 /// lite's log, which quotes addresses) goes below it (round 2, work item 6).
 const SAFE: &[&str] = &[
-    "error", "next", "did", "busy", "page", "more", "nothing", "note", "closed", "from", "counts", "opened",
+    "error", "next", "did", "busy", "unloaded", "page", "more", "nothing", "note", "closed", "from", "counts", "opened",
     "waited", "seen_after", "matched", "cut", "tab", "ms", "mb", "figure", "unmapped_shmem_mb", "total", "shown",
     "container_mb", "mode", "lite_mb", "budget_mb", "window", "pss_mb", "refs", "progress", "matches",
     "left_out", "handlers", "scrolled", "scrolled_box", "loaded", "given", "stopped", "matches_for", "reused", "loads", "step", "unowned_mb", "removed_groups_kept",
     // fix2: query's number of matches (a number lite counts; the page cannot choose it).
     "count",
     // r9u fix6: lite's own fixed sentences (the page text goes in order_now / frame_now).
-    "reordered", "frame_loaded", "redrawn", "playbook", "moved", "resized", "looks", "style_text", "shown_now", "order_changed",
+    "reordered", "frame_loaded", "again", "redrawn", "playbook", "moved", "resized", "looks", "style_text", "shown_now", "order_changed",
     // prod3: how many tabs came back from the last session; how many query matches are shown.
     "restored", "count_shown",
     // prod4: lite's fixed drawn:false warning goes above the page block; the main
@@ -561,6 +576,29 @@ fn prod8_on(k: &str) -> bool {
 
 /// One request and its reply (None if lite cannot be reached or the reply is not JSON).
 fn ask(sock: &PathBuf, cmd: &str, args: &[String]) -> Option<serde_json::Map<String, serde_json::Value>> {
+    // Site test 45: refusals have long said `litectl wait load`, and it waited for the word
+    // "load". `wait load [--timeout S]` now waits for the page's load event (5 s; 30 at most).
+    if cmd == "wait" && args.first().map(|a| a == "load").unwrap_or(false)
+        && (args.len() == 1 || (args.len() == 3 && args[1] == "--timeout")) {
+        let secs = args.get(2).and_then(|t| t.parse::<f64>().ok()).unwrap_or(5.0).clamp(0.5, 30.0);
+        let t0 = std::time::Instant::now();
+        loop {
+            let w = ask(sock, "snapshot", &[])?;
+            let mut o = serde_json::Map::new();
+            if w.get("ok") == Some(&serde_json::Value::Bool(true)) && w.get("unloaded").is_none() {
+                o.insert("ok".into(), true.into());
+                o.insert("waited".into(), format!("{} ms; the page's load event has fired", t0.elapsed().as_millis()).into());
+                return Some(o);
+            }
+            if t0.elapsed().as_secs_f64() >= secs {
+                o.insert("ok".into(), false.into());
+                o.insert("error".into(), format!("the page's load event has not fired after {secs:.1} s (a file or frame is still on its way)").into());
+                o.insert("next".into(), "litectl net (what is waiting), then litectl wait load --timeout 30, or go on: the page may work without it".into());
+                return Some(o);
+            }
+            std::thread::sleep(Duration::from_millis(400));
+        }
+    }
     // Evals 3: `hover TARGET` is a click that only moves the pointer there.
     let hov: Vec<String>;
     let (cmd, args) = if cmd == "hover" {
@@ -1421,7 +1459,10 @@ fn run_one(sock: &PathBuf, reads: bool, s: &Step, next_snap: bool, later_refs: b
     if reads && s.cmd == "open" && o.get("ok") == Some(&serde_json::Value::Bool(true)) && !next_snap {
         match ask(sock, "snapshot", &[]) {
             Some(w) if w.get("ok") == Some(&serde_json::Value::Bool(true)) => {
-                o.insert("loaded".into(), "yes".into());
+                match w.get("unloaded").and_then(|u| u.as_str()) {
+                    Some(u) => o.insert("loaded".into(), format!("partly: {u}").into()),
+                    None => o.insert("loaded".into(), "yes".into()),
+                };
             }
             _ => {
                 // Web test 3: a page dialog that came late holds the tab: say that.
@@ -2797,6 +2838,20 @@ fn ask_act(sock: &PathBuf, cmd: &str, args: &[String]) -> Option<serde_json::Map
         }
     }
     let by_name = cmd == "click" && args.first().map(|a| !is_ref(a)).unwrap_or(false);
+    // Site test 44 (patternfly.org): a click made while the page was still putting itself
+    // together was lost when the page drew every control again (3 of 3 cold opens). The
+    // page says so in `redrawn:`; a click by name or selector is then made once more, on
+    // the control as it is now. Not when the click led to another address.
+    if by_name && o.get("url").is_none() && o.get("redrawn").and_then(|r| r.as_str()).map(|r| r.starts_with("the page drew itself again")).unwrap_or(false) {
+        std::thread::sleep(Duration::from_millis(300));
+        if let Some(mut o2) = ask(sock, cmd, args) {
+            if o2.get("ok").and_then(|v| v.as_bool()) != Some(false) {
+                o2.insert("again".into(), "the page drew itself again right after the first click (it was still starting), so the click was made a second time; this reply is the second click's".into());
+                return Some(o2);
+            }
+        }
+        return Some(o);
+    }
     if !by_name || std::env::var("LITE_NAME_WAIT").as_deref() == Ok("off") {
         return Some(o);
     }

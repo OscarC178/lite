@@ -110,7 +110,9 @@
       // about to fade with a class ending in -enter-from, and take it off two frames later;
       // those frames are not always counted for the action. Only while the page changed
       // within the last second, so a class left on for good costs nothing.
-      if (performance.now() - lastMut < 1000 && document.querySelector('[class*="-enter-from"], [class*="-leave-from"]')) return true;
+      // Site test 43 (ui.shadcn.com): Base UI marks a pop-up that is about to appear with
+      // data-starting-style (see-through) and takes the mark off a frame later.
+      if (performance.now() - lastMut < 1000 && document.querySelector('[class*="-enter-from"], [class*="-leave-from"], [data-starting-style]')) return true;
       if (!document.getAnimations) return false;
       let k = 0;
       for (const a of document.getAnimations()) {
@@ -157,7 +159,27 @@
       await new Promise((r) => setTimeout(r, 100));
     }
   };
-  lite.idle = () => ({ doc: lite.doc, href: location.href.split('#')[0], ms: Math.round(performance.now() - lastMut), ready: document.readyState, fade: fadeNow(), moving: movingNow(),
+  // Site test 38 (get.foundation): a click straight after `open` was reported done and the
+  // page did not react: the page was still fetching its own script files when the 2 s
+  // limit for a page that keeps loading ran out. ps: script files of the page's own site
+  // that the document names and that have not arrived yet (counted only while loading).
+  const pendingScripts = () => {
+    if (document.readyState === 'complete') return 0;
+    try {
+      const got = new Set(performance.getEntriesByType('resource').map(e => e.name));
+      let n = 0;
+      for (const sc of document.scripts) {
+        if (!sc.src || sc.async || !sc.src.startsWith(location.origin + '/')) continue;
+        if (!got.has(sc.src)) n++;
+      }
+      return n;
+    } catch (e) { return 0; }
+  };
+  let navWant = null;
+  lite.idle = () => ({ ps: pendingScripts(), start: (performance.now() - lastMut < 1000 && !!document.querySelector('[data-starting-style]')) || !!(navWant && performance.now() - navWant.t < 900 && (navWant.from === location.href
+      // Site test 49 (mantine.dev): the address had changed and the old page's heading was
+      // still there. The new page's title is waited for too (within the same 0.9 s).
+      || (navWant.title === document.title && performance.now() - navWant.t < 900))), doc: lite.doc, href: location.href.split('#')[0], ms: Math.round(performance.now() - lastMut), ready: document.readyState, fade: fadeNow(), moving: movingNow(),
     pt: Math.max(pendT, 0), pn: Math.max(pendN, 0), pf: Math.max(pendF, 0),
     blank: /^http/.test(location.protocol) && !!document.body && !document.querySelector('a[href],button,input,img,canvas,video,svg,iframe')
       && !document.body.innerText.trim() });
@@ -434,9 +456,14 @@
       if (clipMemo.has(e)) { ans = clipMemo.get(e); break; }
       path.push(e);
       const r = e.getBoundingClientRect();
-      if (r.height < 1 || r.width < 1) {
+      // Site test 39 (materializeweb.com): a closed panel was max-height 0 with a 1 px
+      // border, so its box was 1 px tall and its text was read as shown. The room inside
+      // the border is what counts (for a box that has one: not inline, not a table part).
+      const ch = e.clientHeight, cw = e.clientWidth;
+      if (r.height < 1 || r.width < 1 || ch < 1 || cw < 1) {
         const cs = getComputedStyle(e);
-        if ((r.height < 1 && cs.overflowY !== 'visible') || (r.width < 1 && cs.overflowX !== 'visible')) { ans = true; break; }
+        const boxed = /^(block|flex|grid|list-item|inline-block|inline-flex|inline-grid|flow-root)$/.test(cs.display);
+        if (((r.height < 1 || (boxed && ch < 1)) && cs.overflowY !== 'visible') || ((r.width < 1 || (boxed && cw < 1)) && cs.overflowX !== 'visible')) { ans = true; break; }
       }
     }
     for (const e of path) clipMemo.set(e, ans);
@@ -689,8 +716,12 @@
     const t = el.tagName;
     if (role === 'password' || (t === 'INPUT' && el.type === 'password')) {
       if (el.value) s += ' (filled)';
-    } else if (role === 'checkbox' || role === 'radio' || role === 'switch') {
+    } else if (role === 'checkbox' || role === 'radio' || role === 'switch' || role === 'menuitemcheckbox' || role === 'menuitemradio') {
+      // Site test 51 (kobalte.dev): a ticked menu item read the same as an unticked one.
       if (el.checked || el.getAttribute('aria-checked') === 'true') s += ' checked';
+    } else if (role === 'slider' && t !== 'INPUT' && (el.hasAttribute('aria-valuetext') || el.hasAttribute('aria-valuenow'))) {
+      // ...and a slider the page builds itself gave no value.
+      s += ` = "${clean(el.getAttribute('aria-valuetext') || el.getAttribute('aria-valuenow'), 40)}"`;
     } else if (t === 'SELECT') {
       s += el.multiple ? ` = "${clean([...el.selectedOptions].map((o) => o.text).join(', '), 60)}" (takes several)` : ` = "${clean(el.selectedOptions[0] ? el.selectedOptions[0].text : '', 40)}"`;
     } else if ((t === 'INPUT' || t === 'TEXTAREA') && role !== 'button' && el.value) {
@@ -700,6 +731,8 @@
     // link or on the item that holds only it).
     const pe = el.parentElement;
     const offClass = el.tagName === 'A' && (el.classList.contains('disabled') || (pe && pe.classList.contains('disabled') && pe.children.length === 1));
+    // ...and the current page of a pager (aria-current) was not marked.
+    { const cur = el.getAttribute('aria-current'); if (cur && cur !== 'false') s += ' current'; }
     if (el.disabled || el.getAttribute('aria-disabled') === 'true') s += ' disabled';
     else if (el.readOnly && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA') && isText(el)) s += ' read-only';
     else if (offClass) s += ' disabled (by its class)';
@@ -1299,7 +1332,11 @@
   };
   lite.query = (sel, attrs) => {
     let list;
-    try { list = document.querySelectorAll(String(sel)); } catch (_) {
+    // Site test 46: `query ':focus'` gave 0 straight after `press Tab` named the focused
+    // control: a tab that is not the window's active one matches nothing for :focus. The
+    // focused element is given instead.
+    const foc = /^:focus(-visible)?$/.test(String(sel).trim()) && !document.hasFocus() && document.activeElement && document.activeElement !== document.body ? [document.activeElement] : null;
+    try { list = foc || document.querySelectorAll(String(sel)); } catch (_) {
       return { ok: false, error: 'not a valid CSS selector; nothing was searched', next: "examples: litectl query 'input#entries' | '.star-rating.Five' | 'a[href*=\"2027\"]' | 'li:nth-child(37)'" };
     }
     // Web test 12: when the page itself has no match, open shadow roots are searched
@@ -1479,7 +1516,16 @@
     hoverRules();
     const chain = [];
     for (let e = el; e && e.nodeType === 1; e = e.parentElement) chain.push(e);
-    const o = { clientX: x, clientY: y, view: window, cancelable: true };
+    // Site test 50 (ariakit.org): `hover` never showed a tooltip. The library counts the
+    // pointer as moving only when a mousemove says how far it moved (movementX/Y), as a
+    // person's always does, and it watches the whole page for that. One such move is
+    // sent on the way in, and the moves on the control say so too.
+    const o = { clientX: x, clientY: y, view: window, cancelable: true, movementX: 2, movementY: 2 };
+    {
+      const m = { ...o, clientX: Math.max(0, x - 2), clientY: Math.max(0, y - 2), bubbles: true, composed: true };
+      const from = (hovered && hovered[0] && hovered[0].isConnected && hovered[0]) || document.documentElement;
+      from.dispatchEvent(new MouseEvent('pointermove', m)); from.dispatchEvent(new MouseEvent('mousemove', m));
+    }
     el.dispatchEvent(new MouseEvent('pointerover', { ...o, bubbles: true }));
     el.dispatchEvent(new MouseEvent('mouseover', { ...o, bubbles: true }));
     for (const e of [...chain].reverse()) { e.setAttribute('data-lite-hover', ''); e.dispatchEvent(new MouseEvent('pointerenter', o)); e.dispatchEvent(new MouseEvent('mouseenter', o)); }
@@ -2045,6 +2091,13 @@
                 (el.labels && [...el.labels].some((l) => l.contains(h))))) return { x, y };
       hit = hit || h;
     }
+    // Site test 40 (jqueryui.com): a radio hidden the accessible way (1 px, clipped) lay
+    // under its fieldset and `click Paris` was refused as covered. Its shown label is
+    // the control a person presses.
+    if (box === el && el.tagName === 'INPUT' && (el.type === 'checkbox' || el.type === 'radio') && el.labels) {
+      const lb = [...el.labels].find(shown);
+      if (lb) { const q = target(lb, n); if (q.ok !== false) return q; }
+    }
     // Evals 3: a link whose words run over two lines has a box whose middle (and the
     // other four points) can lie on the paragraph around it, not on the link; it was
     // refused as covered by its own paragraph. Try the middle of each line's own box.
@@ -2069,6 +2122,15 @@
           hit = hit || h;
         }
       }
+    }
+    // Site test 47 (vuetifyjs.com): a select's own input (it takes no pointer events) was
+    // refused as covered by the field drawn around it. What lies over the point is the
+    // control's own wrapper (it holds the control, at most three levels up): a person's
+    // click there lands on the wrapper and reaches the same handlers. Allowed.
+    if (hit && hit !== document.body && hit !== document.documentElement && hit.contains(el)) {
+      let up = 0;
+      for (let a = el.parentElement; a && a !== hit; a = a.parentElement) up++;
+      if (up < 3) return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
     }
     if (!hit) return { ok: false, error: `[${n}] is off screen and could not be scrolled into view`, next: 'litectl snapshot' };
     // The cover's text is page text: it goes in covered_by (shown below the marker).
@@ -2150,6 +2212,23 @@
       rg.selectNodeContents(el);
       const s = getSelection(); s.removeAllRanges(); s.addRange(rg);
     } else if (el.select) el.select();
+    // Site test 45: a type-ahead field that builds its filter from the keys it sees got
+    // only the last key (`fill State al` offered Louisiana). Such a field (a combobox, or
+    // one that says it completes) is typed into one key at a time, as a person types.
+    const ahead = !el.isContentEditable && text !== '' && text.length <= 40 &&
+      (el.getAttribute('role') === 'combobox' || el.hasAttribute('aria-autocomplete') || el.hasAttribute('list'));
+    if (ahead) {
+      document.execCommand('delete');
+      for (const ch of text) {
+        const kc = ch.toUpperCase().charCodeAt(0);
+        const ko = { key: ch, keyCode: kc, which: kc, bubbles: true, cancelable: true, composed: true };
+        el.dispatchEvent(new KeyboardEvent('keydown', ko));
+        document.execCommand('insertText', false, ch);
+        el.dispatchEvent(new KeyboardEvent('keyup', ko));
+      }
+      if (el.value === text) { el.dispatchEvent(new Event('change', { bubbles: true })); return; }
+      if (el.select) el.select();
+    }
     if (text === '') document.execCommand('delete');
     else document.execCommand('insertText', false, text);
     const now = el.isContentEditable ? el.innerText.replace(/\n$/, '') : el.value;
@@ -2396,6 +2475,7 @@
   // Visible text before the last action and when its reply was made, for a later
   // stand-alone wait (text already there before the action does not count).
   let actText = null, replyText = null;
+  const UNLOADED_LATE = "the page's load event has not fired yet (a file or frame is still on its way): controls that the page starts on load may not answer yet. litectl net shows what is waiting; litectl wait load waits for it";
 
   // Resolve when `t` is visible more often than `base` times (or gone, when `gone`).
   // The count to beat drops whenever the text disappears, so Done -> Loading -> Done
@@ -2859,6 +2939,17 @@
       const inner = tw ? [...el.querySelectorAll('*')].filter((c) => interactive(c) && shown(c) && nameWords(c.innerText || '').join(' ') === tw) : [];
       if (inner.length === 1) { via = n; el = inner[0]; n = refOf(el); }
     }
+    // Site test 48 (nordhealth.design, web components): `fill css:nord-input Ada` was
+    // refused ("a clickable, not a text field") and `click css:nord-toggle` clicked the
+    // component's outer tag, which did not switch it. A custom element that holds
+    // exactly one shown field (for fill) or control (for click) in its open shadow root
+    // stands for it.
+    if (el && (kind === 'fill' || (kind === 'click' && !lite.at && !lite.hover && !lite.dragTo)) && el.shadowRoot && el.tagName.includes('-')) {
+      const want = kind === 'fill' ? 'input:not([type=hidden]):not([type=button]):not([type=submit]), textarea, select'
+        : 'input:not([type=hidden]), button, a[href], select, [role=switch], [role=checkbox], [role=button], [role=radio]';
+      const inner = [...el.shadowRoot.querySelectorAll(want)].filter((c) => !c.disabled && shown(c));
+      if (inner.length === 1) { via = via || n; el = inner[0]; n = refOf(el); }
+    }
     let pt = null;
     if (el && kind === 'click') {
       if (lite.at) {
@@ -3005,6 +3096,13 @@
       // Web test 21: a click on a switch or tick box (or on the one thing that holds one)
       // says which way it now stands; the reply gave only "clicked".
       const tk = tickOf(el), tk0 = tk ? tickOn(tk) : null;
+      // Site test 46 (react-aria.adobe.com): a click on a link that the page's own
+      // router follows replied before the address changed, with no `url:` line. A link
+      // to another page of this site is waited for until the address changes (0.9 s).
+      try {
+        const la = el.closest && el.closest('a[href]');
+        navWant = la && !la.target && la.origin === location.origin && la.href.split('#')[0] !== location.href.split('#')[0] ? { from: location.href, title: document.title, t: performance.now() } : null;
+      } catch (_) { navWant = null; }
       let clicked = clickAt(el, pt.x, pt.y);
       const wasDbl = lite.dbl;
       if (lite.dbl) {
@@ -3259,6 +3357,14 @@
     if (added.length) out.new = cut(added, 15);
     if (removed.length) out.gone = removed.length > 20 ? `${removed.length} refs` : removed;
     if (redrawn) out.redrawn = `${redrawn} controls were drawn again with new refs (same names): act by name, or snapshot`;
+    // Site test 44 (patternfly.org): a click made while the page was still putting itself
+    // together was reported as done, and the page then drew every control again and the
+    // click was lost. When the control acted on was itself replaced among many, say so.
+    if (redrawn >= 20 && b.target) {
+      const tn = parseInt(String(b.target).replace(/\D/g, ''), 10);
+      const te = tn ? byRef(tn) : null;
+      if (!te || !te.isConnected) out.redrawn = `the page drew itself again right after this action (${redrawn} controls, the one acted on among them): it was still starting, and the action may have been lost. Check the result; if it is not there, do the action again by name`;
+    }
     // Web test 5: a section opened by this action whose words were already in the page's
     // text (squeezed shut, not removed) shows no new text. For a control that went from
     // collapsed to expanded with no new text, the start of what it opened is given.
@@ -3274,6 +3380,23 @@
         const t = panel && (panel.innerText || '').split('\n').map((x) => clean(x, 160)).filter(Boolean).slice(0, 4);
         if (t && t.length) { out.opened_text = t; break; }
       }
+    }
+    // Site tests 50 to 52: a dialog or popover that opened listed its buttons but not its
+    // title and sentence, when those words stood elsewhere on the page too (in a code
+    // sample), so they were not "new". The words of a dialog that holds a newly listed
+    // control are given whole.
+    if (!out.opened_text) {
+      try {
+        for (const [ref] of a.lines) {
+          if (b.lines.has(ref)) continue;
+          const e = byRef(ref);
+          const dlg = e && e.closest && e.closest('[role=dialog],[role=alertdialog],dialog[open],[aria-modal=true]');
+          if (!dlg || !shown(dlg)) continue;
+          const t = (dlg.innerText || '').split('\n').map((x) => clean(x, 160)).filter(Boolean);
+          if (t.length && t.length <= 40 && t.some((x) => !tplus.includes(x))) out.opened_text = t.slice(0, 8);
+          break;
+        }
+      } catch (_) { /* no dialog text */ }
     }
     if (tplus.length) out.text_new = cut(tplus, 8);
     if (tminus.length) out.text_gone = cut(tminus, 5);
@@ -3354,8 +3477,25 @@
     const isField = !!(actedEl && (isText(actedEl) || /^(TEXTAREA|SELECT)$/.test(actedEl.tagName) || actedEl.isContentEditable));
     if (out.nothing && wasClick && isField && out.nothing === 'no visible change') out.nothing = 'no visible change (the field was clicked and has the focus: litectl fill or litectl press to type)';
     else if (out.nothing && wasClick && !fast && out.nothing === 'no visible change' && a.focus === b.focus) out.nothing += "; if a person's click would do something here, either the result comes late (litectl wait TEXT, or read in a moment) or the page takes only real (trusted) clicks, which lite cannot make";
+    // Site test 46: a tooltip that its page shows 1.5 s after the pointer arrives (2.2 s
+    // measured here) was "no visible change", and a runner took the hover for dead.
+    if (out.nothing === 'no visible change' && b.kind === 'hover') out.nothing = 'no visible change yet. Many pages show a tooltip only 1 to 2 s after the pointer arrives: litectl hover TARGET --wait TEXT --timeout 4 waits for it (the pointer stays there meanwhile)';
+    if (out.nothing && document.readyState !== 'complete') out.unloaded = UNLOADED_LATE;
     return out;
   };
+
+  // Site test 45 (w3.org examples): a frame from another site hung for 16 s; the page
+  // starts its controls on its load event, so every click did nothing, while `open` said
+  // `loaded: yes`. A snapshot or look of a page whose load event has not fired says so.
+  const UNLOADED = "the page's load event has not fired yet (a file or frame is still on its way): controls that the page starts on load may not answer yet. litectl net shows what is waiting; litectl wait load waits for it";
+  for (const k of ['snap', 'look']) {
+    const f = lite[k];
+    lite[k] = (...a) => {
+      const r = f(...a);
+      if (r && typeof r === 'object' && r.ok !== false && document.readyState !== 'complete') r.unloaded = UNLOADED;
+      return r;
+    };
+  }
 
   // net: resource timing entries the page has recorded (newest last). Status codes
   // only where WebKit fills responseStatus.

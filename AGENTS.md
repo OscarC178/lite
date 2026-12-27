@@ -62,6 +62,7 @@ are not searched). Frame text is between `(frame SITE/PATH)` and `(frame end)`.
 ```
 litectl click 7 --wait "Order placed"  # reply when it shows (5 s; --timeout S, 30 max)
 litectl wait "Done" --timeout 15       # --now: text already there; --gone
+litectl wait load --timeout 30         # the page's load event (after `loaded: partly`)
 ```
 Only visible text new since the action counts. Without `--wait` an action replies once
 the page is quiet. Text a page adds later may be missing from `look`: `wait TEXT`.
