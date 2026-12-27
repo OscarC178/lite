@@ -124,7 +124,7 @@
       if (performance.now() - lastMut < 1000 && document.querySelector('[class*="-enter-from"], [class*="-leave-from"], [data-starting-style]')) return true;
       if (!document.getAnimations) return false;
       let k = 0;
-      for (const a of document.getAnimations()) {
+      for (const a of allAnims()) {
         if (++k > 60) break;
         if ((a.playState !== 'running' && !a.pending) || !a.effect || !a.effect.getComputedTiming) continue;
         const t = a.effect.getComputedTiming();
@@ -172,6 +172,34 @@
   // page did not react: the page was still fetching its own script files when the 2 s
   // limit for a page that keeps loading ran out. ps: script files of the page's own site
   // that the document names and that have not arrived yet (counted only while loading).
+  // Site test 112 (designsystem.porsche.com): WebKit's document.getAnimations() leaves
+  // shadow trees out, so a modal that fades in inside a web component was not waited
+  // for ("no visible change", then its buttons "not shown"). The open shadow roots of
+  // the page (two levels of nesting, looked up once a second at most, not on pages of
+  // more than 20,000 elements) are asked as well.
+  let shRoots = [], shAt = -1e9;
+  const allAnims = () => {
+    let list = document.getAnimations();
+    const now = performance.now();
+    if (now - shAt > 1000) {
+      shAt = now; shRoots = [];
+      const lookIn = (root, depth) => {
+        const all = root.querySelectorAll('*');
+        if (all.length > 20000) return;
+        for (let i = 0; i < all.length && shRoots.length < 500; i++) {
+          const r = all[i].shadowRoot;
+          if (!r || typeof r.getAnimations !== 'function') continue;
+          shRoots.push(r);
+          if (depth > 0) lookIn(r, depth - 1);
+        }
+      };
+      try { lookIn(document, 2); } catch (_) {}
+    }
+    for (const r of shRoots) {
+      try { if (r.host && r.host.isConnected) { const m = r.getAnimations(); if (m.length) list = list.concat(m); } } catch (_) {}
+    }
+    return list;
+  };
   const pendingScripts = () => {
     if (document.readyState === 'complete') return 0;
     try {
@@ -314,7 +342,7 @@
       // action started is still under way the reply waits, 700 ms at most.
       let moving = false;
       if (now - t0 < 700) {
-        try { moving = document.getAnimations().some((a) => a instanceof CSSTransition && (a.playState === 'running' || a.playState === 'pending')); } catch (e) { moving = false; }
+        try { moving = allAnims().some((a) => a instanceof CSSTransition && (a.playState === 'running' || a.playState === 'pending')); } catch (e) { moving = false; }
       }
       if ((pt <= 0 && pendN <= 0 && still >= q && !moving && !dlgClosing()) || now - t0 >= ms) return done(lite.idle());
       setTimeout(look, pt <= 0 && pendN <= 0 ? Math.max(1, q - still) : 4);

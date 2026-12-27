@@ -280,12 +280,14 @@
     if (typeof document.getAnimations !== 'function' || 'CSSEND' === 'off') return;
     const roots = [], held = new Map();
     const waapi = new WeakMap();
+    const known = new WeakSet();
+    let lastScan = 0;
     try {
       const AS = Element.prototype.attachShadow;
       if (typeof WeakRef === 'function' && typeof AS === 'function') {
         Element.prototype.attachShadow = function (init) {
           const r = AS.call(this, init);
-          try { if (roots.length < 3000 && typeof r.getAnimations === 'function') roots.push(new WeakRef(r)); } catch (_) {}
+          try { if (!known.has(r)) { known.add(r); if (roots.length < 3000 && typeof r.getAnimations === 'function') roots.push(new WeakRef(r)); } } catch (_) {}
           return r;
         };
       }
@@ -294,6 +296,28 @@
       if (document.visibilityState === 'visible') return;
       let list;
       try { list = document.getAnimations(); } catch (_) { return; }
+      // Site test 112 (designsystem.porsche.com): shadow roots that came with the HTML
+      // (declarative ones) are made by no script, so they were never asked: an opened
+      // modal's panel stayed at opacity 0 and its text read as hidden. Once a second
+      // the page is looked through for roots not yet known (two levels of nesting a
+      // pass; not on pages of more than 20,000 elements).
+      try {
+        const nowS = performance.now();
+        if (typeof WeakRef === 'function' && nowS - lastScan > 1000 && roots.length < 3000) {
+          lastScan = nowS;
+          const look = (root, depth) => {
+            const all = root.querySelectorAll('*');
+            if (all.length > 20000) return;
+            for (let i = 0; i < all.length; i++) {
+              const r = all[i].shadowRoot;
+              if (!r) continue;
+              if (!known.has(r)) { known.add(r); if (roots.length < 3000 && typeof r.getAnimations === 'function') roots.push(new WeakRef(r)); }
+              if (depth > 0) look(r, depth - 1);
+            }
+          };
+          look(document, 2);
+        }
+      } catch (_) {}
       // Site test 66 (tdesign): the page's content sits in a web component whose shadow
       // tree fades in by a transition on opacity and visibility; WebKit's list above
       // leaves shadow trees out, the transition never ran, and the whole page stayed
@@ -694,10 +718,37 @@
     };
   }
   // Framework schedulers post to a MessageChannel; keep the next task armed too.
+  const carry = [];
   if (MP) {
     W.MessagePort.prototype.postMessage = function (...a) {
-      if (armed) { const d = depth, g = gen; ev('t+'); ST.call(W, () => evEnd('t-', g), 0); ST.call(W, () => armTask(d), 0); }
+      if (armed) { const d = depth, g = gen; ev('t+'); ST.call(W, () => evEnd('t-', g), 0); ST.call(W, () => armTask(d), 0); const nowC = performance.now(); while (carry.length && nowC - carry[0][1] >= 200) carry.shift(); if (carry.length < 20) carry.push([d, nowC]); }
       return MP.apply(this, a);
     };
+    // Site test 112 (designsystem.porsche.com): the timer above often comes after the
+    // message itself, so what the message's handler started (React's render, then a
+    // web component's frame that opens a modal) was not followed: the click's reply
+    // came 40 ms in with "no visible change" and the modal opened 25 ms later. A
+    // port's handler is now armed on entry when a followed task posted to a port
+    // within the last 200 ms.
+    const carried = function (h) {
+      return function () {
+        const nowC = performance.now();
+        while (carry.length && nowC - carry[0][1] >= 200) carry.shift();
+        const c = carry.shift();
+        if (c) armTask(c[0]);
+        return h.apply(this, arguments);
+      };
+    };
+    try {
+      const od = Object.getOwnPropertyDescriptor(W.MessagePort.prototype, 'onmessage');
+      if (od && od.set && od.get) {
+        const raw = new WeakMap();
+        Object.defineProperty(W.MessagePort.prototype, 'onmessage', {
+          configurable: true, enumerable: od.enumerable,
+          get() { const v = od.get.call(this); return (v && raw.get(v)) || v; },
+          set(h) { if (typeof h !== 'function') return od.set.call(this, h); const w = carried(h); raw.set(w, h); return od.set.call(this, w); },
+        });
+      }
+    } catch (_) {}
   }
 })();

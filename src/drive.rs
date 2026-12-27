@@ -553,7 +553,12 @@ impl App {
                 // (see-through until its next frame): the reply said "no visible change".
                 // Its frame is waited for, 900 ms at most.
                 let starting = r.as_ref().ok().map(|x| x["start"] == true).unwrap_or(false) && e < Duration::from_millis(1600);
-                if (settled || animated) && !starting {
+                // Site test 112 (designsystem.porsche.com): a modal inside a web component was
+                // still see-through (its fade not yet finished for it) when the reply went:
+                // its buttons were then "not shown". While something short is fading in or
+                // out (agent.js movingNow, shadow trees included) the reply waits, 900 ms at most.
+                let moving = r.as_ref().ok().map(|x| x["moving"] == true).unwrap_or(false) && e < Duration::from_millis(900);
+                if (settled || animated) && !starting && !moving {
                     fin = Some(false);
                 }
             } else {
