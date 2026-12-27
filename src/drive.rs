@@ -389,6 +389,11 @@ impl App {
             }
             // Speed round: a web page with no text and no controls yet (IMDb and Stack
             // Overflow start that way) gets up to 2.5 s to show something.
+            // Site test 96: a script file of the page's own site has just arrived on a
+            // young page (agent.js jsDue): the page is still starting. Up to 4 s.
+            if t0.elapsed() < Duration::from_millis(4000) && r.as_ref().ok().map(|x| x["js"] == true).unwrap_or(false) {
+                return again();
+            }
             // Site test 93: 4 s (a page that hides itself till it is drawn took 2.6 s once).
             if quiet_want == quiet_ms() && t0.elapsed() < Duration::from_millis(4000)
                 && r.as_ref().ok().map(|x| x["blank"] == true).unwrap_or(false) {

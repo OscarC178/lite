@@ -252,7 +252,23 @@
       return false;
     } catch (_) { return false; }
   };
-  lite.idle = () => ({ ps: pendingScripts(), start: popupDue() || dlgClosing() || (performance.now() - lastMut < 1000 && !!document.querySelector('[data-starting-style]')) || !!(navWant && performance.now() - navWant.t < 900 && (navWant.from === location.href
+  // Site test 96 (clarity.design): an app that fetches its page's code in pieces after
+  // the load event (import() of chunk files) was read 0.3 s before the last piece came:
+  // the header alone, "whole page". Those fetches are not seen as requests. A page under
+  // 8 s old on which a script file of its own site arrived in the last 450 ms is still
+  // starting (the script has yet to run, and often asks for the next one).
+  let lastJs = -1e9;
+  try {
+    new PerformanceObserver((list) => {
+      for (const e of list.getEntries()) {
+        if (e.initiatorType !== 'script' && !/\.m?js(\?|$)/.test(e.name)) continue;
+        if (!e.name.startsWith(location.origin + '/')) continue;
+        if (e.responseEnd > lastJs) lastJs = e.responseEnd;
+      }
+    }).observe({ type: 'resource', buffered: true });
+  } catch (_) {}
+  const jsDue = () => { const t = performance.now(); return t < 8000 && t - lastJs < 450; };
+  lite.idle = () => ({ ps: pendingScripts(), js: jsDue(), start: popupDue() || dlgClosing() || (performance.now() - lastMut < 1000 && !!document.querySelector('[data-starting-style]')) || !!(navWant && performance.now() - navWant.t < 900 && (navWant.from === location.href
       // Site test 49 (mantine.dev): the address had changed and the old page's heading was
       // still there. The new page's title is waited for too (within the same 0.9 s).
       || (navWant.title === document.title && performance.now() - navWant.t < 900))), doc: lite.doc, href: location.href.split('#')[0], ms: Math.round(performance.now() - lastMut), ready: document.readyState, fade: fadeNow(), moving: movingNow(),
