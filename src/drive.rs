@@ -170,6 +170,9 @@ fn flag_num(args: &[String], f: &str) -> Option<u64> {
     args.iter().position(|a| a == f).and_then(|i| args.get(i + 1)).and_then(|v| v.parse().ok())
 }
 
+/// First line of `net`, `console` and `scripts` on a crashed tab.
+const RECORDS: &str = "tab crashed; records up to the crash";
+
 impl App {
     /// Run `body` (an async function body) in lite's world and hand back its result as JSON.
     pub fn js(&self, v: &WebView, body: String, cb: impl FnOnce(Result<Value, String>) + 'static) {
@@ -1196,6 +1199,9 @@ impl App {
             let (lines, earlier) = lines;
             let mut o = json!({"ok":true,"tab":id,"untrusted":true,"lines":lines,
                 "note": if self.debug {"page errors and console.* calls"} else {"page errors only; console.log needs lite --debug"}});
+            if self.with(id, |t| t.state == State::Crashed).unwrap_or(false) {
+                o["records"] = RECORDS.into();
+            }
             if earlier > 0 {
                 o["earlier"] = format!("{earlier} line(s) from earlier pages in this tab left out (console --all)").into();
             }
@@ -1203,6 +1209,23 @@ impl App {
         }
 
         let (view, state, doc) = self.with(id, |t| (t.view.clone(), t.state, t.snap_doc.clone())).unwrap_or((None, State::Asleep, None));
+        // Build 15: what was recorded up to the crash.
+        if state == State::Crashed && crate::tabs::records(&r.cmd) {
+            let url = self.with(id, |t| t.committed_uri.clone()).unwrap_or_default();
+            let done = move |mut o: Value| {
+                o["records"] = RECORDS.into();
+                o["tab"] = id.into();
+                o["url"] = url.into();
+                send(o)
+            };
+            if r.cmd == "scripts" {
+                return done(crate::scripts::recorded(id, &args));
+            }
+            if args.iter().any(|a| a == "--body") {
+                return done(json!({"ok":false,"error":"the replies' text went with the page; the list of requests is kept","next":"litectl net"}));
+            }
+            return crate::netlog::cmd(id, &args, Box::new(done));
+        }
         let Some(view) = view.filter(|_| state == State::Awake) else {
             return send(json!({"ok":false,"error":format!("tab {id} is {}", state.name()),
                 "next": if state == State::Crashed { format!("litectl reload {id}") } else { format!("litectl tab {id}") }}));

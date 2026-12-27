@@ -43,6 +43,9 @@ fn today() -> u64 {
 pub struct Notes {
     file: Option<PathBuf>,
     sites: BTreeMap<String, (String, String, u64)>,
+    /// Sites whose page ran out of memory with tracker blocking on: site -> day number.
+    /// An agent's tab opens them with blocking off (30 days). Never changes the block list.
+    unblocked: BTreeMap<String, u64>,
 }
 
 impl Notes {
@@ -56,7 +59,30 @@ impl Notes {
                 sites.insert(k.clone(), (s("step"), s("why"), x["day"].as_u64().unwrap_or(0)));
             }
         }
-        Notes { file, sites }
+        let unblocked = v["blocking_off"].as_object().into_iter().flatten().filter_map(|(k, d)| Some((k.clone(), d.as_u64()?))).collect();
+        Notes { file, sites, unblocked }
+    }
+
+    /// Does a note of the last 30 days say this site runs out of memory with trackers blocked?
+    pub fn unblocked(&self, site: &str) -> bool {
+        self.unblocked.get(site).map(|d| today().saturating_sub(*d) <= 30).unwrap_or(false)
+    }
+
+    /// Make that note, or (`on` false: it ran out of memory without blocking too) drop it.
+    pub fn set_unblocked(&mut self, site: &str, on: bool) {
+        if self.file.is_none() || site.is_empty() {
+            return;
+        }
+        if on {
+            self.unblocked.insert(site.to_string(), today());
+            while self.unblocked.len() > 500 {
+                let Some(k) = self.unblocked.iter().min_by_key(|(_, d)| **d).map(|(k, _)| k.clone()) else { break };
+                self.unblocked.remove(&k);
+            }
+        } else if self.unblocked.remove(site).is_none() {
+            return;
+        }
+        self.save();
     }
 
     /// Why this site needs the full load, if a note of the last 30 days says so.
@@ -78,9 +104,13 @@ impl Notes {
             let Some(k) = self.sites.iter().min_by_key(|(_, v)| v.2).map(|(k, _)| k.clone()) else { break };
             self.sites.remove(&k);
         }
+        self.save();
+    }
+
+    fn save(&self) {
         let o: serde_json::Map<String, Value> = self.sites.iter().map(|(k, (s, w, d))| (k.clone(), json!({"step": s, "why": w, "day": d}))).collect();
         if let Some(f) = &self.file {
-            let _ = crate::modes::write_private(f, &json!({"version": 1, "about": "advice for agents' tabs: which way of loading worked last on each site; safe to delete", "sites": o}).to_string());
+            let _ = crate::modes::write_private(f, &json!({"version": 1, "about": "advice for agents' tabs: which way of loading worked last on each site; safe to delete", "sites": o, "blocking_off": self.unblocked}).to_string());
         }
     }
 }

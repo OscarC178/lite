@@ -17,7 +17,7 @@
 use crate::cgroup::Cg;
 use crate::control::{Inbox, Msg, Request};
 use crate::mem;
-use crate::modes::{Mode, Modes};
+use crate::modes::{Block, Mode, Modes};
 use gtk4::prelude::*;
 use gtk4::{gio, glib};
 use std::cell::{Cell, RefCell};
@@ -49,6 +49,13 @@ const FRAME_WATCH_JS: &str = r#"(() => { if (window.__liteFrameWatch) return; wi
       e: e.type, i: e.inputType || '', top: window === window.top, o: String(location.origin) })); } catch (_) {} };
   document.addEventListener('input', on, true);
   document.addEventListener('beforeinput', on, true);
+})();"#;
+/// Build 15: a script, picture or style sheet that did not load, told from any frame (at most
+/// 60 a frame), so that `net` can name what the tracker filter refused. In lite's own world.
+const LOST_JS: &str = r#"(() => { if (window.__liteLost) return; window.__liteLost = 1;
+  addEventListener('error', (e) => { const t = e.target; if (!t || t === window || !t.localName || window.__liteLost > 60) return;
+    const u = t.src || t.href; if (typeof u !== 'string' || !/^https?:/.test(u)) return; window.__liteLost++;
+    try { webkit.messageHandlers.lite.postMessage(JSON.stringify({ t: 'lost', k: t.localName, u: u.slice(0, 300) })); } catch (_) {} }, true);
 })();"#;
 /// A pressed link or a sent form that opens a window which may know its opener: a window with a
 /// name, or `rel=opener`. (`target=_blank` alone means no opener: the HTML standard.) WebKit's
@@ -82,16 +89,11 @@ pub(crate) fn env_u64(k: &str, d: u64) -> u64 {
 
 /// On/off setting from the environment: "off"/"0"/"no" turn it off, "on"/"1"/"yes" on,
 /// anything else (or unset) gives the default. Read once per call site.
-/// Known tracker and advert hosts are blocked in every tab, a person's and an agent's
-/// (LITE_TRACKERS=off: only frames from them are).
-pub fn trackers_on() -> bool {
-    static F: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *F.get_or_init(|| setting("LITE_TRACKERS", true))
-}
-
-/// Is a tracker filter (full, or frames only) wanted at all?
-fn tracker_filter_wanted() -> bool {
-    true
+/// LITE_TRACKERS=on|off: tracker blocking for every tab, whatever the menu says. Not set:
+/// on in agents' tabs, and in a person's own only when they ticked "Block trackers".
+fn trackers_forced() -> Option<bool> {
+    static F: std::sync::OnceLock<Option<bool>> = std::sync::OnceLock::new();
+    *F.get_or_init(|| (setting("LITE_TRACKERS", true) == setting("LITE_TRACKERS", false)).then(|| setting("LITE_TRACKERS", true)))
 }
 
 fn file_allowed() -> bool {
@@ -449,6 +451,15 @@ pub struct Tab {
     /// prod4 (fault 1e): the tab's web process ended on its own; the next action reply
     /// says so once (`note: tab N crashed ...`).
     pub crash_note: Option<String>,
+    /// Build 15: tracker blocking is off in this tab while it is on this site.
+    pub unblocked: Option<String>,
+    /// Build 15: when this tab was last loaded again by itself after running out of
+    /// memory, and at which address.
+    pub mem_reload: Option<(Instant, String)>,
+    /// Build 15: that reload is about to start.
+    pub reloading: bool,
+    /// Build 15: why the tab stays crashed, for `tabs`.
+    pub crash_why: Option<String>,
     /// prod4 (fault 2): when lite last restarted this tab's stuck page (`stall_recover`).
     pub recovered_at: Option<Instant>,
     /// prod4 (fault 2): the watchdog's question to this view still unanswered, since when.
@@ -750,6 +761,8 @@ pub struct App {
     filter_store: UserContentFilterStore,
     /// Round 7 (LITE_TRACKERS=on): the tracker filter for every mode, once built.
     trackers: RefCell<Option<(String, UserContentFilter)>>,
+    /// The same list for frames only (`Block::Frames`).
+    tracker_frames: RefCell<Option<(String, UserContentFilter)>>,
     trackers_building: Cell<bool>,
     trackers_failed: Cell<bool>,
     /// Page JavaScript allowed at all (LITE_JS=off turns it off everywhere, tests).
@@ -922,6 +935,7 @@ impl App {
             light_waiters: RefCell::new(vec![]),
             filter_store: UserContentFilterStore::new(&store_dir.to_string_lossy()),
             trackers: RefCell::new(None),
+            tracker_frames: RefCell::new(None),
             trackers_building: Cell::new(false),
             trackers_failed: Cell::new(false),
             js_on,
@@ -998,6 +1012,12 @@ impl App {
     /// prod8 (tester 5 item 7): the error for a command whose tab lost its page while
     /// it ran, with the cause (was "tab went away").
     pub fn gone(&self, id: u32) -> serde_json::Value {
+        // Build 15: it ran out of memory under this command: this reply says what lite did.
+        if let Some(n) = self.with(id, |t| if t.mem_reload.is_some() { t.crash_note.take() } else { None }).flatten() {
+            let on = self.with(id, |t| t.reloading || t.state == State::Awake).unwrap_or(false);
+            let next = if on { "litectl read # the page as loaded again".to_string() } else { format!("litectl reload {id}") };
+            return serde_json::json!({"ok":false,"error":format!("this command was cut short: {n}"),"tab":id,"next":next});
+        }
         let (e, next) = match self.with(id, |t| t.state) {
             None => (format!("tab {id} was closed while this command ran (by another command, a tab limit or a person); nothing more was done"), "litectl tabs".to_string()),
             Some(State::Crashed) => (format!("tab {id} crashed while this command ran; nothing more was done"), format!("litectl reload {id}")),
@@ -1129,6 +1149,10 @@ impl App {
             unwanted: false,
             switch_woken: false,
             crash_note: None,
+            unblocked: None,
+            mem_reload: None,
+            reloading: false,
+            crash_why: None,
             recovered_at: None,
             ping_since: None,
             go_wait: None,
@@ -2161,6 +2185,7 @@ impl App {
                 &[],
             ));
         }
+        ucm.add_script(&UserScript::for_world(LOST_JS, UserContentInjectedFrames::AllFrames, UserScriptInjectionTime::Start, WORLD, &[], &[]));
         #[cfg(target_os = "linux")]
         if popup_opener() && !self.with(id, |t| t.owner.is_some()).unwrap_or(true) {
             ucm.add_script(&UserScript::for_world(OPENER_JS, UserContentInjectedFrames::AllFrames, UserScriptInjectionTime::Start, WORLD, &[], &[]));
@@ -2223,6 +2248,14 @@ impl App {
             let m: serde_json::Value = serde_json::from_str(&s).unwrap_or_default();
             if m["t"] == "opener" {
                 a.with(id, |t| t.opener_asked = Some(Instant::now()));
+                return;
+            }
+            if m["t"] == "lost" {
+                let u = m["u"].as_str().unwrap_or("");
+                let top = a.with(id, |t| t.uri.clone()).unwrap_or_default();
+                if crate::modes::tracker_url(u) && site(u) != site(&top) && a.blocking(id, &top) == Block::Full {
+                    crate::netlog::blocked(id, u, match m["k"].as_str() { Some("script") => "script", Some("img") => "img", Some("link") => "css", _ => "req" });
+                }
                 return;
             }
             // prod3 (fault D2): lite's own fill is the agent's edit, kept apart from the
@@ -2327,6 +2360,8 @@ impl App {
             t.nav_open = false;
             t.nav_at = None;
             t.crash_box.set_visible(false);
+            t.reloading = false;
+            t.crash_why = None;
             t.pending = Some(load);
             // Round 3: the new view has its own content manager with no filter in it yet.
             t.filter_id = None;
@@ -2682,20 +2717,20 @@ impl App {
             if prod4("LITE_CRASH_NOTE") {
                 let oom = a.cg.as_ref().map(|cg| crate::cgroup::read(&cg.root.join("memory.events")).lines()
                     .find_map(|l| l.strip_prefix("oom_kill ").and_then(|v| v.trim().parse::<u64>().ok())).unwrap_or(0)).unwrap_or(0);
-                let why = if oom > a.oom_seen.get() {
-                    "out of memory"
-                } else if reason == WebProcessTerminationReason::ExceededMemoryLimit {
-                    "over WebKit's memory limit"
-                } else {
-                    "its web process ended"
-                };
+                let by_kernel = oom > a.oom_seen.get();
+                let own = a.with(id, |t| t.web_pids.clone()).unwrap_or_default();
+                let (peak, stopped) = crate::mem::ended(&own).unwrap_or((0, false));
+                if by_kernel || stopped || reason == WebProcessTerminationReason::ExceededMemoryLimit {
+                    a.oom_seen.set(oom);
+                    return a.out_of_memory(id, v, peak, stopped);
+                }
                 a.oom_seen.set(oom);
                 // prod5 (fault 6, LITE_CRASH_ONCE): once per page.
                 let once = true;
                 a.with(id, |t| {
                     if !(once && t.crash_said) {
                         // prod8: the command to run, whole (`litectl reload N`).
-                        t.crash_note = Some(format!("tab {id} crashed ({why}); litectl reload {id}"));
+                        t.crash_note = Some(format!("tab {id} crashed (its web process ended); litectl reload {id}"));
                         t.crash_said = true;
                     }
                 });
@@ -2712,7 +2747,7 @@ impl App {
                 t.group = None;
                 t.state = State::Crashed;
                 t.counts[2] += 1;
-                t.crash_box.set_visible(true);
+                crate::ui::crash_show(&t.crash_box, "This page crashed.", false);
             });
             a.refresh_label(id);
         }) });
@@ -2836,7 +2871,9 @@ impl App {
                             a.apply_mode(id, &u);
                         }
                         // fix3: a frame lite's filter will refuse shows in `net` as blocked.
-                        crate::netlog::nav_asked(id, wv, &u);
+                        if a.blocking(id, &a.with(id, |t| t.uri.clone()).unwrap_or_default()) != Block::Nothing {
+                            crate::netlog::nav_asked(id, wv, &u);
+                        }
                     }
                 }
                 if let (Some(a), Some(nd)) = (me.upgrade(), d.downcast_ref::<webkit6::NavigationPolicyDecision>()) {
@@ -4817,6 +4854,44 @@ impl App {
                 })
                 .ok();
         }
+        // Build 15: watch each page process, for the peak in a crash message and for the
+        // runaway guard (LITE_RUNAWAY_GUARD). A page can go from 500 MB to a 2 GB cap in one
+        // second, so the unit's figure is read four times a second and, from 40% of the cap
+        // on, the page processes twenty times a second (else once a second). The guard ends
+        // the process from here: the main thread may be busy, and WebKit itself then tells
+        // the right tab, as it does when the kernel ends it (see `out_of_memory`).
+        if let Some(cg) = self.cg.clone() {
+            let guard = setting("LITE_RUNAWAY_GUARD", true);
+            let inbox = inbox.clone();
+            std::thread::Builder::new().name("lite-runaway".into()).spawn(move || {
+                let mut n = 0u32;
+                let mut pids: Vec<(i32, u64)> = vec![];
+                loop {
+                    let cap = crate::cgroup::read(&cg.root.join("memory.max")).parse::<u64>().unwrap_or(0) / 1_048_576;
+                    let near = cap > 0 && Cg::mem_current(&cg.root) / 1_048_576 * 100 >= cap * 40;
+                    std::thread::sleep(Duration::from_millis(if near { 50 } else { 250 }));
+                    n = n.wrapping_add(1);
+                    if !near && n % 4 != 0 {
+                        continue;
+                    }
+                    // Finding them reads every process of the unit: four times a second at most.
+                    if !near || n % 5 == 0 || pids.is_empty() {
+                        pids = web_pids(&cg).into_iter().map(|p| (p, age_ms(p))).collect();
+                    }
+                    let up = crate::mem::watch(&pids, crate::mem::runaway_rise(cap));
+                    let Some(&(pid, mb)) = up.iter().max_by_key(|x| x.1).filter(|_| guard && cap > 0) else { continue };
+                    let st = Cg::mem_stat(&cg.root, &["file", "shmem"]);
+                    let hard = (Cg::mem_current(&cg.root).saturating_sub(st[0].1) + st[1].1) / 1_048_576;
+                    if hard * 100 < cap * 80 || !is_web(pid) {
+                        continue;
+                    }
+                    crate::mem::mark_stopped(pid);
+                    // SAFETY: a signal to a page process of lite's own, checked just above.
+                    unsafe { libc::kill(pid, libc::SIGKILL) };
+                    inbox.send(Msg::Note(format!("runaway guard: page process {pid} grew by {mb} MB within 3 s and lite was at {hard} of {cap} MB; stopped")));
+                }
+            }).ok();
+        }
         let cg = self.cg.clone();
         let me_pid = std::process::id() as i32;
         let full = self.set.mem_full;
@@ -4978,6 +5053,101 @@ impl App {
         self.refresh_label(id);
     }
 
+    /// How much of the tracker list is refused in tab `id` at `uri`.
+    pub fn blocking(&self, id: u32, uri: &str) -> Block {
+        let s = site(uri);
+        let (agent, off) = self.with(id, |t| (t.owner.is_some(), t.unblocked.as_deref() == Some(s.as_str()))).unwrap_or((false, false));
+        if off || (agent && self.site_notes.borrow().unblocked(&s)) {
+            Block::Nothing
+        } else if trackers_forced().unwrap_or(agent || self.modes.borrow().block) {
+            Block::Full
+        } else {
+            Block::Frames
+        }
+    }
+
+    /// "Block trackers" in the window's Full / Light menu. Open pages follow from their next
+    /// request on; nothing is loaded again.
+    pub fn toggle_block(&self) {
+        let on = !self.modes.borrow().block;
+        if let Err(e) = self.modes.borrow_mut().set_block(on) {
+            self.note(format!("could not save the choice to block trackers: {e}"));
+        }
+        self.note(format!("trackers in a person's own tabs: {}", if on { "blocked" } else { "not blocked" }));
+        self.filters_again();
+    }
+
+    /// Build 15: the page of tab `id` ran out of memory (the kernel, WebKit or lite's guard
+    /// ended its process). It is loaded again by itself once: not again for the same address,
+    /// and not twice in 60 s. In an agent's tab with trackers blocked that one time is without
+    /// blocking (some pages take memory without end when a request is refused), and the site
+    /// is noted. Otherwise the tab stays crashed and says why.
+    fn out_of_memory(&self, id: u32, v: &WebView, peak: u64, stopped: bool) {
+        if self.set.kill_leftovers && self.set.leftover_check {
+            self.clear_leftovers(id, "crash");
+        }
+        let uri = self.with(id, |t| if t.committed_uri.is_empty() { t.uri.clone() } else { t.committed_uri.clone() }).unwrap_or_default();
+        let st = site(&uri);
+        let blocking = self.blocking(id, &uri);
+        let hosts = crate::netlog::blocked_hosts(id);
+        let shown = self.current.get() == Some(id);
+        let (agent, again, twice) = self.with(id, |t| {
+            let free = t.mem_reload.as_ref().map(|(at, u)| at.elapsed() > Duration::from_secs(60) && !same_addr(u, &uri)).unwrap_or(true);
+            // A sent form is never sent again by itself; a person's hidden tab waits for them.
+            (t.owner.is_some(), free && !t.post && t.signin.is_none() && (shown || t.owner.is_some()), !free)
+        }).unwrap_or((false, false, false));
+        let heal = again && agent && blocking == Block::Full;
+        let mb = if peak > 0 { format!(", peak {peak} MB") } else { String::new() };
+        let what = format!("out of memory{}{mb}{}", if twice { " again" } else { "" }, if stopped { ", stopped by lite" } else { "" });
+        self.note(format!("tab {id}: {what}; trackers blocked: {blocking:?}; refused hosts: {}", if hosts.is_empty() { "none seen".into() } else { hosts.join(", ") }));
+        if heal {
+            self.site_notes.borrow_mut().set_unblocked(&st, true);
+        } else if agent && twice && blocking == Block::Nothing {
+            // Blocking was not the cause.
+            self.site_notes.borrow_mut().set_unblocked(&st, false);
+        }
+        let s = v.session_state();
+        let why = format!("{what}; not loaded again by itself; litectl reload {id}");
+        self.with(id, |t| {
+            t.session = s;
+            t.group = None;
+            t.state = State::Crashed;
+            t.counts[2] += 1;
+            t.crash_said = true;
+            if again {
+                t.mem_reload = Some((Instant::now(), uri.clone()));
+                t.reloading = true;
+                if heal {
+                    t.unblocked = Some(st.clone());
+                }
+                t.crash_note = Some(format!("tab {id} crashed ({what}); lite loaded it again, {}", if heal { "this time with tracker blocking off for this site" } else { "once" }));
+            } else {
+                t.crash_note = Some(format!("tab {id} crashed ({what}); not loaded again by itself; litectl reload {id}"));
+                t.crash_why = Some(why);
+                let text = format!("This page used too much memory and was stopped{}.\n{}Lite will not load it again by itself.",
+                    if twice { ", twice" } else { "" }, if peak > 0 { format!("It reached {peak} MB. ") } else { String::new() });
+                crate::ui::crash_show(&t.crash_box, &text, blocking == Block::Full);
+            }
+        });
+        self.refresh_label(id);
+        if again {
+            let me = self.me.clone();
+            glib::timeout_add_local_once(Duration::from_millis(150), crate::control::g0("tabs.rs out_of_memory", move || {
+                let Some(a) = me.upgrade() else { return };
+                if a.with(id, |t| t.state == State::Crashed && t.reloading).unwrap_or(false) {
+                    a.with(id, |t| t.state = State::Asleep);
+                    a.spawn_load(id, None);
+                }
+            }));
+        }
+    }
+
+    /// "Reload without tracker blocking" on a crashed tab.
+    pub fn reload_unblocked(&self, id: u32) {
+        self.with(id, |t| t.unblocked = Some(site(if t.committed_uri.is_empty() { &t.uri } else { &t.committed_uri })));
+        self.reload(id);
+    }
+
     /// Reload button on a crashed tab, and toolbar reload on any tab.
     pub fn reload(&self, id: u32) {
         self.with(id, |t| {
@@ -5047,6 +5217,7 @@ impl App {
             "cg_mb": cg_dir.as_ref().filter(|d| d.exists()).map(|d| Cg::mem_current(d) / 1_048_576),
             "sw": t.last_switch.as_ref().map(|(f, ms)| format!("{f} {ms}ms")),
             "res": format!("{} started, {} finished", t.res[0], t.res[1]),
+            "why": t.crash_why,
         })
     }
 
@@ -5060,6 +5231,9 @@ impl App {
             "site": host.chars().take(30).collect::<String>()});
         if self.current.get() == Some(t.id) {
             v["vis"] = true.into();
+        }
+        if let Some(w) = &t.crash_why {
+            v["why"] = w.clone().into();
         }
         v
     }
@@ -5212,8 +5386,10 @@ impl App {
                 // its session to run; it was refused here because a crashed tab is not
                 // awake. Reload starts a crashed or sleeping tab again, so it may run.
                 let reload_any = r.cmd == "reload";
-                let st = if mode_any || reload_any { st.map(|(_, held)| (true, held)) } else { st };
-                let hidden_ok = hidden_ok || mode_any || reload_any;
+                // Build 15: a crashed tab's records are lite's own and need no page.
+                let record = records(&r.cmd) && self.with(n, |t| t.state == State::Crashed).unwrap_or(false);
+                let st = if mode_any || reload_any || record { st.map(|(_, held)| (true, held)) } else { st };
+                let hidden_ok = hidden_ok || mode_any || reload_any || record;
                 let err = match st {
                     None => Some(format!("tab {n}, where this command was working, has been closed; nothing more was done")),
                     Some((_, true)) => Some(format!("tab {n}, where this command was working, was loaded with another address by another litectl; nothing more was done")),
@@ -5625,6 +5801,12 @@ impl App {
                 });
             }
             // Test only: move the window's switch as a person would (dialog included).
+            "ui-mode" if r.session.is_none() && r.args.first().map(|a| a == "trackers").unwrap_or(false) => {
+                self.mode_switch.set_selected(crate::ui::BLOCK_ITEM);
+                reply(serde_json::json!({"ok":true}))
+            }
+            // Tests only: the page of a crashed tab in the window.
+            "ui-crash" => reply(crate::ui::test_crash(self)),
             "ui-mode" => match r.args.first().and_then(|w| Mode::parse(w)) {
                 Some(m) => {
                     self.mode_switch.set_selected(m.index());
@@ -5839,7 +6021,11 @@ impl App {
         let want_filter = if m == Mode::Light { self.light.borrow().as_ref().map(|(i, f)| (i.clone(), f.clone())) } else { None };
         // Round 7: the tracker filter goes in every mode (remove_all_filters below takes
         // it out too, so it is added again each time).
-        let trk = self.trackers.borrow().clone();
+        let trk = match self.blocking(id, uri) {
+            Block::Full => self.trackers.borrow().clone(),
+            Block::Frames => self.tracker_frames.borrow().clone(),
+            Block::Nothing => None,
+        };
         let lean = if self.apply_way(id, uri) { self.lean_filter.borrow().clone() } else { None };
         let listed = self.listed_filter(id);
         let Some((v, had)) = self.with(id, |t| (t.view.clone(), t.filter_id.clone())) else { return };
@@ -5930,11 +6116,17 @@ impl App {
     /// Round 7 (LITE_TRACKERS=on): build the tracker filter once (async); waiting tabs
     /// are placed when it is ready. If it fails, tabs load without it (noted).
     pub fn build_trackers(&self) {
-        if !tracker_filter_wanted() || self.trackers_building.get() || self.trackers.borrow().is_some() || self.trackers_failed.get() {
+        if self.trackers_building.get() || self.trackers.borrow().is_some() || self.trackers_failed.get() {
             return;
         }
         let off: Vec<String> = std::env::var("LITE_TRACKERS_OFF").unwrap_or_default().split(',').map(|s| s.trim().to_lowercase()).collect();
-        let json = Modes::tracker_json(&off, !trackers_on());
+        let json = Modes::tracker_json(&off, true);
+        let fid = Modes::light_id(&json).replace("lite-light-", "lite-trkf-");
+        self.save_filter(fid.clone(), json, move |a, f| {
+            *a.tracker_frames.borrow_mut() = f.map(|f| (fid, f));
+            a.filters_again();
+        });
+        let json = Modes::tracker_json(&off, false);
         let fid = Modes::light_id(&json).replace("lite-light-", "lite-trk-");
         self.trackers_building.set(true);
         let me = self.me.clone();
@@ -6370,6 +6562,11 @@ pub(crate) fn pid_unsettled(p: i32) -> Option<String> {
         return Some(format!("pid {p} runs {threads} threads (still starting)"));
     }
     None
+}
+
+/// Commands that read what lite itself recorded, so they work on a crashed tab too.
+pub fn records(cmd: &str) -> bool {
+    matches!(cmd, "net" | "console" | "scripts")
 }
 
 fn is_web(p: i32) -> bool {

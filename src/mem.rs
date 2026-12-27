@@ -142,3 +142,92 @@ fn linux_used_mb() -> u64 {
     let used_kb = get("MemTotal:").saturating_sub(get("MemAvailable:"));
     (used_kb * 1024 + zram().1) / 1_048_576
 }
+
+/// Build 15: what the watch (tabs.rs `start_mem_thread`) has seen of each page process.
+pub struct Seen {
+    /// (when, resident MB), the last 3 s.
+    last: std::collections::VecDeque<(std::time::Instant, u64)>,
+    peak: u64,
+    at: std::time::Instant,
+    /// The runaway guard ended it.
+    stopped: bool,
+}
+
+static WATCH: std::sync::Mutex<std::collections::BTreeMap<i32, Seen>> = std::sync::Mutex::new(std::collections::BTreeMap::new());
+/// How far back a rise is measured.
+const RISE_SECS: u64 = 3;
+
+/// Resident memory of a process, in MB; 0 once it has ended (cheap: one small file).
+#[cfg(target_os = "linux")]
+fn resident_mb(pid: i32) -> u64 {
+    // SAFETY: sysconf only reads a constant of the system.
+    let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) }.max(1) as u64;
+    fs::read_to_string(format!("/proc/{pid}/statm")).ok().and_then(|s| s.split_whitespace().nth(1)?.parse::<u64>().ok()).unwrap_or(0) * page / 1_048_576
+}
+#[cfg(target_os = "macos")]
+fn resident_mb(_: i32) -> u64 {
+    0
+}
+
+/// The rise a runaway makes within RISE_SECS: 1000 MB, or half the cap where that is less.
+pub fn runaway_rise(cap_mb: u64) -> u64 {
+    1000.min(cap_mb / 2)
+}
+
+/// One reading of the page processes `pids` (with their age in ms). Gives those that rose by
+/// more than `rise` MB within RISE_SECS, and how much.
+pub fn watch(pids: &[(i32, u64)], rise: u64) -> Vec<(i32, u64)> {
+    let now = std::time::Instant::now();
+    let read: Vec<(i32, u64, u64)> = pids.iter().map(|(p, age)| (*p, *age, resident_mb(*p))).collect();
+    let Ok(mut w) = WATCH.lock() else { return vec![] };
+    // Kept 10 s after the last reading, for the crash message.
+    w.retain(|_, s| now.duration_since(s.at).as_secs() < 10);
+    let mut out = vec![];
+    for (p, age, mb) in read {
+        if mb == 0 {
+            continue;
+        }
+        let s = w.entry(p).or_insert_with(|| Seen {
+            // First seen while still young: all it holds is new.
+            last: if age < RISE_SECS * 1000 { [(now, 0)].into() } else { Default::default() },
+            peak: 0, at: now, stopped: false,
+        });
+        s.last.push_back((now, mb));
+        while s.last.front().map(|f| now.duration_since(f.0).as_secs() >= RISE_SECS).unwrap_or(false) {
+            s.last.pop_front();
+        }
+        s.peak = s.peak.max(mb);
+        s.at = now;
+        let up = mb.saturating_sub(s.last.iter().map(|x| x.1).min().unwrap_or(mb));
+        if up > rise && !s.stopped {
+            out.push((p, up));
+        }
+    }
+    out
+}
+
+/// The guard is about to end `pid`.
+pub fn mark_stopped(pid: i32) {
+    if let Some(s) = WATCH.lock().ok().as_mut().and_then(|w| w.get_mut(&pid)) {
+        s.stopped = true;
+    }
+}
+
+/// A tab's page process has ended: (its peak in MB, did the guard end it?). `own`: the
+/// processes the tab is known to use; else the ended one that was largest. Told once.
+pub fn ended(own: &[i32]) -> Option<(u64, bool)> {
+    let mut w = WATCH.lock().ok()?;
+    let gone: Vec<(i32, u64)> = w.iter().filter(|(p, _)| resident_mb(**p) == 0).map(|(p, s)| (*p, s.peak)).collect();
+    let pid = gone.iter().filter(|(p, _)| own.contains(p)).max_by_key(|x| x.1).or_else(|| gone.iter().max_by_key(|x| x.1))?.0;
+    w.remove(&pid).map(|s| (s.peak, s.stopped))
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn rise_for_a_cap() {
+        assert_eq!(super::runaway_rise(2048), 1000);
+        assert_eq!(super::runaway_rise(3000), 1000);
+        assert_eq!(super::runaway_rise(900), 450);
+    }
+}

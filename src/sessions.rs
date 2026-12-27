@@ -419,7 +419,12 @@ impl App {
                 }
                 match state {
                     State::Awake => Some(r),
-                    State::Crashed if cmd != "reload" => {
+                    // Build 15: about to be loaded again by itself: the command waits for it.
+                    State::Crashed if self.with(id, |t| t.reloading).unwrap_or(false) => {
+                        self.after_wake(id, r, Instant::now());
+                        None
+                    }
+                    State::Crashed if cmd != "reload" && !crate::tabs::records(&cmd) => {
                         Self::refuse(&r, format!("tab {id} crashed; nothing was done"), format!("litectl reload {id}"));
                         None
                     }
@@ -451,7 +456,8 @@ impl App {
         let mut r = Some(r);
         glib::timeout_add_local(Duration::from_millis(100), crate::control::gm("sessions.rs:447", move || {
             let Some(a) = me.upgrade() else { return glib::ControlFlow::Break };
-            let ready = a.with(id, |t| t.state == State::Awake && t.connected && t.view.as_ref().map(|v| !v.is_loading()).unwrap_or(false));
+            // (A tab that has crashed for good is told of at once.)
+            let ready = a.with(id, |t| (t.state == State::Crashed && !t.reloading) || t.state == State::Awake && t.connected && t.view.as_ref().map(|v| !v.is_loading()).unwrap_or(false));
             match ready {
                 None => {
                     if let Some(r) = r.take() {

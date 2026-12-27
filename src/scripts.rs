@@ -62,6 +62,18 @@ fn resource(tab: u32, uri: &str) -> Option<WebResource> {
     SEEN.with(|s| s.borrow().get(&tab)?.iter().find(|(u, _)| u == uri).map(|(_, r)| r.clone()))
 }
 
+/// `scripts` on a crashed tab: the files it had loaded. Their text went with the page.
+pub fn recorded(id: u32, args: &[String]) -> Value {
+    if !args.is_empty() {
+        return json!({"ok":false,"error":"the scripts' text went with the page; the list of script files is kept","next":"litectl scripts"});
+    }
+    let list: Vec<Src> = SEEN.with(|s| s.borrow().get(&id).map(|v| v.iter().map(|(u, _)| Src::Ext(u.clone())).collect()).unwrap_or_default());
+    let mut v = listing(id, &list, &[]);
+    v["note"] = "script files only; what was written in the page itself went with it".into();
+    v["next"] = format!("litectl reload {id}").into();
+    v
+}
+
 /// One script of the page, in page order.
 enum Src {
     Inline(String),

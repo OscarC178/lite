@@ -367,7 +367,7 @@ const SAFE: &[&str] = &[
     // document's HTTP status (a number lite read from the response).
     "drawn", "warning", "status", "adjusted",
     // Build 10: lite's own fixed sentences on a page that has not come yet.
-    "stale", "not ready", "same_text", "title_left_out",
+    "stale", "not ready", "same_text", "title_left_out", "records",
 ];
 /// Bookkeeping that an agent does not need. "tab" and "ms" are kept for the tab
 /// commands (open's new tab number, tab's switch time), dropped for page commands.
@@ -544,7 +544,7 @@ fn text_form(cmd: &str, o: serde_json::Map<String, serde_json::Value>) -> String
     fn put(out: &mut String, k: &str, v: &serde_json::Value) {
         match v {
             // The big text fields print as they are, with no key in front.
-            serde_json::Value::String(s) if k == "snap" || k == "text" => {
+            serde_json::Value::String(s) if k == "snap" || k == "text" || k == "records" => {
                 out.push_str(&no_controls(s));
                 out.push('\n');
             }
@@ -570,6 +570,11 @@ fn text_form(cmd: &str, o: serde_json::Map<String, serde_json::Value>) -> String
                             "{} {}{} {} | {}\n",
                             x["id"], x["state"].as_str().unwrap_or(""), vis,
                             { let t = x["title"].as_str().unwrap_or("").replace('\n', " "); let t = t.trim().to_string(); if t.is_empty() { "(titles: litectl tabs --long)".to_string() } else { t } }, x["site"].as_str().unwrap_or(""))));
+                        // Build 15: a tab that stays crashed says why.
+                        if let Some(w) = x["why"].as_str() {
+                            out.truncate(out.trim_end().len());
+                            out.push_str(&format!(" | {}\n", no_controls(w)));
+                        }
                         continue;
                     }
                     out.push_str(&x.as_str().map(no_controls).unwrap_or_else(|| x.to_string()));
@@ -582,13 +587,13 @@ fn text_form(cmd: &str, o: serde_json::Map<String, serde_json::Value>) -> String
     let mut out = String::new();
     // "error" and "next" first, so a refusal is the first thing read; then (round 5)
     // "progress", how much of the page a cut reply covers.
-    for k in ["stale", "not ready", "same_text", "error", "next", "progress", "left_out"] {
+    for k in ["records", "stale", "not ready", "same_text", "error", "next", "progress", "left_out"] {
         if let Some(v) = o.get(k) {
             put(&mut out, k, v);
         }
     }
     for (k, v) in &o {
-        if !skip(cmd, k) && SAFE.contains(&k.as_str()) && !["stale", "not ready", "same_text", "error", "next", "progress", "left_out"].contains(&k.as_str()) {
+        if !skip(cmd, k) && SAFE.contains(&k.as_str()) && !["records", "stale", "not ready", "same_text", "error", "next", "progress", "left_out"].contains(&k.as_str()) {
             put(&mut out, k, v);
         }
     }

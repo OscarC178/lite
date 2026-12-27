@@ -237,6 +237,32 @@ pub fn nav_asked(tab: u32, view: &WebView, url: &str) {
     if top.is_empty() || crate::tabs::site(&top) == crate::tabs::site(url) {
         return;
     }
+    blocked(tab, url, "frame");
+}
+
+/// Hosts of the tracker list this tab's page was refused, as recorded (at most 10).
+pub fn blocked_hosts(tab: u32) -> Vec<String> {
+    let mut v: Vec<String> = vec![];
+    LOG.with(|l| {
+        for r in l.borrow().get(&tab).into_iter().flat_map(|t| t.rows.iter().filter(|r| r.seq > t.page && r.fail.as_deref() == Some("blocked"))) {
+            let h = r.url.split("://").nth(1).unwrap_or("").split(['/', '?', '#']).next().unwrap_or("").to_string();
+            if v.len() < 10 && crate::modes::tracker_url(&r.url) && !v.contains(&h) {
+                v.push(h);
+            }
+        }
+    });
+    v
+}
+
+/// A request the tracker filter refused. WebKit makes no request for it and gives no
+/// signal, so it comes from decide-policy (frames) or from the element's own load error
+/// (scripts, pictures, style sheets in any frame: LOST_JS). A page's fetch, XHR and beacon
+/// leave no trace lite can see. The same address again adds no row.
+pub fn blocked(tab: u32, url: &str, kind: &'static str) {
+    let url: String = url.chars().take(300).collect();
+    if LOG.with(|l| l.borrow().get(&tab).map(|t| t.rows.iter().any(|r| r.seq > t.page && r.url == url && r.fail.as_deref() == Some("blocked"))).unwrap_or(false)) {
+        return;
+    }
     let seq = SEQ.with(|s| {
         s.set(s.get() + 1);
         s.get()
@@ -245,7 +271,7 @@ pub fn nav_asked(tab: u32, view: &WebView, url: &str) {
         let mut l = l.borrow_mut();
         let t = l.entry(tab).or_default();
         t.rows.push_back(Row {
-            seq, at: Instant::now(), url: url.chars().take(300).collect(), method: "GET".into(), kind: "frame", status: 0, mime: String::new(),
+            seq, at: Instant::now(), url, method: "GET".into(), kind, status: 0, mime: String::new(),
             bytes: 0, resp_at: None, ms: Some(0), fail: Some("blocked".into()), res: None, hinted: false,
         });
         while t.rows.len() > keep() {
@@ -265,7 +291,7 @@ fn short(u: &str, n: usize) -> String {
 /// One line of `net`: `#SEQ STATUS KIND METHOD SIZE TIME TYPE URL`.
 fn line(r: &Row) -> String {
     let st = match (&r.fail, r.status) {
-        (Some(f), 0) if f == "blocked" => "blocked (tracker list)".to_string(),
+        (Some(f), 0) if f == "blocked" => if crate::modes::tracker_url(&r.url) { "blocked tracker" } else { "blocked" }.to_string(),
         (Some(f), 0) if f == "cancelled" => "cancelled".to_string(),
         (Some(f), 0) => format!("failed ({f})"),
         (_, 0) => "waiting".to_string(),

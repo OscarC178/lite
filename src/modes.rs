@@ -260,6 +260,21 @@ pub struct Modes {
     /// lone host serving most of a page's outside scripts is no longer learned.
     /// LITE_OWN_RULE=majority brings back the round 3 rule (and old learned entries).
     names_only: bool,
+    /// Block trackers in a person's own tabs too ("Block trackers" in the window's Full /
+    /// Light menu; `<profile>/block-trackers.json`). Off until a person ticks it.
+    pub block: bool,
+    block_file: Option<PathBuf>,
+}
+
+/// How much of the tracker list is refused in a tab.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Block {
+    /// Every request to those hosts.
+    Full,
+    /// Frames from them only (LITE_TRACKERS=off, and a person's tab as it comes).
+    Frames,
+    /// Nothing: loaded again without blocking after the page ran out of memory with it.
+    Nothing,
 }
 
 impl Modes {
@@ -297,7 +312,18 @@ impl Modes {
             }
         }
         let names_only = std::env::var("LITE_OWN_RULE").as_deref() != Ok("majority");
-        Modes { on: true, file, hosts_file, sites, seen, extra, names_only }
+        let block_file = profile.map(|p| p.join("block-trackers.json"));
+        let block = read(&block_file)["on"] == true;
+        Modes { on: true, file, hosts_file, sites, seen, extra, names_only, block, block_file }
+    }
+
+    /// A person ticked or unticked "Block trackers"; kept for the next start.
+    pub fn set_block(&mut self, on: bool) -> std::io::Result<()> {
+        self.block = on;
+        match &self.block_file {
+            Some(f) => write_private(f, &serde_json::json!({"version": 1, "on": on}).to_string()),
+            None => Ok(()),
+        }
     }
 
     /// The mode for a page address. Only web pages have modes; everything else is Full.
@@ -504,6 +530,18 @@ mod tests {
         assert_eq!(m2.for_uri("file:///tmp/x.html"), Mode::Full);
         let mode = std::fs::metadata(d.join("site-modes.json")).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode, 0o600);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+    #[test]
+    fn block_choice_is_kept() {
+        let d = std::env::temp_dir().join(format!("lite-block-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        let mut m = Modes::load(Some(&d));
+        assert!(!m.block, "off in a person's tabs until they tick it");
+        m.set_block(true).unwrap();
+        assert!(Modes::load(Some(&d)).block);
+        m.set_block(false).unwrap();
+        assert!(!Modes::load(Some(&d)).block);
         let _ = std::fs::remove_dir_all(&d);
     }
     #[test]

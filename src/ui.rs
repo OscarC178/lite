@@ -87,8 +87,13 @@ pub fn build() -> Ui {
     mem_label.add_css_class("mem");
     mem_label.set_tooltip_text(Some("lite's total memory (see litectl mem for what it counts)"));
     let mode = gtk4::DropDown::from_strings(&["Full", "Light", "No scripts"]);
+    if !crate::signed::agent_only() {
+        if let Some(l) = mode.model().and_then(|m| m.downcast::<gtk4::StringList>().ok()) {
+            l.append(BLOCK_TEXT[0]);
+        }
+    }
     mode.set_tooltip_text(Some(
-        "Scripts on this site\nFull: all scripts\nLight: scripts from other sites blocked, except the site's own, sign-in, payment and human checks\nNo scripts: page scripts off\nRemembered for the site; changing it reloads the page",
+        "Scripts on this site\nFull: all scripts\nLight: scripts from other sites blocked, except the site's own, sign-in, payment and human checks\nNo scripts: page scripts off\nRemembered for the site; changing it reloads the page\n\nBlock trackers: refuse known advert and tracker addresses in your own tabs, on every site, from the next page on (frames from them are always refused)",
     ));
     let new_tab = gtk4::Button::from_icon_name("tab-new-symbolic");
     new_tab.set_tooltip_text(Some("New tab (Ctrl+T)"));
@@ -256,7 +261,10 @@ pub fn tab_widgets(app: &App, id: u32) -> (gtk4::Overlay, gtk4::Box, gtk4::Box, 
     crash_box.add_css_class("crash");
     crash_box.set_halign(gtk4::Align::Center);
     crash_box.set_valign(gtk4::Align::Center);
-    crash_box.append(&gtk4::Label::new(Some("This page crashed.")));
+    let l = gtk4::Label::new(None);
+    l.set_justify(gtk4::Justification::Center);
+    l.set_wrap(true);
+    crash_box.append(&l);
     let rb = gtk4::Button::with_label("Reload");
     let me = app.me.clone();
     rb.connect_clicked(move |_| {
@@ -265,6 +273,15 @@ pub fn tab_widgets(app: &App, id: u32) -> (gtk4::Overlay, gtk4::Box, gtk4::Box, 
         }
     });
     crash_box.append(&rb);
+    let ub = gtk4::Button::with_label("Reload without tracker blocking");
+    ub.set_widget_name("lite-unblock");
+    let me = app.me.clone();
+    ub.connect_clicked(move |_| {
+        if let Some(a) = me.upgrade() {
+            a.reload_unblocked(id)
+        }
+    });
+    crash_box.append(&ub);
     crash_box.set_visible(false);
     page.add_overlay(&crash_box);
 
@@ -397,6 +414,57 @@ pub fn confirm_reload(parent: &gtk4::Window, done: impl Fn(bool) + 'static) {
     }
 }
 
+/// "Block trackers" in the Full / Light menu: its place, and its words without and with the tick.
+pub const BLOCK_ITEM: u32 = 3;
+const BLOCK_TEXT: [&str; 2] = ["☐ Block trackers", "☑ Block trackers"];
+
+/// The tick as it stands. Later, not now: the list may be the one being chosen from.
+fn show_block(a: &App) {
+    let me = a.me.clone();
+    glib::idle_add_local_once(crate::control::g0("ui.rs show_block", move || {
+        let Some(a) = me.upgrade() else { return };
+        let Some(l) = a.mode_switch.model().and_then(|m| m.downcast::<gtk4::StringList>().ok()) else { return };
+        let want = BLOCK_TEXT[usize::from(a.modes.borrow().block)];
+        if l.string(BLOCK_ITEM).map(|s| s != want).unwrap_or(false) {
+            l.splice(BLOCK_ITEM, 1, &[want]);
+        }
+    }));
+}
+
+/// Show a crashed tab's page: what happened, "Reload" and, with `unblock`, "Reload without
+/// tracker blocking" (tab_widgets makes both).
+pub fn crash_show(b: &gtk4::Box, text: &str, unblock: bool) {
+    let mut c = b.first_child();
+    while let Some(w) = c {
+        c = w.next_sibling();
+        if let Some(l) = w.downcast_ref::<gtk4::Label>() {
+            l.set_text(text);
+        } else if w.widget_name() == "lite-unblock" {
+            w.set_visible(unblock);
+        }
+    }
+    b.set_visible(true);
+}
+
+/// Tests only: the shown tab's crash page: is it there, its words, and each button with its
+/// middle in the window.
+pub fn test_crash(a: &App) -> serde_json::Value {
+    let Some(b) = a.current.get().and_then(|id| a.with(id, |t| t.crash_box.clone())) else { return serde_json::json!({"ok":false,"error":"no tab"}) };
+    let (mut text, mut buttons) = (String::new(), vec![]);
+    let mut c = b.first_child();
+    while let Some(w) = c {
+        c = w.next_sibling();
+        if let Some(l) = w.downcast_ref::<gtk4::Label>() {
+            text = l.text().to_string();
+        } else if let Some(x) = w.downcast_ref::<gtk4::Button>().filter(|x| x.is_visible()) {
+            let at = x.compute_bounds(&a.win).map(|r| (r.x() + r.width() / 2.0, r.y() + r.height() / 2.0));
+            buttons.push(serde_json::json!({"text": x.label().map(|l| l.to_string()), "at": at}));
+        }
+    }
+    let menu: Vec<String> = a.mode_switch.model().and_then(|m| m.downcast::<gtk4::StringList>().ok()).map(|l| (0..l.n_items()).filter_map(|i| l.string(i)).map(|s| s.to_string()).collect()).unwrap_or_default();
+    serde_json::json!({"ok":true,"open":b.is_visible(),"text":text,"buttons":buttons,"menu":menu,"mode":a.mode_switch.selected()})
+}
+
 /// Wire buttons, address bar and keys to the app.
 pub fn connect(app: &Rc<App>, ui_reload: &gtk4::Button, new_tab: &gtk4::Button) {
     let me = Rc::downgrade(app);
@@ -435,10 +503,17 @@ pub fn connect(app: &Rc<App>, ui_reload: &gtk4::Button, new_tab: &gtk4::Button) 
     let me = Rc::downgrade(app);
     app.mode_switch.connect_selected_notify(move |dd| {
         let Some(a) = me.upgrade() else { return };
+        if !a.mode_sync.get() && dd.selected() == BLOCK_ITEM {
+            // A tick, not a mode: the switch goes back to the site's mode.
+            a.toggle_block();
+            a.refresh_mode_switch();
+            return show_block(&a);
+        }
         if !a.mode_sync.get() {
             a.ui_switch_mode(crate::modes::Mode::from_index(dd.selected()));
         }
     });
+    show_block(app);
     let me = Rc::downgrade(app);
     app.addr.connect_activate(move |e| {
         let Some(a) = me.upgrade() else { return };

@@ -284,10 +284,11 @@ def lean():
 
 
 def ads():
-    for sw, want in (("", False), ("off", True)):
+    for sw, loads in (("", {"agent": False, "person": True}), ("on", {"agent": False, "person": False}), ("off", {"agent": True, "person": True})):
         with Lite("am-ads" + sw, LITE_BLOCK_TEST_HOSTS="127.0.0.2", **({"LITE_TRACKERS": sw} if sw else {})) as l:
             l("look", A + "/count")
             for who in ("agent", "person"):
+                want = loads[who]
                 if who == "person": l.env.pop("LITE_SESSION", None)
                 SEEN.clear(); o = l("look", A + "/ads"); check(f"ads: {who}, switch {sw or 'as it comes'}: advert script {'runs' if want else 'blocked'}", ("advert here" in o) == want and bool(asked("ad.js")) == want, o + str(SEEN))
 
