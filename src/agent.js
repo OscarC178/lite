@@ -2749,7 +2749,12 @@
   const state = () => {
     const lines = new Map();
     for (const x of collect()) if (x.ref) lines.set(x.ref, x.line);
-    const order = ((document.body && document.body.innerText) || '').split('\n').map((s) => clean(s, 120)).filter(Boolean);
+    // Site test 108 (tremor.so): a tooltip holds a second copy of its words for screen
+    // readers (a 1 px box), which the page's text gives right after the first with
+    // nothing between: "Which KPIs...projectWhich KPIs...project". A line that is the
+    // same words twice over (12 characters or more, with a space) is given once.
+    const once = (t) => { const h = t.length / 2; return t.length >= 24 && t.length % 2 === 0 && t.slice(0, h) === t.slice(h) && t.slice(0, h).includes(' ') ? t.slice(0, h) : t; };
+    const order = ((document.body && document.body.innerText) || '').split('\n').map((s) => clean(once(s.trim()), 120)).filter(Boolean);
     for (const t of styleText()) order.push(t);
     const text = new Set(order);
     // Web test 6: how often each line shows (a log that adds "click" a second time).
@@ -3899,6 +3904,15 @@
           break;
         }
       } catch (_) { /* no dialog text */ }
+    }
+    // Site test 108: a new line that the page now shows more than once (the same name
+    // under "Billed to" and under "Spent by") was listed once, so the second place
+    // looked empty. The count is said.
+    if (a.text.counts && b.text.counts && tplus.length <= 40) {
+      for (let i = 0; i < tplus.length; i++) {
+        const c = a.text.counts.get(tplus[i]) || 0;
+        if (c > 1 && !(b.text.counts.get(tplus[i]) > 0) && c <= 20) tplus[i] = `${tplus[i]} (${c} times)`;
+      }
     }
     if (tplus.length) out.text_new = cut(tplus, 8);
     if (emptied && !tplus.length) out.redrawn = `the page drew itself again right after this action (${emptied} controls went, the one acted on among them, and nothing had come back yet): it was still starting, and the action may have been lost. Check the result; if it is missing, do the action again`;
