@@ -327,12 +327,47 @@
   // has taken the page over yet: the framework leaves its own marks on the root
   // controls. Asked only in the first 12 seconds of a page.
   let hqN = -1, hqT = 0;
+  let sv5 = null, svL = 0;
+  // When a page script last put a click, pointer or key handler on anything (read only
+  // for the Svelte rule below, in a page's first 12 seconds).
+  try {
+    const ET = W.EventTarget && W.EventTarget.prototype, ael = ET && ET.addEventListener;
+    if (typeof ael === 'function') {
+      ET.addEventListener = function (type) {
+        if (svL >= 0 && (type === 'click' || type === 'pointerdown' || type === 'keydown' || type === 'mousedown')) {
+          const t = performance.now();
+          // (on an element of the page: the window and the document get theirs early,
+          // from scripts that have nothing to do with the page's controls)
+          if (t > 12000) svL = -1; else if (W.__svelte && this && this.nodeType === 1 && this !== document.documentElement && this !== document.body) svL = t;
+        }
+        return ael.apply(this, arguments);
+      };
+    }
+  } catch (_) {}
   W.addEventListener(P + 'hq', (e) => {
     try {
       const t = performance.now();
       if (t > 12000) return;
+      // Site test 86 (shadcn-svelte.com): a SvelteKit page drawn by the server (Svelte 5:
+      // its markup holds the comment marks <!--[-->) leaves no marks on its controls. A
+      // click straight after `open` did nothing 5 times in 6. Such a page is taken over
+      // once Svelte's own object is on the window and its handlers are on the page.
+      if (sv5 === null && document.body) {
+        sv5 = false;
+        if (document.body.hasAttribute('data-sveltekit-preload-data') || document.querySelector('[data-sveltekit-preload-data]')) {
+          const tw = document.createTreeWalker(document.body, NodeFilter.SHOW_COMMENT);
+          for (let k = 0, c = tw.nextNode(); c && k < 400; c = tw.nextNode(), k++) if (c.data === '[') { sv5 = true; break; }
+        }
+      }
+      if (sv5) {
+        // Taken over = the page's script has put its click, pointer or key handlers on
+        // (none are there before), and 300 ms have passed since the last one.
+        if (!W.__svelte || !svL || t - svL < 300) e.preventDefault();
+        return;
+      }
       // Only a page whose server drew it for a script to take over: the marks those leave.
-      let r = document.querySelector('#__nuxt, #__next, [data-server-rendered], [data-reactroot], #___gatsby');
+      // Site test 88 (react-bootstrap, a Docusaurus site): its root is #__docusaurus.
+      let r = document.querySelector('#__nuxt, #__next, [data-server-rendered], [data-reactroot], #___gatsby, #__docusaurus');
       if (!r && (W.$RB || W.$RC || W.__NEXT_DATA__ || W.__NUXT__ || W.__remixContext || W.__staticRouterHydrationData || W.__UMI_LOADER_DATA__)) r = document.querySelector('body > #root, body > #app, body > #__app') || document.body;
       if (!r || !r.children.length) return;
       // Taken over = its controls carry the framework's own marks (React: __reactProps$…,

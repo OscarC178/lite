@@ -2493,6 +2493,20 @@
           el.dispatchEvent(new Event('input', { bubbles: true, composed: true })); el.dispatchEvent(new Event('change', { bubbles: true }));
           did = `moved the slider to ${el.value}`;
         } else did = `the slider stays at ${el.value} (its ${v0 <= min ? 'lowest' : 'highest'} value)`;
+      } else if (t === 'SELECT' && !el.multiple && plain && ['ArrowDown', 'ArrowUp', 'ArrowRight', 'ArrowLeft', 'Home', 'End'].includes(key)) {
+        // Site test 88 (react-bootstrap): arrow keys on a focused select scrolled the page
+        // and the option stayed. In a browser they step to the next enabled option, with
+        // input and change.
+        const os = [...el.options], i0 = el.selectedIndex;
+        const dir = key === 'ArrowDown' || key === 'ArrowRight' || key === 'Home' ? 1 : -1;
+        let i = key === 'Home' ? 0 : key === 'End' ? os.length - 1 : i0 + dir;
+        const ok = (k) => k >= 0 && k < os.length && !os[k].disabled && !(os[k].parentElement && os[k].parentElement.tagName === 'OPTGROUP' && os[k].parentElement.disabled);
+        while (i >= 0 && i < os.length && !ok(i)) i += (key === 'End' ? -1 : dir);
+        if (ok(i) && i !== i0) {
+          el.selectedIndex = i;
+          el.dispatchEvent(new Event('input', { bubbles: true, composed: true })); el.dispatchEvent(new Event('change', { bubbles: true }));
+          did = `chose option "${pq(norm(os[i].textContent), 40)}"`;
+        } else did = `the select stays at "${pq(norm((os[i0] || {}).textContent || ''), 40)}" (no further option that way)`;
       } else if ((key === 'Backspace' || key === 'Delete') && isText(el)) {
         document.execCommand(key === 'Backspace' ? 'delete' : 'forwardDelete'); did = 'deleted';
       } else if (key.length === 1 && plain && isText(el)) {
@@ -2871,7 +2885,19 @@
       if (sh) {
         const dw = [...nameWords(deacc(nm)), ...nameWords(deacc(sh))].find((w) => DANGER.has(w) || RISK.has(w));
         const tw = nameWords(want).join(' ');
-        const others = all.filter((x) => x.ref !== hits[0].ref && tw && wn(x).some((t) => (' ' + t + ' ').includes(' ' + tw + ' ')));
+        // Site test 87 (eui.elastic.co): an accordion's title was refused as "not clear"
+        // because its own arrow button holds the same words: it is named by the title
+        // (aria-labelledby) and opens the same thing (aria-controls). That is the same
+        // control twice, not another one.
+        const twin = (x) => {
+          try {
+            const o = byRef(x.ref);
+            if (!o || !e) return false;
+            const lb = o.getAttribute('aria-labelledby'), c1 = o.getAttribute('aria-controls'), c0 = e.getAttribute('aria-controls');
+            return !!((lb && e.id && lb.split(/\s+/).includes(e.id)) || (c1 && c0 && c1 === c0));
+          } catch (_) { return false; }
+        };
+        const others = all.filter((x) => x.ref !== hits[0].ref && tw && wn(x).some((t) => (' ' + t + ' ').includes(' ' + tw + ' ')) && !twin(x));
         // prod5 (fault 7b): what the page shows is what a person would click. When the
         // asked name is exactly the visible text (not a loose match) and no other control
         // holds the words, it is clicked; did: names both labels (`(shows "...")`). A
