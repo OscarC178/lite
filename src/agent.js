@@ -1792,7 +1792,7 @@
   // rules apply to the element and what holds it: each readable rule with :hover is
   // copied once with [data-lite-hover] in its place, and that mark is set on them.
   let hovered = [];
-  const unhover = () => { for (const e of hovered) { try { e.removeAttribute('data-lite-hover'); e.dispatchEvent(new MouseEvent('mouseleave', { view: window })); } catch (x) { /* gone */ } } hovered = []; };
+  const unhover = () => { for (const e of hovered) { try { e.removeAttribute('data-lite-hover'); if (e === hovered[0]) { e.dispatchEvent(new MouseEvent('pointerout', { view: window, bubbles: true, composed: true })); e.dispatchEvent(new MouseEvent('mouseout', { view: window, bubbles: true, composed: true })); } e.dispatchEvent(new MouseEvent('mouseleave', { view: window })); } catch (x) { /* gone */ } } hovered = []; };
   // Web test 31: the page's rules are changed in place, so that the mark counts as the
   // pointer (and, in a tab that is not drawn, as focus) wherever the rule stands: inside
   // @layer, @media, a nested rule, or :not(). Copies in a sheet of lite's own missed rules
@@ -1845,8 +1845,12 @@
   const hoverAt = (el, x, y) => {
     unhover();
     hoverRules();
+    // Site test 114 (nordhealth.design): `hover` on a button inside a web component never
+    // showed its tooltip: the "over" events were not composed, so they stopped at the
+    // shadow root, and the "enter" events were sent only up to it. A person's pointer
+    // events leave shadow trees: these do now, and the hosts are entered as well.
     const chain = [];
-    for (let e = el; e && e.nodeType === 1; e = e.parentElement) chain.push(e);
+    for (let e = el; e && e.nodeType === 1 && chain.length < 80; e = e.parentElement || (e.getRootNode && e.getRootNode().host) || null) chain.push(e);
     // Site test 50 (ariakit.org): `hover` never showed a tooltip. The library counts the
     // pointer as moving only when a mousemove says how far it moved (movementX/Y), as a
     // person's always does, and it watches the whole page for that. One such move is
@@ -1857,11 +1861,11 @@
       const from = (hovered && hovered[0] && hovered[0].isConnected && hovered[0]) || document.documentElement;
       from.dispatchEvent(new MouseEvent('pointermove', m)); from.dispatchEvent(new MouseEvent('mousemove', m));
     }
-    el.dispatchEvent(new MouseEvent('pointerover', { ...o, bubbles: true }));
-    el.dispatchEvent(new MouseEvent('mouseover', { ...o, bubbles: true }));
+    el.dispatchEvent(new MouseEvent('pointerover', { ...o, bubbles: true, composed: true }));
+    el.dispatchEvent(new MouseEvent('mouseover', { ...o, bubbles: true, composed: true }));
     for (const e of [...chain].reverse()) { e.setAttribute('data-lite-hover', ''); e.dispatchEvent(new MouseEvent('pointerenter', o)); e.dispatchEvent(new MouseEvent('mouseenter', o)); }
-    el.dispatchEvent(new MouseEvent('pointermove', { ...o, bubbles: true }));
-    el.dispatchEvent(new MouseEvent('mousemove', { ...o, bubbles: true }));
+    el.dispatchEvent(new MouseEvent('pointermove', { ...o, bubbles: true, composed: true }));
+    el.dispatchEvent(new MouseEvent('mousemove', { ...o, bubbles: true, composed: true }));
     hovered = chain;
   };
 
