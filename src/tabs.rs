@@ -4894,6 +4894,17 @@ impl App {
                     return;
                 }
                 match (reuse, cur.and_then(|id| self.view_of(id).map(|v| (id, v)))) {
+                    (true, Some((id, _))) if self.dialog_text(id).is_some() => {
+                        // Check suite, 27 December (seen once on the Mac, once on Linux): an
+                        // address opened in a tab that a page dialog holds was queued behind
+                        // the dialog, so `dialog dismiss` was followed by the load, and by the
+                        // page's alert again: the tab was held a second time, for 30 s. Page
+                        // commands are refused while a dialog is open; so is this one.
+                        reply(serde_json::json!({"ok":false,"tab":id,"untrusted":true,
+                            "error":"a page dialog is open on this tab (see dialog); nothing was loaded",
+                            "dialog": self.dialog_text(id).unwrap_or_default(),
+                            "next":"litectl dialog accept (prompt: litectl dialog accept TEXT) or litectl dialog dismiss, then open the address again"}));
+                    }
                     (true, Some((id, v))) => {
                         if prod4("LITE_PROD4_LOADING") {
                             self.with(id, |t| { t.go_wait = Some((Instant::now(), u.clone())); t.go_fail = None; t.last_go = Some(u.clone()); });

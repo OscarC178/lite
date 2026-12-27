@@ -582,7 +582,8 @@
       // the window, not by the boxes around it, so everything in the open dialog read
       // as hidden and its buttons were refused. The walk ends at a fixed box (unless a
       // box above it is one that holds fixed boxes: a transform, a filter, contain).
-      if (!fixedSeen) { try { if (getComputedStyle(child).position === 'fixed') fixedSeen = true; } catch (_) {} }
+      // (a fixed box has no offsetParent: the style is asked only for those)
+      if (!fixedSeen && child.offsetParent === null) { try { if (getComputedStyle(child).position === 'fixed') fixedSeen = true; } catch (_) {} }
       if (fixedSeen) {
         let holds = false;
         try { const c2 = getComputedStyle(e); holds = c2.transform !== 'none' || c2.filter !== 'none' || c2.perspective !== 'none' || /paint|layout|strict|content/.test(c2.contain) || /transform|filter|perspective/.test(c2.willChange) || (c2.containerType && c2.containerType !== 'normal'); } catch (_) {}
@@ -672,6 +673,26 @@
               if (c.shadowRoot) for (const k of c.shadowRoot.children) next.push(k);
             }
             level = next;
+          }
+        } catch (_) { /* fall through */ }
+      }
+      // Site test 105 (varlet.pages.dev): a slider's thumb was a box of no size
+      // (tabindex=0, role=slider) that draws its dot as a child outside itself, so it
+      // read as hidden and `press ArrowRight` on it was refused. Site test 102: an open
+      // <dialog> of no size whose panel is a fixed box inside it. Such an element (one a
+      // person can focus or that has a role, or an open dialog) is shown when a child
+      // of it is drawn and not cut by it.
+      if ((el.tagName === 'DIALOG' && el.open) || el.hasAttribute('role') || el.hasAttribute('tabindex')) {
+        try {
+          const cs = getComputedStyle(el);
+          if (cs.display !== 'none' && cs.visibility !== 'hidden' && el.children.length <= 8) {
+            const open = cs.overflowX === 'visible' && cs.overflowY === 'visible';
+            for (const c of el.children) {
+              const z = c.getBoundingClientRect();
+              if (z.width < 4 || z.height < 4) continue;
+              if (!open && getComputedStyle(c).position !== 'fixed') continue;
+              if (!c.checkVisibility || c.checkVisibility({ visibilityProperty: true, opacityProperty: true })) return true;
+            }
           }
         } catch (_) { /* fall through */ }
       }
@@ -2431,6 +2452,19 @@
       for (let a = el.parentElement; a && a !== hit; a = a.parentElement) up++;
       if (up < 3) return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
     }
+    // Site test 105 (varlet.pages.dev): an option's words were refused as covered by the
+    // option's own empty layer (a box with no text laid over the whole option, for its
+    // press effect). A click there rises to the same option. Allowed when the cover is
+    // empty, shares a holder with the target (at most two levels up) and fills it.
+    if (hit && hit !== document.body && hit !== document.documentElement && !hit.firstElementChild && !(hit.textContent || '').trim()) {
+      const hp = hit.parentElement;
+      if (hp && hp.contains(el)) {
+        let up = 0;
+        for (let a = el.parentElement; a && a !== hp; a = a.parentElement) up++;
+        const a1 = hit.getBoundingClientRect(), a2 = hp.getBoundingClientRect();
+        if (up < 2 && Math.abs(a1.width - a2.width) <= 4 && Math.abs(a1.height - a2.height) <= 4) return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+      }
+    }
     if (!hit) return { ok: false, error: `[${n}] is off screen and could not be scrolled into view`, next: 'litectl snapshot' };
     // The cover's text is page text: it goes in covered_by (shown below the marker).
     return { ok: false, error: `[${n}] is covered by another element (see covered_by)`, covered_by: describe(hit),
@@ -2455,9 +2489,17 @@
       // inside a button): a person's click lands on the inner one, which opens the link.
       const root = el.getRootNode();
       const deep = (root.elementFromPoint ? root : document).elementFromPoint(x, y);
+      let went = false;
       for (let a = deep; a && a !== el && el.contains(a); a = a.parentElement) {
-        if (interactive(a)) { el = deep; break; }
+        if (interactive(a)) { el = deep; went = true; break; }
       }
+      // Site test 105 (varlet.pages.dev): a side-menu link (<a href> around a block)
+      // cancels its own click and the page's handler is on the block inside it. The
+      // events went to the link itself, the handler never ran: "clicked", no change. A
+      // person's click lands on the innermost element at the point and rises through
+      // the link, so the link's own action still runs. For a link, the same here.
+      // (and for any other control: Varlet's select opens from a handler on a part inside it)
+      if (!went && deep && deep !== el && el.contains(deep) && deep.nodeType === 1) el = deep;
     }
     // Site test 101 (mdui.org): a click on a web component went to its outer tag, and a
     // component that listens inside its shadow tree (a collapse item's header, a select's
