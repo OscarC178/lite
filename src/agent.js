@@ -1506,6 +1506,16 @@
     links: [...new Set([...document.links].map((a) => a.href.split('#')[0]).filter((u) => /^https?:/.test(u)))].slice(0, 500) });
   lite.data = (row, spec) => {
     let rows;
+    // Build 10: `title=h3\ a`: a backslash before a space or a quote, as for a shell. In CSS it
+    // would make one name of "h3 a"; it is dropped unless the page has such a thing.
+    let read = '';
+    const plain = (s) => {
+      const p = s.replace(/\\(?=[\s"'])/g, '').replace(/\s\\([>+~])\s/g, ' $1 ');
+      if (p === s) return s;
+      try { if (document.querySelector(s)) return s; } catch (_) { /* no selector as it stands */ }
+      read = p; return p;
+    };
+    row = plain(row); spec = spec.map(([n, s, a]) => [n, plain(s), a]);
     try { rows = qsa(row); for (const [, s] of spec) if (s) qsa(s, document.createElement('i')); } catch (_) {
       return { ok: false, error: 'not a valid CSS selector; nothing was read', next: "litectl data 'li.item' name=h3 price=.price link='a@href'" };
     }
@@ -1560,7 +1570,7 @@
     // A row of headings is no record.
     if (!spec.length) { const b = rows.filter((r) => !(r.tagName === 'TR' && r.cells.length && [...r.cells].every((c) => c.tagName === 'TH'))); if (b.length) rows = b; }
     const out = rows.slice(0, 1000).map((r) => JSON.stringify(spec.length ? Object.fromEntries(spec.map(([n, s, a]) => [n, one(s ? qsa(s, r)[0] : r, a)])) : auto(r)));
-    return { ok: true, doc: lite.doc, url: location.href, count: rows.length, lines: out };
+    return { ok: true, doc: lite.doc, url: location.href, count: rows.length, lines: out, read_as: read || undefined };
   };
 
   // Round 9 (LITE_UPLOAD): put a file lite read from disk (the agent named its path)
@@ -1808,6 +1818,8 @@
         if (top > k || !/(\u2026|\.\.\.)\W*(next|last|\u203a|\u00bb|>)?\W*$/i.test(norm(box.textContent))) says.push([k, top, `page ${k} of the ${top} listed`]);
       }
     } catch (_) { /* no list */ }
+    // Build 10: in rows of pictures only, new pictures are new rows.
+    for (const p of picRows()) lines.push(p);
     const h = (t) => { let x = 5381; for (let i = 0; i < t.length; i++) x = (x * 33 + t.charCodeAt(i)) >>> 0; return x; };
     const open = says.find(([a, z]) => a < z);
     // A page with nothing but its number: the number is what changes.
@@ -2601,9 +2613,7 @@
 
   // What the page looks like now, for the "what changed" reply: snapshot lines by ref,
   // the visible text lines, the focused element, url and title.
-  const state = () => {
-    const lines = new Map();
-    for (const x of collect()) if (x.ref) lines.set(x.ref, x.line);
+  const textNow = () => {
     const order = ((document.body && document.body.innerText) || '').split('\n').map((s) => clean(s, 120)).filter(Boolean);
     for (const t of styleText()) order.push(t);
     const text = new Set(order);
@@ -2638,12 +2648,133 @@
     // r9u fix6: the addresses of this document's own frames (a button may load another
     // card into a frame: the page's text does not change, the frame's does).
     const frames = FIX6 ? [...document.querySelectorAll('iframe,frame')].map((f) => f.src || '') : [];
+    return { text, order, frames };
+  };
+  const state = () => {
+    const lines = new Map();
+    for (const x of collect()) if (x.ref) lines.set(x.ref, x.line);
+    const { text, order, frames } = textNow();
     const a = document.activeElement;
     const focus = a && a !== document.body && interactive(a) ? lineOf(a) : '';
     const se = document.scrollingElement || document.documentElement;
     return { lines, text, order: FIX6 ? order : null, frames, focus, url: location.href, title: document.title, sy: se ? se.scrollTop : scrollY, sh: se ? se.scrollHeight - innerHeight : 0, boxes: boxTops() };
   };
   let before = null;
+
+  // Build 10: is what the page shows now the page its address names? lite asks before a reply
+  // (drive.rs ready_gate) and again every 50 ms while the answer is `wait` (3 s at most).
+  //   nothing: a script the action asked for is still coming and nothing has changed yet;
+  //   stale:   the address changed since the action, the text of the page before still stands;
+  //   bare:    only a loading notice shows, or next to nothing while scripts still fetch.
+  const READY_MS = 3000, SHORT = 80;
+  // An address is another page's when more than an ordinary #anchor differs.
+  const navKey = () => location.href.replace(/#(?![/!]).*$/, '');
+  const LOADING = /^(?:(?:loading|fetching)(?:\W*$|\s+[\w-]+$|\b.{0,60}(?:\.\.\.|\u2026)$)|(?:please wait|one moment)\b.{0,60}$|(?:searching|working|processing|preparing)\b.{0,40}(?:\.\.\.|\u2026)$)/i;
+  let left = null;   // the page being left: { key, text, frames, at (when the address was seen to change) }
+  let actAt = 0, leftSeen = -1, actSeen = -1, bareAt = 0, bareOld = null, shortKey = null;
+  // Rows of pictures with no words: a picture's address and description stand for the row.
+  const picRows = () => {
+    const out = [];
+    let k = 0;
+    for (const im of document.images) {
+      if (++k > 600) break;
+      const src = im.currentSrc || im.src || '';
+      // (one still to be filled in is no new picture when its real address comes)
+      if ((!src || /^data:/.test(src)) && (!im.alt || im.loading === 'lazy' || /\bdata-(lazy|src|original)/.test([...im.attributes].map((a) => a.name).join(' ')))) continue;
+      let row = im.closest('li,tr,article,figure,[role=listitem],[role=row],[role=gridcell]');
+      if (!row) {
+        let e = im;
+        for (let n = 0; n < 5 && e.parentElement && !row; n++) {
+          if ([...e.parentElement.children].filter((c) => c.tagName === 'IMG' || c.querySelector('img')).length >= 2) row = e;
+          else e = e.parentElement;
+        }
+      }
+      if (!row || !shown(im) || norm(row.innerText || '')) continue;
+      out.push(`(picture) ${src.slice(0, 500)} ${im.alt || ''}`);
+    }
+    return out;
+  };
+  // The lines of menus, page heads and feet.
+  const menuLines = () => {
+    const skip = new Set();
+    for (const e of document.querySelectorAll('nav,[role=navigation],[role=banner],[role=contentinfo],header,footer')) {
+      if (/^(HEADER|FOOTER)$/.test(e.tagName) && e.closest('main,[role=main],article,section,dialog,[role=dialog]')) continue;
+      for (const l of (e.innerText || '').split('\n')) skip.add(clean(l, 120));
+    }
+    return skip;
+  };
+  // Has the main text changed since the page that was left? New lines count, and lines that
+  // went; not menus, page heads and feet, loading notices, "3 minutes ago", or the title that a
+  // site reads out to screen readers when the address changes.
+  const arrived = (was, now) => {
+    const skip = menuLines();
+    const title = document.title.toLowerCase();
+    const counts = (l) => !skip.has(l) && !was.menus.has(l) && !LOADING.test(l) && !/\b(\d+|an?|a few) (second|minute|hour)s? ago\b|^(just )?now$/i.test(l) && !/^navigated to\b/i.test(l) && !title.includes(l.toLowerCase());
+    let words = 0, digits = 0, gone = 0, old = 0;
+    for (const l of now.text) if (!was.text.has(l) && counts(l)) { if (/\p{L}/u.test(l)) words++; else digits++; }
+    for (const l of was.text) if (/\p{L}/u.test(l) && counts(l)) { old++; if (!now.text.has(l)) gone++; }
+    return words > 0 || digits >= 3 || (gone > 0 && gone >= old / 20) || now.frames.some((u) => u && !was.frames.includes(u)) || picRows().some((p) => !was.pics.has(p));
+  };
+  // The main text when it is under SHORT characters (loading notices apart), else null.
+  const shortText = () => {
+    const root = [...document.querySelectorAll('main,[role=main]')].find((e) => shown(e)) || document.body;
+    if (!root || !/^http/.test(location.protocol)) return null;
+    let n = 0, all = '', notice = false, whole = false;
+    const vis = (e) => !e.checkVisibility || e.checkVisibility({ visibilityProperty: true });
+    const walk = (r) => {
+      const tw = document.createTreeWalker(r, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT, { acceptNode: (x) => {
+        if (x.nodeType === 3) return x.data.trim() ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT;
+        if (IX_SKIP.has(x.tagName) || (root === document.body && /^(NAV|HEADER|FOOTER)$/.test(x.tagName))) return NodeFilter.FILTER_REJECT;
+        if (/^(IFRAME|FRAME|CANVAS|VIDEO|OBJECT|EMBED)$/.test(x.tagName)) { const b = x.getBoundingClientRect(); if (b.width >= 100 && b.height >= 40) whole = true; return NodeFilter.FILTER_REJECT; }
+        if (x.shadowRoot) walk(x.shadowRoot);
+        return NodeFilter.FILTER_SKIP;
+      } });
+      for (let x = tw.nextNode(); x && !whole; x = tw.nextNode()) {
+        const t = x.data.replace(/\s+/g, ' ').trim();
+        if (!x.parentElement || !vis(x.parentElement)) continue;
+        // (a notice may be cut by tags: "Loading<b>...</b>")
+        if (LOADING.test(t)) notice = true; else if (/[\p{L}\p{N}]/u.test(t)) n += t.length + 1;
+        all += t + ' ';
+        if (n >= SHORT) whole = true;
+      }
+    };
+    walk(root);
+    return whole ? null : { t: all, notice };
+  };
+  // At the start of an action.
+  const readyMark = () => {
+    if (!(left && left.at && navKey() !== left.key && !arrived(left, before))) left = { key: navKey(), text: before.text, frames: before.frames, pics: new Set(picRows()), menus: menuLines(), at: 0 };
+    actAt = performance.now(); leftSeen = actSeen = -1; bareAt = 0;
+    shortKey = shortText() ? navKey() : null;
+  };
+  // busy: scripts or data are on their way; act: some that the action asked for; page: check
+  // the page too (no: the next step waits by itself).
+  lite.ready = (busy, act, page) => {
+    const now = performance.now();
+    // (a click that has shown nothing is watched for 250 ms: react.dev asks for its search box's
+    // script a moment after the click; not a click into a field, nor where no script can act)
+    if (before && now - actAt < (act ? READY_MS : before.kind === 'click' && !before.field && !noScripts() ? 250 : 0) && location.href === before.url) {
+      if (actSeen === lastMut) return { s: 'nothing', wait: true };
+      const a = state(), b = before, seen = lastMut;
+      if (![...a.text].some((t) => !b.text.has(t)) && ![...b.text].some((t) => !a.text.has(t)) && a.lines.size === b.lines.size && ![...a.lines].some(([r, l]) => b.lines.get(r) !== l)) { actSeen = seen; return { s: 'nothing', wait: true }; }
+    }
+    if (!page) return { s: 'ok' };
+    if (left && navKey() !== left.key) {
+      if (!left.at) left.at = now;
+      const same = leftSeen === lastMut;
+      leftSeen = lastMut;
+      if (same || !arrived(left, textNow())) return { s: 'stale', wait: now - left.at < READY_MS, ago: Math.round((now - left.at) / 1000) };
+      left = null;
+    }
+    const b = shortText();
+    // (a page that was as short before the action, at the same address, is just a short page)
+    if (!b || !(b.notice || (busy && shortKey !== navKey()))) { bareAt = 0; return { s: 'ok' }; }
+    const r = { s: 'bare', notice: b.notice, wait: false };
+    if (b.t === bareOld) return r;
+    if (!bareAt) bareAt = now;
+    if (now - bareAt < READY_MS) r.wait = true; else bareOld = b.t;
+    return r;
+  };
 
   // ---- wait for text (work item 7) ---------------------------------------------------
   // Visible text = text a person could see: in a rendered element that is not
@@ -3385,6 +3516,8 @@
     touched.clear(); noteTouched = !!TRK;
     before = state();
     before.target = n ? `[${n}] ` : null;
+    before.field = !!el && (isText(el) || /^(TEXTAREA|SELECT)$/.test(el.tagName) || el.isContentEditable);
+    readyMark();
     before.kind = lite.dragTo ? 'drag' : lite.hover ? 'hover' : lite.right ? 'right' : kind;
     // Speed round: one walk over the page's text, used for both (it was walked twice).
     const bl = visLines();

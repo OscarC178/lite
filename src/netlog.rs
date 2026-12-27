@@ -80,6 +80,22 @@ pub fn seq() -> u64 {
     SEQ.with(|s| s.get())
 }
 
+/// Build 10: are scripts or data the page asked for (after request `since`) on their way, or
+/// here for under 250 ms (a script an action asked for: 800 ms, as React shows what it brings
+/// up to half a second later)? Not pictures, styles, fonts and event streams, and nothing that has
+/// been open for over 10 s (a page that is told of news that way).
+pub fn running(tab: u32, since: u64) -> bool {
+    LOG.with(|l| {
+        l.borrow().get(&tab).map(|t| {
+            t.rows.iter().rev().take(80).any(|r| {
+                let age = r.at.elapsed().as_millis() as u64;
+                r.seq > since && r.seq > t.page && matches!(r.kind, "req" | "fetch" | "script") && r.fail.is_none() && age < 10_000
+                    && r.mime != "text/event-stream" && r.ms.map(|m| age < m + if since > 0 && r.kind == "script" { 800 } else { 250 }).unwrap_or(true)
+            })
+        }).unwrap_or(false)
+    })
+}
+
 /// The tab closed.
 pub fn forget(tab: u32) {
     LOG.with(|l| l.borrow_mut().remove(&tab));

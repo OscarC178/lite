@@ -241,9 +241,52 @@ impl App {
 
     /// fix2: `settle_f`, with frames' control lines carrying element ids when `ids`.
     fn settle_fi(&self, id: u32, ids: bool, done: DoneF) {
+        self.settle_ready(id, Box::new(move |a, ms, capped| crate::frames::dumps(a, id, ids, move |a, f| done(a, ms, capped, f))))
+    }
+
+    /// Build 10: `settle` for a read: then ready_gate, whose answer goes into the reply (READY).
+    fn settle_ready(&self, id: u32, done: Done) {
         self.settle(id, Duration::ZERO, Box::new(move |a, ms, capped| {
-            crate::frames::dumps(a, id, ids, move |a, f| done(a, ms, capped, f))
+            a.ready_gate(id, Instant::now(), None, true, false, Box::new(move |a, r| {
+                READY.with(|m| m.borrow_mut().insert(id, r));
+                done(a, ms, capped)
+            }))
         }))
+    }
+
+    /// Build 10: before a reply, ask the page whether what it shows is the page its address
+    /// names (agent.js ready), every 50 ms while it says to wait (3 s at most, its own clock).
+    /// `since`: the newest request before the action. `done` gets the page's last answer.
+    fn ready_gate(&self, id: u32, t0: Instant, since: Option<u64>, page: bool, waited: bool, done: Box<dyn FnOnce(&App, Value)>) {
+        let Some(v) = self.view_of(id) else { return done(self, Value::Null) };
+        // A page load took over: the usual wait is for that.
+        if v.is_loading() && (waited || since.is_some()) {
+            let done: Done = Box::new(move |a, _, _| done(a, Value::Null));
+            // (`page` is off when the next step waits for that page itself: loaded is enough)
+            return if page { self.settle(id, Duration::ZERO, done) } else { self.settle_loaded(id, t0, done) };
+        }
+        let busy = crate::netlog::running(id, 0);
+        let act = since.map(|s| crate::netlog::running(id, s)).unwrap_or(false);
+        let me = self.me.clone();
+        self.js(&v, format!("const l = window.__lite; return l && l.ready ? l.ready({busy}, {act}, {page}) : null"), move |r| {
+            let Some(a) = me.upgrade() else { return };
+            let r = r.unwrap_or(Value::Null);
+            if settle_log() {
+                eprintln!("ready tab {id} at {} ms busy={busy} act={act} page={page} {r}", t0.elapsed().as_millis());
+            }
+            if r["wait"] == true && t0.elapsed() < Duration::from_millis(3500) {
+                glib::timeout_add_local_once(Duration::from_millis(50), crate::control::g0("drive.rs:ready_gate", move || {
+                    if let Some(a) = me.upgrade() {
+                        a.ready_gate(id, t0, since, page, true, done)
+                    }
+                }));
+            } else if waited && r["s"] == "ok" {
+                // It came: the rest of it may come in parts.
+                a.settle(id, Duration::ZERO, Box::new(move |a, _, _| done(a, r)))
+            } else {
+                done(&a, r)
+            }
+        });
     }
 
     /// r9t frames: read REF / read --section REF for a ref inside a frame.
@@ -787,6 +830,15 @@ impl App {
         ));
     }
 
+    /// Build 10: `action_reply` once ready_gate has let it through (`soon`: the next step asks
+    /// about the page itself).
+    fn ready_reply(&self, id: u32, mut out: Value, act_doc: Option<String>, n_opened: usize, t0: Instant, soon: bool, since: u64, send: Rc<dyn Fn(Value)>) {
+        self.ready_gate(id, Instant::now(), Some(since), !soon, false, Box::new(move |a, r| {
+            not_ready(&r, &mut out);
+            a.action_reply(id, out, act_doc, n_opened, t0, false, send)
+        }))
+    }
+
     /// The reply to click/fill/press once it is time to answer: what changed, tabs the
     /// page opened, or "page: new" when the document was replaced.
     fn action_reply(&self, id: u32, mut out: Value, act_doc: Option<String>, n_opened: usize, t0: Instant, fast: bool, send: Rc<dyn Fn(Value)>) {
@@ -989,6 +1041,11 @@ impl App {
         let me_gw = self.me.clone();
         let first_look = r.cmd == "look" && flag_num(&r.args, "--from").unwrap_or(0) == 0;
         let send = move |mut v: Value| {
+            if reads {
+                if let Some(r) = READY.with(|m| m.borrow_mut().remove(&id)).filter(|_| v["ok"] == true) {
+                    not_ready(&r, &mut v);
+                }
+            }
             // prod4: an error page (HTTP 4xx/5xx) says so, with its status number.
             if reads && v["ok"] == true && crate::tabs::prod4("LITE_PROD4_REPLIES") {
                 let code = me_gw.upgrade().and_then(|a| a.with(id, |t| t.doc_status.split(' ').next().and_then(|c| c.parse::<u32>().ok()))).flatten();
@@ -1318,7 +1375,9 @@ impl App {
                                     None => o.remove("playbook"),
                                 };
                             }
-                            let mut out = json!({"ok":true,"tab":id,"untrusted":true});
+                            // (big: a part holds 3,000 characters of text at most. Cut at the usual reply size
+                            // GitHub's came back as raw data with its end missing, for its list of pictures.)
+                            let mut out = json!({"ok":true,"big":true,"tab":id,"untrusted":true});
                             for (k, v) in o {
                                 out[k] = v;
                             }
@@ -1356,7 +1415,14 @@ impl App {
             "data" => {
                 let from = flag_num(&args, "--from").unwrap_or(1).max(1) as usize;
                 let limit = flag_num(&args, "--limit").unwrap_or(12000).clamp(500, 40000) as usize;
-                let mut a: Vec<String> = args.clone();
+                // Build 10: `title=h3\ a@title` in a step comes as two words; the backslash joins them.
+                let mut a: Vec<String> = vec![];
+                for x in &args {
+                    match a.last_mut().filter(|l| l.ends_with('\\')) {
+                        Some(l) => l.push_str(&format!(" {x}")),
+                        None => a.push(x.clone()),
+                    }
+                }
                 for f in ["--from", "--limit"] {
                     if let Some(i) = a.iter().position(|x| x == f) {
                         a.drain(i..(i + 2).min(a.len()));
@@ -1394,6 +1460,9 @@ impl App {
                             }
                             let to = from - 1 + found.len();
                             let mut out = json!({"ok":true,"big":true,"tab":id,"untrusted":true,"count":o["count"],"url":o["url"],"data":found});
+                            if let Some(r) = o.get("read_as").and_then(|r| r.as_str()) {
+                                out["read_as"] = format!("{r} (without the backslash; in quotes a space needs none: title='h3 a@title')").into();
+                            }
                             if to < lines.len() {
                                 out["more"] = format!("{} more records: the same command with --from {}", lines.len() - to, to + 1).into();
                             }
@@ -1816,14 +1885,14 @@ impl App {
                             if capped {
                                 out["busy"] = "page still changing after 5 s".into();
                             }
-                            a.action_reply(id, out, act_doc, n_opened, t0, false, send);
+                            a.ready_reply(id, out, act_doc, n_opened, t0, soon, net_before, send);
                         }));
                     } else if soon {
                         a.settle_loaded(id, t0, Box::new(move |a, _ms, capped| {
                             if capped {
                                 out["busy"] = "page still changing after 5 s".into();
                             }
-                            a.action_reply(id, out, act_doc, n_opened, t0, false, send);
+                            a.ready_reply(id, out, act_doc, n_opened, t0, soon, net_before, send);
                         }));
                     } else if fast_act() {
                         // 8: reply once the page is not loading; no quiet wait.
@@ -1835,7 +1904,7 @@ impl App {
                             if capped {
                                 out["busy"] = "page still changing after 5 s".into();
                             }
-                            a.action_reply(id, out, act_doc, n_opened, t0, false, send);
+                            a.ready_reply(id, out, act_doc, n_opened, t0, soon, net_before, send);
                         }));
                     }
                 });
@@ -1950,7 +2019,7 @@ fn query_cmd(a: &App, id: u32, args: Vec<String>, send: Rc<dyn Fn(Value)>) {
         Value::String(sel.clone())
     );
     let me = a.me.clone();
-    a.settle(id, Duration::ZERO, Box::new(move |a, _ms, _capped| {
+    a.settle_ready(id, Box::new(move |a, _ms, _capped| {
         let Some(v) = a.view_of(id) else { return send(a.gone(id)) };
         a.js(&v, call, move |res| {
             let Some(a) = me.upgrade() else { return };
@@ -2102,6 +2171,26 @@ fn gave_refs(me: &std::rc::Weak<App>, id: u32, doc: Option<Value>) {
 pub fn shell_word(s: &str) -> String {
     let s: String = s.chars().filter(|c| !c.is_control()).take(300).collect();
     if s.chars().all(|c| c.is_ascii_alphanumeric() || "/:.-_~%=,@+".contains(c)) { s } else { format!("'{}'", s.replace('\'', "%27")) }
+}
+
+// Build 10: what ready_gate said for the read now under way in a tab, for its reply.
+thread_local! { static READY: RefCell<std::collections::HashMap<u32, Value>> = RefCell::new(Default::default()); }
+
+/// Build 10: put the page's answer (agent.js ready) into a reply. `old_text`: litectl gives no
+/// page text with it. Lite's own words only: these lines stand above the page block.
+fn not_ready(r: &Value, out: &mut Value) {
+    if r["s"] == "stale" {
+        let ago = r["ago"].as_u64().unwrap_or(0);
+        if ago < 10 {
+            out["stale"] = "address changed, text has not yet; wait TEXT".into();
+            out["old_text"] = true.into();
+        } else {
+            // Asked again later: the page may well keep its text at both addresses.
+            out["stale"] = format!("address changed {ago} s ago, text has not: this is still the text from before it changed").into();
+        }
+    } else if r["s"] == "bare" {
+        out["not ready"] = if r["notice"] == true { "the page shows only a loading notice after 3 s; wait TEXT" } else { "the page shows almost no text after 3 s and is still fetching; wait TEXT" }.into();
+    }
 }
 
 fn agent_shown() -> bool {

@@ -306,6 +306,15 @@ fn main() {
     };
     let reply = reply.trim();
     let parsed = serde_json::from_str::<serde_json::Value>(reply);
+    let held = parsed.as_ref().map(|v| v.get("old_text").is_some()).unwrap_or(false);
+    let parsed = parsed.map(|mut v| {
+        if let Some(o) = v.as_object_mut() {
+            hold_stale(&cmd, o);
+        }
+        v
+    });
+    let again = if held { parsed.as_ref().map(|v| v.to_string()).unwrap_or_default() } else { String::new() };
+    let reply = if held { again.as_str() } else { reply };
     let ok = parsed.as_ref().map(|v| v["ok"] == true).unwrap_or(false);
     // r9u fix9: `quit` returns once lite and its systemd-run starter have gone (10 s at
     // most), so a folder check straight after quit no longer finds them still running.
@@ -366,6 +375,8 @@ const SAFE: &[&str] = &[
     // prod4: lite's fixed drawn:false warning goes above the page block; the main
     // document's HTTP status (a number lite read from the response).
     "drawn", "warning", "status", "adjusted",
+    // Build 10: lite's own fixed sentences on a page that has not come yet.
+    "stale", "not ready",
 ];
 /// Bookkeeping that an agent does not need. "tab" and "ms" are kept for the tab
 /// commands (open's new tab number, tab's switch time), dropped for page commands.
@@ -435,7 +446,24 @@ fn short_marks(out: &str) -> String {
 
 /// Drop from a reply what says the same thing twice, before it is printed (`--json`
 /// replies keep every field).
+/// Build 10: a read whose page still shows the text of the page before it (`old_text`, lite's
+/// drive.rs) gives none of it: the reply is an error that says what to wait for. Only for
+/// replies that are shown; litectl's own looks at the page go on as they are.
+fn hold_stale(cmd: &str, o: &mut serde_json::Map<String, serde_json::Value>) {
+    if o.remove("old_text").is_some() && (READS.contains(&cmd) || cmd == "look") {
+        let mut e = serde_json::Map::new();
+        e.insert("ok".into(), false.into());
+        e.insert("error".into(), format!("stale: {}", o.get("stale").and_then(|s| s.as_str()).unwrap_or("")).into());
+        e.insert("next".into(), "litectl read # after litectl wait with words the new page should have".into());
+        if let Some(t) = o.get("tab") {
+            e.insert("tab".into(), t.clone());
+        }
+        *o = e;
+    }
+}
+
 fn tidy(cmd: &str, o: &mut serde_json::Map<String, serde_json::Value>) {
+    o.remove("old_text"); // for hold_stale only
     let s = |o: &serde_json::Map<String, serde_json::Value>, k: &str| o.get(k).and_then(|v| v.as_str()).unwrap_or("").to_string();
     let ok = o.get("ok") == Some(&serde_json::Value::Bool(true));
     if cmd == "look" {
@@ -562,13 +590,13 @@ fn text_form(cmd: &str, o: serde_json::Map<String, serde_json::Value>) -> String
     let mut out = String::new();
     // "error" and "next" first, so a refusal is the first thing read; then (round 5)
     // "progress", how much of the page a cut reply covers.
-    for k in ["error", "next", "progress", "left_out"] {
+    for k in ["stale", "not ready", "error", "next", "progress", "left_out"] {
         if let Some(v) = o.get(k) {
             put(&mut out, k, v);
         }
     }
     for (k, v) in &o {
-        if !skip(cmd, k) && SAFE.contains(&k.as_str()) && k != "error" && k != "next" && k != "progress" && k != "left_out" {
+        if !skip(cmd, k) && SAFE.contains(&k.as_str()) && !["stale", "not ready", "error", "next", "progress", "left_out"].contains(&k.as_str()) {
             put(&mut out, k, v);
         }
     }
@@ -1854,6 +1882,7 @@ fn run_one(sock: &PathBuf, reads: bool, s: &Step, next_snap: bool, next_reads: b
         e.insert("error".into(), "no answer from lite".into());
         return finish(s, e, next_reads, later_refs, reads);
     };
+    hold_stale(&s.cmd, &mut o);
     // Round 8: an `open` step waits for the page to load before the next step (a
     // snapshot settles: not loading and quiet), unless the next step is a snapshot.
     if reads && (s.cmd == "open" || s.cmd == "reload") && o.get("ok") == Some(&serde_json::Value::Bool(true)) && !next_snap {
@@ -2499,7 +2528,8 @@ fn run_loop(sock: &PathBuf, reads: bool, l: &Loop, later_refs: bool) -> Ran {
             ));
         }
     }
-    if rounds > 0 {
+    // (Build 10: also what round 1 read before a press that brought nothing)
+    if rounds + part_round > 0 {
         if left_out > 0 {
             text.push_str(&format!("note: what {left_out} earlier round(s) read is left out here (too long): use fewer rounds\n"));
         }
@@ -2618,6 +2648,7 @@ fn fill_by_name(sock: &PathBuf, rest: &str) -> Result<(Vec<String>, String), ser
                 o.insert("ok".into(), false.into());
                 o.insert("error".into(), "no shown element matches that selector; nothing was done".into());
                 o.insert("next".into(), format!("litectl query {}", shell_quote(sel)).into());
+                o.insert("asked".into(), sel.into());
                 hidden_field(sock, &format!("css:{sel}"), &mut o);
                 Err(o)
             }
@@ -2789,7 +2820,25 @@ fn sel_words(args: &[String]) -> String {
 /// `sure`: `--confirm` was given; it goes with the fill as a flag, never with `rest`.
 fn fill_field(sock: &PathBuf, rest: &str, sure: bool) -> Option<(serde_json::Map<String, serde_json::Value>, Vec<String>)> {
     let mut first = None;
-    let found = match fill_by_name(sock, rest) {
+    let mut got = fill_by_name(sock, rest);
+    // Build 10: a field named by selector that is not there yet is waited for, as a click's
+    // control is: 5 s, or 0.5 s in a loop's later rounds. Not a selector that is no selector.
+    let missing = |g: &Result<Found, serde_json::Map<String, serde_json::Value>>| matches!(g, Err(o) if last_err_css(o) && !o.contains_key("reveal"));
+    let asked = |g: &Result<Found, serde_json::Map<String, serde_json::Value>>| g.as_ref().err().and_then(|o| o.get("asked")).and_then(|s| s.as_str()).map(String::from);
+    if missing(&got) && asked(&got).map(|s| ask(sock, "query", &[s]).map(|o| o.get("ok") == Some(&true.into())).unwrap_or(false)).unwrap_or(false) {
+        let end = std::time::Instant::now() + Duration::from_millis(if LATER_ROUND.with(|l| l.get()) == 0 { 5000 } else { 500 });
+        while missing(&got) && std::time::Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(poll_ms()));
+            got = fill_by_name(sock, rest);
+        }
+        if let Err(o) = &mut got {
+            o.insert("waited".into(), "for a field that matches it".into());
+        }
+    }
+    if let Err(o) = &mut got {
+        o.remove("asked");
+    }
+    let found = match got {
         Err(o) if o.contains_key("reveal") => match reveal(sock, rest, o) {
             Ok((c, f)) => {
                 first = Some(c);
@@ -3143,7 +3192,8 @@ fn look_page(sock: &PathBuf, qs: &[String], limit: u64, cap: usize) -> Result<se
         let mut a = base.clone();
         a.push("--from".into());
         a.push(from.to_string());
-        let o = ask(sock, "look", &a).ok_or("no answer from lite")?;
+        let mut o = ask(sock, "look", &a).ok_or("no answer from lite")?;
+        hold_stale("look", &mut o);
         if o.get("ok") != Some(&serde_json::Value::Bool(true)) {
             return Err(o.get("error").and_then(|e| e.as_str()).unwrap_or("look failed").to_string());
         }
@@ -3604,6 +3654,7 @@ fn run_look(sock: &PathBuf, args: &[String], raw: bool) -> ! {
             let cmd = w.remove(0);
             match ask(sock, &cmd, &w) {
                 Some(mut o) => {
+                    hold_stale(&cmd, &mut o);
                     let lines: Vec<serde_json::Value> = o.get("lines").and_then(|l| l.as_array()).cloned().unwrap_or_default();
                     if cmd == "console" {
                         o.insert("lines".into(), dedupe_lines(&lines).into());
@@ -3942,7 +3993,8 @@ fn parts_all(sock: &PathBuf, flag: &str) -> Option<serde_json::Map<String, serde
     let mut first: Option<serde_json::Map<String, serde_json::Value>> = None;
     let mut text = String::new();
     for _ in 0..60 {
-        let o = ask(sock, "read", &[flag.into(), "--from".into(), from.to_string()])?;
+        let mut o = ask(sock, "read", &[flag.into(), "--from".into(), from.to_string()])?;
+        hold_stale("read", &mut o);
         if o.get("ok") != Some(&serde_json::Value::Bool(true)) {
             return Some(o); // refused: print lite's own reply
         }
