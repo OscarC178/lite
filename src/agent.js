@@ -908,6 +908,7 @@
     // r9u fix10: on the last part of the snapshot, the hidden steps' fields.
     if (i >= all.length && (window.__liteOpts || {}).fix10 !== false && !IS_FRAME) { const hs = hiddenSteps(); if (hs) lines.push(hs); }
     const r = { doc: lite.doc, url: location.href, title: clean(document.title, 80), snap: lines.join('\n') };
+    cutLateTitle(r);
     if (OPTS.video) { const v = videoLine(); if (v) r.video = v; }
     if (i < all.length) r.more = `${all.length - i} more lines: litectl snapshot --from ${i + 1}`;
     // Round 5, idea 2: a cut list says how much of it has been seen.
@@ -1857,7 +1858,10 @@
     const r = { doc: lite.doc, url: location.href, title: document.title,
       given: `${Math.min(M.given, M.total)} of ${M.total} characters (${M.mode})`,
       given_upto: Math.min(upto, M.total), total: M.total,
-      text: M.out.slice(from, end), size: M.out.length, next: end < M.out.length ? end : 0 };
+      text: M.out.slice(from, end), size: M.out.length, next: end < M.out.length ? end : 0,
+      // Build 11: the same in every part, or the page changed between two of them (litectl look_page)
+      mark: `${lite.doc} ${M.out.length} ${M.total} ${location.href}` };
+    cutLateTitle(r);
     // A lean page with pictures still to come is not whole: text may wait for one of them.
     const po = pics && /^whole page/.test(M.mode) ? lite.picsOut() : 0;
     if (po) r.given = r.given.replace('(whole page', `(all but ${po} picture${po > 1 ? 's' : ''} and any text that waits for ${po > 1 ? 'them' : 'it'}: --pictures`);
@@ -2134,6 +2138,7 @@
     }
     const r = { doc: lite.doc, url: location.href, title: clean(document.title, 80),
       progress: `Outline of the whole page: ${all.length} headings, ${tw} words`, rows: lines };
+    cutLateTitle(r);
     if (!all.length) r.note = 'no headings on this page: litectl read --article or litectl find TEXT';
     if (i < all.length) r.more = `${all.length - i} more headings: litectl outline --from ${i + 1}`;
     const an = awayNote(I);
@@ -2302,7 +2307,7 @@
     if (list.reduce((n, b) => n + b.text.length, 0) < 300) r.note = 'no main article found on this page: litectl outline, litectl read --all or litectl find TEXT';
     r.part = `article (${root.tagName.toLowerCase()}${root.id ? '#' + root.id : ''})`;
     r.title = clean(document.title, 80);
-    return r;
+    return cutLateTitle(r);
   };
 
   // Short description of an element that is not ours, e.g. the thing covering a button.
@@ -2667,10 +2672,13 @@
   //   stale:   the address changed since the action, the text of the page before still stands;
   //   bare:    only a loading notice shows, or next to nothing while scripts still fetch.
   const READY_MS = 3000, SHORT = 80;
+  // (Build 11: not when only the query or the fragment differs and nothing is on its way: a
+  // sort, a filter or a tab may rightly keep its text.)
   // An address is another page's when more than an ordinary #anchor differs.
   const navKey = () => location.href.replace(/#(?![/!]).*$/, '');
   const LOADING = /^(?:(?:loading|fetching)(?:\W*$|\s+[\w-]+$|\b.{0,60}(?:\.\.\.|\u2026)$)|(?:please wait|one moment)\b.{0,60}$|(?:searching|working|processing|preparing)\b.{0,40}(?:\.\.\.|\u2026)$)/i;
-  let left = null;   // the page being left: { key, text, frames, at (when the address was seen to change) }
+  let left = null;   // the page being left: { key, path, title, text, order, frames, at (when the address was seen to change) }
+  let late = null;   // Build 11: { title, key, at }: the title of the page left, while its new address may still show it
   let actAt = 0, leftSeen = -1, actSeen = -1, bareAt = 0, bareOld = null, shortKey = null;
   // Rows of pictures with no words: a picture's address and description stand for the row.
   const picRows = () => {
@@ -2706,6 +2714,7 @@
   // Has the main text changed since the page that was left? New lines count, and lines that
   // went; not menus, page heads and feet, loading notices, "3 minutes ago", or the title that a
   // site reads out to screen readers when the address changes.
+  // Build 11: the same lines in a new order are new text too (a sort).
   const arrived = (was, now) => {
     const skip = menuLines();
     const title = document.title.toLowerCase();
@@ -2713,6 +2722,10 @@
     let words = 0, digits = 0, gone = 0, old = 0;
     for (const l of now.text) if (!was.text.has(l) && counts(l)) { if (/\p{L}/u.test(l)) words++; else digits++; }
     for (const l of was.text) if (/\p{L}/u.test(l) && counts(l)) { old++; if (!now.text.has(l)) gone++; }
+    // Only lines that show as often as before: one that came or went is judged above.
+    const a = now.text.counts, b = was.text.counts, both = (l) => a.get(l) === b.get(l) && counts(l);
+    const o1 = (was.order || []).filter(both), o2 = (now.order || []).filter(both);
+    if (o1.length === o2.length && o1.some((l, i) => l !== o2[i])) return true;
     return words > 0 || digits >= 3 || (gone > 0 && gone >= old / 20) || now.frames.some((u) => u && !was.frames.includes(u)) || picRows().some((p) => !was.pics.has(p));
   };
   // The main text when it is under SHORT characters (loading notices apart), else null.
@@ -2743,7 +2756,8 @@
   };
   // At the start of an action.
   const readyMark = () => {
-    if (!(left && left.at && navKey() !== left.key && !arrived(left, before))) left = { key: navKey(), text: before.text, frames: before.frames, pics: new Set(picRows()), menus: menuLines(), at: 0 };
+    // (a page still awaited stays so for its 3 s; after that what shows is the page there is)
+    if (!(left && left.at && performance.now() - left.at < READY_MS && navKey() !== left.key && !arrived(left, before))) left = { key: navKey(), path: location.pathname, title: document.title, text: before.text, order: before.order, frames: before.frames, pics: new Set(picRows()), menus: menuLines(), at: 0 };
     actAt = performance.now(); leftSeen = actSeen = -1; bareAt = 0;
     shortKey = shortText() ? navKey() : null;
   };
@@ -2763,7 +2777,11 @@
       if (!left.at) left.at = now;
       const same = leftSeen === lastMut;
       leftSeen = lastMut;
-      if (same || !arrived(left, textNow())) return { s: 'stale', wait: now - left.at < READY_MS, ago: Math.round((now - left.at) / 1000) };
+      if (same || !arrived(left, textNow())) {
+        const settled = location.pathname === left.path && !busy && !act && pendT <= 0 && pendN <= 0;
+        if (!settled) return { s: 'stale', wait: now - left.at < READY_MS };
+      }
+      if (location.pathname !== left.path) late = { title: left.title, key: navKey(), at: left.at };
       left = null;
     }
     const b = shortText();
@@ -2773,6 +2791,16 @@
     if (b.t === bareOld) return r;
     if (!bareAt) bareAt = now;
     if (now - bareAt < READY_MS) r.wait = true; else bareOld = b.t;
+    return r;
+  };
+
+  // Build 11: a site may set its title up to a second after its new text (GitHub). For 3 s after
+  // the address changed, a title that is still the old page's is left out, and the reply says so.
+  const cutLateTitle = (r) => {
+    if (late && performance.now() - late.at < READY_MS && navKey() === late.key && document.title === late.title) {
+      delete r.title;
+      r.title_left_out = 'the page still has the title of the page before it';
+    }
     return r;
   };
 

@@ -2176,18 +2176,12 @@ pub fn shell_word(s: &str) -> String {
 // Build 10: what ready_gate said for the read now under way in a tab, for its reply.
 thread_local! { static READY: RefCell<std::collections::HashMap<u32, Value>> = RefCell::new(Default::default()); }
 
-/// Build 10: put the page's answer (agent.js ready) into a reply. `old_text`: litectl gives no
-/// page text with it. Lite's own words only: these lines stand above the page block.
+/// Build 10: put the page's answer (agent.js ready) into a reply. Lite's own words only: these
+/// lines stand above the page block. Build 11: the page's text is always given with `stale:`,
+/// and it is not called the old page's: a page may well keep its text at both addresses.
 fn not_ready(r: &Value, out: &mut Value) {
     if r["s"] == "stale" {
-        let ago = r["ago"].as_u64().unwrap_or(0);
-        if ago < 10 {
-            out["stale"] = "address changed, text has not yet; wait TEXT".into();
-            out["old_text"] = true.into();
-        } else {
-            // Asked again later: the page may well keep its text at both addresses.
-            out["stale"] = format!("address changed {ago} s ago, text has not: this is still the text from before it changed").into();
-        }
+        out["stale"] = "the address changed but the text did not; if you expect new text: wait TEXT".into();
     } else if r["s"] == "bare" {
         out["not ready"] = if r["notice"] == true { "the page shows only a loading notice after 3 s; wait TEXT" } else { "the page shows almost no text after 3 s and is still fetching; wait TEXT" }.into();
     }

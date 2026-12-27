@@ -306,15 +306,6 @@ fn main() {
     };
     let reply = reply.trim();
     let parsed = serde_json::from_str::<serde_json::Value>(reply);
-    let held = parsed.as_ref().map(|v| v.get("old_text").is_some()).unwrap_or(false);
-    let parsed = parsed.map(|mut v| {
-        if let Some(o) = v.as_object_mut() {
-            hold_stale(&cmd, o);
-        }
-        v
-    });
-    let again = if held { parsed.as_ref().map(|v| v.to_string()).unwrap_or_default() } else { String::new() };
-    let reply = if held { again.as_str() } else { reply };
     let ok = parsed.as_ref().map(|v| v["ok"] == true).unwrap_or(false);
     // r9u fix9: `quit` returns once lite and its systemd-run starter have gone (10 s at
     // most), so a folder check straight after quit no longer finds them still running.
@@ -376,7 +367,7 @@ const SAFE: &[&str] = &[
     // document's HTTP status (a number lite read from the response).
     "drawn", "warning", "status", "adjusted",
     // Build 10: lite's own fixed sentences on a page that has not come yet.
-    "stale", "not ready",
+    "stale", "not ready", "title_left_out",
 ];
 /// Bookkeeping that an agent does not need. "tab" and "ms" are kept for the tab
 /// commands (open's new tab number, tab's switch time), dropped for page commands.
@@ -446,24 +437,7 @@ fn short_marks(out: &str) -> String {
 
 /// Drop from a reply what says the same thing twice, before it is printed (`--json`
 /// replies keep every field).
-/// Build 10: a read whose page still shows the text of the page before it (`old_text`, lite's
-/// drive.rs) gives none of it: the reply is an error that says what to wait for. Only for
-/// replies that are shown; litectl's own looks at the page go on as they are.
-fn hold_stale(cmd: &str, o: &mut serde_json::Map<String, serde_json::Value>) {
-    if o.remove("old_text").is_some() && (READS.contains(&cmd) || cmd == "look") {
-        let mut e = serde_json::Map::new();
-        e.insert("ok".into(), false.into());
-        e.insert("error".into(), format!("stale: {}", o.get("stale").and_then(|s| s.as_str()).unwrap_or("")).into());
-        e.insert("next".into(), "litectl read # after litectl wait with words the new page should have".into());
-        if let Some(t) = o.get("tab") {
-            e.insert("tab".into(), t.clone());
-        }
-        *o = e;
-    }
-}
-
 fn tidy(cmd: &str, o: &mut serde_json::Map<String, serde_json::Value>) {
-    o.remove("old_text"); // for hold_stale only
     let s = |o: &serde_json::Map<String, serde_json::Value>, k: &str| o.get(k).and_then(|v| v.as_str()).unwrap_or("").to_string();
     let ok = o.get("ok") == Some(&serde_json::Value::Bool(true));
     if cmd == "look" {
@@ -536,9 +510,26 @@ fn tidy(cmd: &str, o: &mut serde_json::Map<String, serde_json::Value>) {
     }
 }
 
+thread_local! {
+    /// Build 11: the `stale:` line of the last reply about the page, for the first line of a
+    /// `steps` or `look` that ends on it.
+    static STALE: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Build 11: a joined reply with `stale:` as its first line, when its last word on the page was that.
+fn stale_first(out: String) -> String {
+    match STALE.with(|s| s.borrow().clone()) {
+        Some(m) if !out.starts_with("stale: ") => format!("stale: {m}\n{out}"),
+        _ => out,
+    }
+}
+
 fn text_form(cmd: &str, o: serde_json::Map<String, serde_json::Value>) -> String {
     let mut o = o;
     tidy(cmd, &mut o);
+    if READS.contains(&cmd) || matches!(cmd, "look" | "open" | "click" | "fill" | "press" | "hover" | "drag" | "wait") {
+        STALE.with(|s| *s.borrow_mut() = o.get("stale").and_then(|v| v.as_str()).map(String::from));
+    }
     if let Some(a) = ADJUST.with(|a| a.borrow_mut().take()) {
         o.insert("adjusted".into(), a.into());
     }
@@ -632,6 +623,32 @@ fn text_form(cmd: &str, o: serde_json::Map<String, serde_json::Value>) -> String
 
 #[cfg(test)]
 mod tests {
+    // Build 11: a page that changes between two parts of a `look` is read once more.
+    #[test]
+    fn a_page_that_changed_between_parts_is_read_again() {
+        use std::io::{BufRead, Write};
+        let run = |parts: Vec<(&'static str, &'static str, u32)>| {
+            let dir = std::env::temp_dir().join(format!("lite-mixed-{}-{:?}", std::process::id(), std::thread::current().id()));
+            let _ = std::fs::create_dir_all(&dir);
+            let sock = dir.join(format!("s{}", parts.len()));
+            let _ = std::fs::remove_file(&sock);
+            let on = std::os::unix::net::UnixListener::bind(&sock).unwrap();
+            std::thread::spawn(move || for (text, mark, next) in parts {
+                let (mut c, _) = on.accept().unwrap();
+                let mut line = String::new();
+                std::io::BufReader::new(&c).read_line(&mut line).unwrap();
+                writeln!(c, "{}", serde_json::json!({"ok": true, "text": text, "mark": mark, "next": next, "url": mark})).unwrap();
+            });
+            super::look_page(&sock, &[], 6000, 12000).unwrap()
+        };
+        let o = run(vec![("README", "old", 6), ("es-nightly", "new", 0), ("Issues of ", "new", 10), ("rust", "new", 0)]);
+        assert_eq!((o["text"].as_str(), o["url"].as_str(), o.get("note"), o.get("mark")), (Some("Issues of rust"), Some("new"), None, None));
+        let o = run(vec![("a", "1", 1), ("b", "1", 0)]);
+        assert_eq!((o["text"].as_str(), o.get("note")), (Some("ab"), None));
+        let o = run(vec![("a", "1", 1), ("b", "2", 0), ("c", "3", 1), ("d", "4", 1), ("e", "4", 0)]);
+        assert!(o["note"].as_str().unwrap().contains("kept changing"));
+        assert_eq!(o["text"].as_str(), Some("cde")); // all of it, though it changed again
+    }
     use super::*;
     fn j(v: serde_json::Value) -> serde_json::Map<String, serde_json::Value> {
         v.as_object().unwrap().clone()
@@ -1336,9 +1353,9 @@ fn run_steps(sock: &PathBuf, raw: bool, steps: &[String]) -> ! {
         if !unmet.is_empty() && prod4("LITE_PROD4_UNTIL") {
             // Exit code stays 0 as documented (every step ran); the first line says the
             // loop's condition was never met.
-            print!("did: all {n} steps, but {} until loop(s) stopped unmet: {}{tried}\n{}", unmet.len(), unmet.join("; "), short_marks(&out));
+            print!("{}", stale_first(format!("did: all {n} steps, but {} until loop(s) stopped unmet: {}{tried}\n{}", unmet.len(), unmet.join("; "), short_marks(&out))));
         } else {
-            print!("did: all {n} steps{tried}\n{}", short_marks(&out));
+            print!("{}", stale_first(format!("did: all {n} steps{tried}\n{}", short_marks(&out))));
         }
     }
     std::process::exit(0)
@@ -1882,7 +1899,6 @@ fn run_one(sock: &PathBuf, reads: bool, s: &Step, next_snap: bool, next_reads: b
         e.insert("error".into(), "no answer from lite".into());
         return finish(s, e, next_reads, later_refs, reads);
     };
-    hold_stale(&s.cmd, &mut o);
     // Round 8: an `open` step waits for the page to load before the next step (a
     // snapshot settles: not loading and quiet), unless the next step is a snapshot.
     if reads && (s.cmd == "open" || s.cmd == "reload") && o.get("ok") == Some(&serde_json::Value::Bool(true)) && !next_snap {
@@ -3178,7 +3194,29 @@ fn reuse_open() -> bool {
 
 /// Round 9: one `look` call, all parts joined (lite sends at most 3000 characters of
 /// the answer per reply). `cap` bounds the joined text.
+/// Build 11: GitHub changed page between two parts, and the reply was half of each. Every part
+/// carries a mark of the page it was cut from; when they differ the page is read once more.
 fn look_page(sock: &PathBuf, qs: &[String], limit: u64, cap: usize) -> Result<serde_json::Map<String, serde_json::Value>, String> {
+    match look_parts(sock, qs, limit, cap, true)? {
+        (o, false) => Ok(o),
+        (was, _) => look_parts(sock, qs, limit, cap, false).map(|(mut o, mixed)| {
+            // (lite says these once only)
+            for k in ["playbook", "mode"] {
+                if let (None, Some(v)) = (o.get(k), was.get(k)) {
+                    o.insert(k.into(), v.clone());
+                }
+            }
+            if mixed {
+                o.insert("note".into(), "the page kept changing while it was read: parts of this text may be from different moments".into());
+            }
+            o
+        }),
+    }
+}
+
+/// The parts of one `look`, joined, and whether the page changed between them (`stop`: then
+/// the rest is not read).
+fn look_parts(sock: &PathBuf, qs: &[String], limit: u64, cap: usize, stop: bool) -> Result<(serde_json::Map<String, serde_json::Value>, bool), String> {
     let mut base = vec!["--limit".to_string(), limit.to_string()];
     for q in qs {
         base.push("--for".into());
@@ -3188,12 +3226,12 @@ fn look_page(sock: &PathBuf, qs: &[String], limit: u64, cap: usize) -> Result<se
     let mut first: Option<serde_json::Map<String, serde_json::Value>> = None;
     let mut text = String::new();
     let mut last_upto: Option<u64> = None;
+    let mut mixed = false;
     loop {
         let mut a = base.clone();
         a.push("--from".into());
         a.push(from.to_string());
         let mut o = ask(sock, "look", &a).ok_or("no answer from lite")?;
-        hold_stale("look", &mut o);
         if o.get("ok") != Some(&serde_json::Value::Bool(true)) {
             return Err(o.get("error").and_then(|e| e.as_str()).unwrap_or("look failed").to_string());
         }
@@ -3201,10 +3239,11 @@ fn look_page(sock: &PathBuf, qs: &[String], limit: u64, cap: usize) -> Result<se
         last_upto = o.get("given_upto").and_then(|g| g.as_u64());
         let next = o.get("next").and_then(|n| n.as_u64()).unwrap_or(0);
         let size = o.get("size").and_then(|n| n.as_u64()).unwrap_or(0);
-        if first.is_none() {
-            first = Some(o);
+        match &first {
+            Some(f) => mixed |= f.get("mark") != o.get("mark"),
+            None => first = Some(o),
         }
-        if next == 0 {
+        if (mixed && stop) || next == 0 {
             break;
         }
         if text.chars().count() >= cap {
@@ -3224,10 +3263,10 @@ fn look_page(sock: &PathBuf, qs: &[String], limit: u64, cap: usize) -> Result<se
     }
     let mut f = first.unwrap();
     f.insert("text".into(), text.into());
-    for k in ["next", "size", "tab", "given_upto", "total"] {
+    for k in ["next", "size", "tab", "given_upto", "total", "mark"] {
         f.remove(k);
     }
-    Ok(f)
+    Ok((f, mixed))
 }
 
 /// Round 9: press End until every query matches, the page stops growing, 15 presses or
@@ -3654,7 +3693,6 @@ fn run_look(sock: &PathBuf, args: &[String], raw: bool) -> ! {
             let cmd = w.remove(0);
             match ask(sock, &cmd, &w) {
                 Some(mut o) => {
-                    hold_stale(&cmd, &mut o);
                     let lines: Vec<serde_json::Value> = o.get("lines").and_then(|l| l.as_array()).cloned().unwrap_or_default();
                     if cmd == "console" {
                         o.insert("lines".into(), dedupe_lines(&lines).into());
@@ -3808,7 +3846,7 @@ fn run_look(sock: &PathBuf, args: &[String], raw: bool) -> ! {
                 println!("{}", serde_json::json!({"ok":true,"text":out}));
                 std::process::exit(0)
             }
-            print!("{}", short_marks(&out));
+            print!("{}", stale_first(short_marks(&out)));
             std::process::exit(0)
         }
     }
@@ -3994,7 +4032,6 @@ fn parts_all(sock: &PathBuf, flag: &str) -> Option<serde_json::Map<String, serde
     let mut text = String::new();
     for _ in 0..60 {
         let mut o = ask(sock, "read", &[flag.into(), "--from".into(), from.to_string()])?;
-        hold_stale("read", &mut o);
         if o.get("ok") != Some(&serde_json::Value::Bool(true)) {
             return Some(o); // refused: print lite's own reply
         }
