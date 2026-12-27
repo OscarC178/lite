@@ -1054,6 +1054,12 @@
               for (let x = h, k = 0; x && x.nodeType === 1 && k < 30; x = x.parentElement, k++) {
                 if (/^(fixed|sticky)$/.test(getComputedStyle(x).position)) { bar = !x.contains(e); break; }
               }
+              // Site test 91: nor when the cover is the input's own label beside it
+              // (a click presses that label).
+              if (!bar && e.tagName === 'INPUT' && (e.type === 'checkbox' || e.type === 'radio') && h && h.closest) {
+                const lb = h.closest('label');
+                if (lb && lb.parentElement === e.parentElement && !lb.htmlFor && e.parentElement.querySelectorAll('label').length === 1) bar = true;
+              }
               if (!bar) line += ' (covered by something else)';
             }
           }
@@ -2280,6 +2286,21 @@
     if (box === el && el.tagName === 'INPUT' && (el.type === 'checkbox' || el.type === 'radio') && el.labels) {
       const lb = [...el.labels].find(shown);
       if (lb) { const q = target(lb, n); if (q.ok !== false) return q; }
+    }
+    // Site test 91 (fomantic-ui.com): a checkbox, radio or switch whose input lies under
+    // a label beside it that is not tied to it by `for` (the page's script takes the
+    // click on either) was refused as covered by that label. A label with no `for`, in
+    // the input's own parent, the only label there and holding no control of its own,
+    // is that input's label: it is the thing a person presses.
+    if (box === el && hit && el.tagName === 'INPUT' && (el.type === 'checkbox' || el.type === 'radio') && el.parentElement) {
+      const lb = hit.closest ? hit.closest('label') : null;
+      if (lb && lb.parentElement === el.parentElement && !lb.htmlFor && !lb.control &&
+          el.parentElement.querySelectorAll('label').length === 1 && el.parentElement.querySelectorAll('input, select, textarea, button').length === 1) {
+        const lr = lb.getBoundingClientRect();
+        const x = lr.left + Math.min(lr.width / 2, 12), y = lr.top + lr.height / 2;
+        const h = at(x, y);
+        if (h && lb.contains(h)) return { x, y };
+      }
     }
     // Evals 3: a link whose words run over two lines has a box whose middle (and the
     // other four points) can lie on the paragraph around it, not on the link; it was
