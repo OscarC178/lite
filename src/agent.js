@@ -162,8 +162,12 @@
   const sinceLoad = () => {
     try { const n = performance.getEntriesByType('navigation')[0]; const e = n && n.loadEventStart; return e > 0 ? Math.round(performance.now() - e) : -1; } catch (_) { return -1; }
   };
+  // Build 8: a page with no script and no frame cannot change once it has loaded, so a read of
+  // it waits for no quiet time.
+  const noScripts = () => document.readyState === 'complete' && !document.scripts.length && !document.querySelector('iframe,frame,object,embed,meta[http-equiv=refresh i]')
+    && !performance.getEntriesByType('resource').some((r) => r.initiatorType === 'script');
   lite.idle = () => ({ doc: lite.doc, href: location.href.split('#')[0], ms: Math.round(performance.now() - lastMut), ready: document.readyState, sl: sinceLoad(), fade: fadeNow(), moving: movingNow(),
-    pt: Math.max(pendT, 0), pn: Math.max(pendN, 0), pf: Math.max(pendF, 0),
+    pt: Math.max(pendT, 0), pn: Math.max(pendN, 0), pf: Math.max(pendF, 0), plain: noScripts(),
     blank: /^http/.test(location.protocol) && !!document.body && !document.querySelector('a[href],button,input,img,canvas,video,svg,iframe')
       && !document.body.innerText.trim() });
   // Round 5 (LITE_SMART_WAIT): counts of timers/frames (pendT) and requests (pendN)
@@ -3059,11 +3063,11 @@
   // Which actions need --confirm (signed.rs): a control whose own name, label or address plainly
   // says that it pays, buys, deletes, posts, sends, signs out or closes an account. The answer
   // is why, or null. What says nothing, or has no name, is free.
-  const SAYS = /^(?:(?:yes|ok|permanently|confirm)\s+)*(?:(?:pay|buy|purchase|donate|delete|erase|publish|tweet|repost|send)\b|(?:post|reply|comment)\b(?! (?:by|of|on|code|office|options|menu|settings|details|actions|history|preview|\d))|order(?: now)?$|(?:place|submit|complete|confirm|make) (?:an? |my |your |the )?(?:order|purchase|payment)\b|remove (?:my |your |this |the )?(?:account|post|comment|message|photo|video)\b|(?:easy apply|submit (?:my |your |the )?application|apply now)\b(?! filter)|(?:close|deactivate|cancel|terminate) (?:my |your |this |the )?account\b|(?:apple|google|shop|amazon) pay\b|proceed to (?:pay(?:ment)?|check ?out)\b|checkout\b|check out(?: now)?$|transfer (?:money\b|(?:[£$€¥]|gbp|usd|eur) ?\d|\d[\d.]*(?: ?(?:£|€|gbp|usd|eur|pounds?|euros?|dollars?))?$))/;
+  const SAYS = /^(?:(?:yes|ok|permanently|confirm)\s+)*(?:(?:pay|buy|purchase|donate|delete|erase|publish|tweet|repost|send)\b|(?:post|reply|comment)\b(?! (?:by|of|on|code|office|options|menu|settings|details|actions|history|preview|\d))|order(?: now)?$|(?:place|submit|complete|confirm|make) (?:an? |my |your |the )?(?:order|purchase|payment)\b|remove (?:my |your |this |the )?(?:account|post|comment|message|photo|video)\b|(?:easy apply|submit (?:my |your |the )?application|apply now|apply (?:to|for) (?:this |the |a )?(?:job|role|position|vacancy|post))\b(?! filter)|(?:close|deactivate|cancel|terminate) (?:my |your |this |the )?account\b|(?:apple|google|shop|amazon) pay\b|proceed to (?:pay(?:ment)?|check ?out)\b|checkout\b|check out(?: now)?$|transfer (?:money\b|(?:[£$€¥]|gbp|usd|eur) ?\d|\d[\d.]*(?: ?(?:£|€|gbp|usd|eur|pounds?|euros?|dollars?))?$))/;
   const OUT = /\b(?:log ?(?:out|off)|sign ?out)\b/;
   // A plain link only goes somewhere, so only a name that is nothing but the act counts:
   // "Pay rises stall" and "Delete your account: how to" are links to read.
-  const LINK = /^(?:log ?(?:out|off)|sign ?out|(?:pay|buy|post|send|publish)(?: it)?(?: now)?|(?:post|send) (?:a |the )?(?:comment|reply|message)|(?:delete|remove|close|deactivate) (?:my |your |this |the )?(?:account|post|comment|message)|delete|place (?:my |your )?order|easy apply|submit (?:my |your |the )?application|apply now|proceed to (?:pay(?:ment)?|check ?out)|check ?out(?: now)?|transfer (?:money|(?:[£$€¥]|gbp|usd|eur) ?\d[\d.,]*))$/;
+  const LINK = /^(?:log ?(?:out|off)|sign ?out|(?:pay|buy|post|send|publish)(?: it)?(?: now)?|(?:post|send) (?:a |the )?(?:comment|reply|message)|(?:delete|remove|close|deactivate) (?:my |your |this |the )?(?:account|post|comment|message)|delete|place (?:my |your )?order|easy apply|submit (?:my |your |the )?application|apply now|apply (?:to|for) (?:this |the |a )?(?:job|role|position|vacancy|post)|proceed to (?:pay(?:ment)?|check ?out)|check ?out(?: now)?|transfer (?:money|(?:[£$€¥]|gbp|usd|eur) ?\d[\d.,]*))$/;
   const PLAIN = (nm) => (OUT.test(nm) && nm.length < 60) || nm.split(/\b(?:and|then)\b|[&+,;]/).some((p) => SAYS.test(p.trim()));
   // Words of a form's address. A form that only asks for a page (get) sends nothing.
   const formSays = (form, by) => {

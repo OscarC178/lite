@@ -45,7 +45,11 @@
   // the first snapshot can come as soon as that work ends. `base` is true until the load event.
   let base = 'LOADT' === 'on';
   let armed = base, depth = 0;
-  if (base) W.addEventListener('load', () => ST.call(W, () => { base = false; armed = false; }, 0), { once: true, capture: true });
+  if (base) W.addEventListener('load', () => ST.call(W, () => { base = false; armed = false; dropLate(); }, 0), { once: true, capture: true });
+  // Build 8: a read waits for loading's timers until 700 ms after the load event (drive.rs,
+  // load_work_ms). One due later than that cannot fire in time, so it is not waited for at all.
+  const dropLate = () => { const lim = performance.now() + 700; for (const [id, at] of [...due]) if (at > lim && timers.has(id)) { const e = timers.get(id); timers.delete(id); e(); } due.clear(); };
+  const due = new Map();
   // Speed round: timers longer than TMAX (default 1500 ms) are not waited for: BBC and
   // Wikipedia set 3-5 s housekeeping timers on every scroll. agent.js is told ('l+'), so a
   // reply with no visible change can say that a longer timer is still running.
@@ -334,6 +338,7 @@
     note('timer', +ms || 0, depth);
     ev('t+');
     const id = ST.call(this, wrap(fn, depth + 1, () => { timers.delete(id); end(); }), ms, ...a);
+    if (base) due.set(id, performance.now() + (+ms || 0));
     timers.set(id, end);
     return id;
   };

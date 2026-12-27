@@ -5338,6 +5338,10 @@ impl App {
                     let _ = tx.send(out);
                 }));
             }
+            // Build 8: an agent that could quit lite could start it again without the switch.
+            "quit" if crate::signed::agent_only() => reply(serde_json::json!({"ok":false,
+                "error":"lite was started for agents only (LITE_AGENT_ONLY), so no command can quit it: started again without that switch, it would not hold agents to the block list and --confirm; nothing was done",
+                "next":"litectl session end # closes your own tabs; whoever started lite stops it (systemctl --user stop, on its unit)"})),
             "quit" => {
                 // r9u fix9: lite's PID, so `litectl quit` can wait until lite has gone.
                 reply(serde_json::json!({"ok":true,"pid":std::process::id()}));

@@ -382,6 +382,9 @@ impl App {
             // Idea 1: after a settled smart action on this same document, a snapshot or
             // read needs only 50 ms of quiet (the action's causes are already followed).
             let quiet_want = match &r {
+                // Build 8: nothing on the page can change it (agent.js noScripts).
+                Ok(x) if quiet_want == quiet_ms() && free && !loading && x["plain"] == true
+                    && x["pt"].as_u64().unwrap_or(0) == 0 && x["pn"].as_u64().unwrap_or(0) == 0 => 0,
                 Ok(x) if quiet_want == quiet_ms() && free
                     && x["doc"].as_str().is_some()
                     && a.with(id, |t| t.smart_doc.as_deref() == x["doc"].as_str()).unwrap_or(false)
