@@ -279,6 +279,47 @@ Not shown: the quit fix passed in this one run; the fault it cures appeared in 1
 before, so one pass does not prove it. No real Mac has been measured. No AI has driven the
 Mac build on public sites. The branch is not merged: main is paused at the owner's side.
 
+## 27 December: the branch with the Linux fixes through site test 96 (`e846aed`)
+
+All on GitHub's hosted Apple-silicon Mac (a shared virtual machine; no real Mac was used).
+The branch `mac-first-read` is not merged into main.
+
+| Run | Source | Build, unit, smoke, quits, window, recipes | Checks (three groups) |
+|---|---|---|---|
+| 52108103966 | `646d3f3` (fixes through test 85) | cancelled by GitHub (no machine) | 149/151, 94/96, 135/138: 378 of 385, no new failure |
+| 52111852924 | `2695e05` (through test 88) | passed | group 1: 88/96 with 6 new failures (below); groups 0 and 2 cancelled |
+| 52112836430 | `a8e4ab5` (through test 91) | cancelled | group 0: 149/151, no new failure; groups 1 and 2 cancelled |
+| 52116517614 | `e846aed` (through test 96) | passed | group 1: 94/96, no new failure; groups 0 and 2 cancelled |
+
+"Passed" for the build job means: unit tests 35 and 4, smoke test, quit test 8 of 8 rounds,
+window test 6 of 6, recipes 8 of 8 twice (19 to 20 s and 18 s; Linux 17 s and 15 s).
+
+The 6 new failures of run 52111852924 were all in `test_prod3_replies.py` and had one cause:
+the alert that the file's first check opens was still open after `dialog dismiss`, and every
+later read was refused. Linux passes that file 13 of 13, the same group passed on the runs
+before and after, and it was not seen again. Cause not found: counted as a one-off, not
+cleared.
+
+Speed, two passes of `bench.py` in each run, median ms per command (Linux on the same day,
+in the cloud container, in the last column):
+
+| Command | 52111852924 | 52116517614 | Linux |
+|---|---|---|---|
+| small page: look | 190, 196 | 191, 189 | 165 |
+| small page: click that changes the page | 61, 59 | 62, 62 | 53 |
+| small page: fill | 59, 59 | 85, 64 | not listed here |
+| small page: five clicks in one command | 309, 263 | 346, 277 | 255 |
+| 6,000-element page: look | 263, 261 | 353, 286 | 255 |
+| 6,000-element page: click that changes the page | 164, 156 | 215, 181 | 105 to 140 |
+| 6,000-element page: five clicks in one command | 740, 731 | 885, 904 | 535 to 690 |
+
+So the Mac build is 10% to 20% slower than Linux on the small page and up to about 50%
+slower on a click on the large page, on a shared virtual machine whose own runs differ by
+up to 20%.
+
+Not on a Mac yet: the Linux fixes of site test 97 (hover on an aria-disabled control; the
+memory limit per web process is Linux only). No AI has driven the Mac build on public sites.
+
 ## Runs of 26 December, afternoon (where the Mac build stands)
 
 All on GitHub's hosted Mac (virtual Apple M1, 3 cores, macOS 15). Several jobs were
