@@ -20,6 +20,7 @@ class Lite(T.Lite):
 PORT = 18872
 A, B, C = (f"http://127.0.0.{i}:{PORT}" for i in (1, 2, 3))   # C: the block-listed one
 SEEN = []      # (host, path) of every request the local server got
+COOKIES = []   # (host, path, cookie) of those that carried one
 
 PAGES = {
     "/count": "<title>Count</title><button onclick=\"n.textContent=+n.textContent+1\">Count</button> <b id=n>0</b>",
@@ -111,10 +112,21 @@ PAGES |= {
 
 class H(http.server.BaseHTTPRequestHandler):
     def log_message(self, *a): pass
-    def do_POST(self): SEEN.append((self.headers.get("Host", ""), self.path)); self.send_response(200); self.send_header("Content-Length", "2"); self.end_headers(); self.wfile.write(b"ok")
+    def parse_request(self):
+        ok = super().parse_request()
+        if ok and self.headers.get("Cookie"): COOKIES.append((self.headers.get("Host", ""), self.path, self.headers["Cookie"]))
+        return ok
+    def do_POST(self):
+        path, _, q = self.path.partition("?")
+        if path != "/to": return self.posted()
+        SEEN.append((self.headers.get("Host", ""), self.path)); self.send_response(307); self.send_header("Location", q); self.send_header("Content-Length", "0"); self.end_headers()  # the form is to be sent on
+    def posted(self): SEEN.append((self.headers.get("Host", ""), self.path)); self.send_response(200); self.send_header("Content-Length", "2"); self.end_headers(); self.wfile.write(b"ok")
     def do_GET(self):
         path, _, q = self.path.partition("?"); SEEN.append((self.headers.get("Host", ""), self.path))
         if path == "/slow": time.sleep(1.5)
+        if path in ("/to", "/later"):  # sends the browser on to the address after the ?
+            if path == "/later": time.sleep(.3)
+            self.send_response(302); self.send_header("Location", q); self.send_header("Content-Length", "0"); return self.end_headers()
         if path in ("/who", "/setc"):
             b = f"<title>Who</title><p>Cookie: {self.headers.get('Cookie', 'none')}</p>".encode()
             self.send_response(200); self.send_header("Content-Type", "text/html"); self.send_header("Content-Length", str(len(b)))
@@ -447,7 +459,132 @@ def crawl():
         o = l2("crawl", B + "/c/"); check("crawl: a site the person signed in to is never crawled", l2.code == 1 and "signed-in" in o and not SEEN, o + str(SEEN))
 
 
-ALL = ["crawl", "fetch", "quotes", "signed", "blocked", "confirm", "typed", "first", "names", "reveal", "hints", "short", "lean", "ads"]
+def arrived(host, part=""): return [(h, p) for h, p in SEEN if h == host.split("//")[1] and p.startswith(part)]
+
+
+def stops():
+    # 1: a tab of the signed-in store sends nothing to a listed address, on another site or the same one.
+    with Lite("am-stops") as l:
+        F = l.dir + "/blocked.json"; put = lambda *x: open(F, "w").write(json.dumps({"t": x}))
+        person = dict(l.env); person.pop("LITE_SESSION"); agent = l.env; put(); l.env = person
+        for h in (B, C): l("signin", h + "/setc"); time.sleep(.7)
+        l.env = agent; o = l("look", C + "/who"); check("stops: before it is listed the other site is signed in", "who=owner" in o, o)
+        l("look", B + "/part/first"); l("look", B + "/count")
+        put("127.0.0.3", "127.0.0.2/part")
+        for name, host, part, T in (("another site", C, "", C + "/who?x"), ("a part of the same site", B, "/part", B + "/part/x")):
+            PAGES.update({"/moves": f"<title>Moves</title><p>moving</p><script>setTimeout(()=>{{location.href='{T}'}},50)</script>",
+                      "/meta": f"<title>Meta</title><meta http-equiv=refresh content='0;url={T}'><p>meta</p>",
+                      "/framed": f"<title>Framed</title><p>Words round it</p><iframe src='{T}'></iframe>",
+                      "/ways": f"<title>Ways</title><form action='{T}' method=post><input name=a value=1><button>Done</button></form><form action='{T}'><input name=b value=1><button>Look up</button></form>"
+                               f"<form action='{T}' method=post target=_blank><button>New tab</button></form><form action='/to?{T}' method=post><input name=c value=1><button>Round</button></form><button onclick=\"location.assign('{T}')\">Move</button>"
+                               f"<button onclick=\"fetch('{T}',{{method:'POST',credentials:'include',mode:'no-cors'}}).then(()=>o.textContent='went',()=>o.textContent='was refused')\">Fetch</button>"
+                               f"<button onclick=\"navigator.sendBeacon('{T}','x')\">Beacon</button><button onclick=\"fetch('/to?{T}',{{credentials:'include',mode:'no-cors'}}).then(()=>o.textContent='went',()=>o.textContent='was refused')\">Fetch round</button><p id=o></p>",
+                      "/parts": f"<title>Parts</title><script src='{T}'></script><link rel=stylesheet href='{T}'><img src='{T}'><p>Parts</p>"})
+            def quiet(what, o, said=True):
+                time.sleep(.25); got = arrived(host, part); check(f"stops: {name}: {what}: nothing arrives" + (", and it says so" if said else ""), not got and (not said or "block list" in o), str(got) + o)
+            for way, u in (("a redirect", "/to?" + T), ("a script move", "/moves"), ("a refresh", "/meta"), ("a frame", "/framed")):
+                SEEN.clear(); o = l("look", B + u); time.sleep(.3); quiet(way, o + l("read"))
+            for _ in range(2):
+                SEEN.clear(); l("open", B + "/later?" + T); o = l("click", "css:body"); quiet("a redirect, then a click at once", o + l("read"))
+            for b in ("Done", "Look up", "New tab", "Round", "Move"):
+                l("look", B + "/ways"); SEEN.clear(); o = l("click", b, "--confirm"); quiet(f"button {b}", o)
+            for b in ("Fetch", "Fetch round", "Beacon"):
+                l("look", B + "/ways"); SEEN.clear(); o = l("click", b); o2 = l("read"); quiet(f"button {b}", o, False)
+                if b != "Beacon": check(f"stops: {name}: {b}: the page is told it failed", "was refused" in o2, o2)
+            SEEN.clear(); COOKIES.clear(); l("look", B + "/parts", "--pictures"); time.sleep(.3); c = [x for x in COOKIES if x[0] == host[7:] and x[1].startswith(part + "/" if part else "/who")]
+            check(f"stops: {name}: a script, style or picture goes without the sign-in", not c, str(c) + str(SEEN))
+        l("look", B + "/parts", "--pictures"); o = l("query", "img"); r = re.search(r"\[(\d+)\]", o); SEEN.clear(); o = l("pictures", r[1] if r else "1"); check("stops: a picture there is not fetched by itself either", l.code == 1 and "block list" in o and not arrived(B, "/part/"), o + str(SEEN))
+        put(); l("look", B + "/part/first"); put("127.0.0.2/part"); SEEN.clear(); o = l("reload"); quiet("reload of a page listed meanwhile", o)
+        put(); l("look", B + "/part/first"); l("click", "css:body"); l("open", B + "/count"); l("look", B + "/hop"); put("127.0.0.2/part"); SEEN.clear(); l("back"); l("back"); time.sleep(.3); check("stops: back to one: nothing arrives", not arrived(B, "/part"), str(SEEN))
+        put("127.0.0.3"); o = l("look", B + "/who"); check("stops: the signed-in site itself still works", "who=owner" in o, o)
+        l("look", B + "/buttons"); SEEN.clear(); o = l("click", "Done"); check("stops: and its own forms are sent", did(None), o)
+
+
+def moment():
+    # 2: the page acted on is checked as the action is done, not as the command comes in.
+    with Lite("am-moment") as l:
+        open(l.dir + "/blocked.json", "w").write('["127.0.0.3"]'); l("look", A + "/count"); SEEN.clear()
+        for i, a in enumerate((["click", "Next"], ["click", "Next", "--confirm"], ["click", "css:#nameless"], ["fill", "Filter by", "Friends"], ["press", "Enter", "css:#nameless"], ["click", "Load more"], ["click", "Close"], ["hover", "Next"])):
+            l("open", A + ("/later?" if i % 2 else "/to?") + C + "/buttons"); o = l(*a); check(f"moment: open a page that leads there, then {' '.join(a)} at once", l.code == 1 and not sent(), o + str(SEEN))
+        check("moment: the page itself was opened to read", len(arrived(C, "/buttons")) >= 6, str(SEEN)); o = l("read"); check("moment: and can be read", "Pay now" in o, o)
+        for _ in range(3):
+            SEEN.clear(); l("open", A + "/later?" + B + "/buttons"); o = l("click", "Next"); check("moment: the same on an ordinary site is free", l.code == 0 and did("next"), o)
+
+
+def inside():
+    # 3: a blank frame is part of the page it sits in.
+    W = "<button onclick=\"parent.fetch('/did?blank')\">Blank press</button><input aria-label=Blank>"
+    PAGES["/blank"] = f"<title>Blank</title><p>Holder</p><iframe id=f width=300 height=80></iframe><iframe srcdoc=\"<button onclick=&quot;parent.fetch('/did?srcdoc')&quot;>Srcdoc press</button>\" width=300 height=80></iframe><script>f.contentDocument.body.innerHTML={json.dumps(W)}</script>"
+    PAGES["/holds"] = f"<title>Holds</title><iframe src={C}/blank width=600 height=400></iframe>"; PAGES["/holds-free"] = f"<title>Holds</title><iframe src={B}/blank width=600 height=400></iframe>"
+    with Lite("am-inside") as l:
+        open(l.dir + "/blocked.json", "w").write('["127.0.0.3"]')
+        for n, w in (("Blank press", "blank"), ("Srcdoc press", "srcdoc")):
+            for page in ("/holds", ""):
+                l("look", (A + page) if page else C + "/blank"); SEEN.clear(); o = l("click", n, "--confirm"); check(f"inside: {n}, {'in a listed frame' if page else 'on a listed page'}: refused", l.code == 1 and "block list" in o and not sent(), o + str(SEEN))
+            l("look", A + "/holds-free"); SEEN.clear(); o = l("click", n); check(f"inside: {n}, in an ordinary site's frame: free", l.code == 0 and did(w), o)
+            l("look", A + "/blank"); SEEN.clear(); o = l("click", n); check(f"inside: {n}, on an ordinary page: free", l.code == 0 and did(w), o)
+        # 6: a point on a listed frame.
+        l("look", A + "/holds"); o = l("click", "css:iframe"); check("inside: a point on a listed frame is not said to be clicked", l.code == 1 and "clicked" not in o and "block list" in o, o)
+        o = l("click", "css:body", "--at", "60,60"); check("inside: nor with --at", l.code == 1 and "did: clicked" not in o and "block list" in o, o)
+        l("look", A + "/holds-free"); o = l("click", "css:iframe"); check("inside: an ordinary frame is as before", "block list" not in o, o)
+
+
+def sendsto():
+    # 4: an ordinary page may not send to a listed site.
+    def page(T): return (f"<title>Sends</title><form action={T}/did method=post><input name=a value=1><button>Done</button></form><form action={T}/found><input name=q value=1><button>Look up</button></form>"
+        f"<form action={T}/did method=post target=_blank><button>New tab</button></form><button onclick=\"fetch('{T}/did?f',{{method:'POST',mode:'no-cors'}}).then(()=>o.textContent='went',()=>o.textContent='was refused')\">Fetch</button>"
+        f"<button onclick=\"navigator.sendBeacon('{T}/did?b','x')\">Beacon</button><button onclick=\"x=new XMLHttpRequest;x.open('POST','{T}/did?x');x.send('1')\">Xhr</button>"
+        f"<button onclick=\"d=document.createElement('form');d.method='post';d.action='{T}/did';document.body.append(d);d.submit()\">Script form</button><a href={T}/count>A link there</a><p id=o></p>")
+    PAGES["/sends"], PAGES["/sends-free"] = page(C), page(B); names = ("Done", "Look up", "New tab", "Script form", "Fetch", "Beacon", "Xhr")
+    PAGES["/own"] = "<title>Own</title><p id=o>empty</p><script>fetch('/found?own').then(r=>r.text()).then(t=>o.textContent='filled in')</script>"
+    with Lite("am-sendsto") as l:
+        F = l.dir + "/blocked.json"; open(F, "w").write('["127.0.0.3"]')
+        for n in names:
+            l("look", A + "/sends"); SEEN.clear(); o = l("click", n, "--confirm"); time.sleep(.3); got = arrived(C); check(f"sendsto: {n} to a listed site: nothing arrives", not got, str(got) + o)
+            if n in names[:4]: check(f"sendsto: {n}: and it says so", "block list" in o, o)
+            l("look", A + "/sends-free"); SEEN.clear(); o = l("click", n, "--confirm"); time.sleep(.2); check(f"sendsto: {n} to an ordinary site: sent", arrived(B), str(SEEN) + o)
+        o = l("look", A + "/sends"); SEEN.clear(); o = l("steps", "click Done", "read"); check("sendsto: said in steps too", "block list" in o and not arrived(C), o)
+        l("look", A + "/sends"); o = l("click", "A link there"); check("sendsto: a link there still opens it to read", l.code == 0 and arrived(C, "/count"), o)
+        o = l("look", C + "/own"); o += l("read"); check("sendsto: a listed page may fetch its own words", "filled in" in o, o)
+        open(F, "w").write("[]"); l("look", A + "/sends"); SEEN.clear(); o = l("click", "Done"); check("sendsto: not listed: sent, as soon as the list says so", did(None), o)
+        open(F, "w").write('["127.0.0.3"]'); SEEN.clear(); o = l("reload", "--confirm"); time.sleep(.4); check("sendsto: reload --confirm never sends it again to a site listed by then", l.code == 1 and "block list" in o and not arrived(C), str(SEEN) + o)
+        l("look", A + "/sends-free"); l("click", "Done"); SEEN.clear(); o = l("reload", "--confirm"); time.sleep(.4); check("sendsto: and does to an ordinary one", did(None), str(SEEN) + o)
+
+
+def words():
+    # 5: press KEY css:... keeps --confirm. 6: more words that ask.
+    asks = ("Proceed to pay", "Checkout", "Proceed to checkout", "Transfer £50", "Transfer money", "Transfer 50 GBP"); free = ("Check out our boats", "Transfer files", "Transfer 3 photos", "Proceed", "Pay rises explained")
+    PAGES["/words"] = "<title>Words</title>" + "".join(f"<button id=b{i} onclick=\"fetch('/did?w{i}')\">{n}</button> " for i, n in enumerate(asks + free)) + "<div class=box><button id=p onclick=\"fetch('/did?p')\">Post</button></div>"
+    with Lite("am-words") as l:
+        l("look", A + "/words")
+        for t in ("css:#p", "css:.box button"):
+            SEEN.clear(); o = l("press", "Enter", t); check(f"words: press Enter {t} asks", l.code == 1 and "needs --confirm" in o and not sent(), o)
+            o = l("press", "Enter", t, "--confirm"); check(f"words: and is done with --confirm", l.code == 0 and did("p"), o)
+            SEEN.clear(); o = l("steps", f"press Enter {t} --confirm"); check(f"words: in steps too", l.code == 0 and did("p"), o)
+        for i, n in enumerate(asks + free[:-1]):
+            SEEN.clear(); o = l("click", n)
+            if n in free: check(f"words: {n} is free", l.code == 0 and did(f"w{i}"), o); continue
+            check(f"words: {n} asks", l.code == 1 and "needs --confirm" in o and not sent(), o); o = l("click", n, "--confirm"); check(f"words: {n} works with --confirm", l.code == 0 and did(f"w{i}"), o)
+        shipped = json.load(open(T.ROOT + "/src/blocked.json")); have = [x for g in shipped.values() for x in g["sites"]]
+        for x in ("myaccount.google.com", "tsb.co.uk", "firstdirect.com", "chase.co.uk", "mail.yahoo.com", "outlook.office365.com"): check(f"words: {x} is on the list as it comes", x in have)
+
+
+def agentonly():
+    # 8: LITE_AGENT_ONLY=1: every command is an agent's, and only the person's own files count.
+    with Lite("am-only", LITE_AGENT_ONLY="1") as l:
+        open(l.dir + "/blocked.json", "w").write('["127.0.0.3"]'); open(l.dir + "/confirm-off.json", "w").write('{"127.0.0.1":"always"}')
+        l("look", A + "/buttons"); named = dict(l.env); hidden = dict(l.env); hidden.pop("LITE_SESSION"); hidden.pop("LITE_AGENT_ONLY")
+        for who, env in (("a named session", named), ("no session name", hidden), ("a blank name", dict(hidden, LITE_SESSION=" ")), ("a name that is not one", dict(hidden, LITE_SESSION="a b!"))):
+            l.env = env; l("look", A + "/buttons"); SEEN.clear(); o = l("click", "Post"); check(f"agentonly: {who}: Post asks, whatever a setting says of the confirm", l.code == 1 and "needs --confirm" in o and not sent(), o)
+            for a in (["confirm"], ["confirm", "off", "127.0.0.1"], ["signin", B + "/setc"]):
+                o = l(*a); check(f"agentonly: {who}: {' '.join(a)[:20]} is refused", l.code == 1 and "person" in o, o)
+        o = l("look", C + "/buttons"); check("agentonly: a list named by a setting does not count", "block_list" not in o and "Pay now" in o, o)
+        l.env = named
+    with Lite("am-only2") as l:  # a lite started without it, and an agent whose launcher set it
+        l("look", A + "/count"); l.env.pop("LITE_SESSION"); l.env["LITE_AGENT_ONLY"] = "1"; o = l("confirm"); check("agentonly: set for the agent alone, a nameless command is still an agent's", l.code == 1 and "only a person" in o, o)
+
+
+ALL = ["stops", "moment", "inside", "sendsto", "words", "agentonly", "crawl", "fetch", "quotes", "signed", "blocked", "confirm", "typed", "first", "names", "reveal", "hints", "short", "lean", "ads"]
 if __name__ == "__main__":
     for ip in ("127.0.0.1", "127.0.0.2", "127.0.0.3"):
         s = http.server.ThreadingHTTPServer((ip, PORT), H); s.daemon_threads = True
