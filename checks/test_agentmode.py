@@ -132,6 +132,10 @@ class H(http.server.BaseHTTPRequestHandler):
             self.send_response(200); self.send_header("Content-Type", "text/html"); self.send_header("Content-Length", str(len(b)))
             if path == "/setc": self.send_header("Set-Cookie", "who=owner; Max-Age=9999; Path=/")
             self.end_headers(); return self.wfile.write(b)
+        if path.startswith("/mod-"):  # a page script that takes 1.2 s to come (build 10)
+            time.sleep(1.2); b = MODS[path[5:]].encode(); self.send_response(200); self.send_header("Content-Type", "text/javascript"); self.send_header("Content-Length", str(len(b))); self.end_headers()
+            try: return self.wfile.write(b)
+            except OSError: return
         if path in ("/p.png", "/ad.js"):
             b, t = (png(), "image/png") if path == "/p.png" else (b"b.textContent='advert here'", "text/javascript")
             self.send_response(200); self.send_header("Content-Type", t); self.send_header("Content-Length", str(len(b))); self.end_headers()
@@ -779,7 +783,72 @@ def early():
         o = l("steps", f"open {A}/e-form", "fill css:input[name=q] boats", "press Enter", 'wait "Answer"', "click Answer", "read"); check(f"early: a search, its answer waited for and pressed ({l.ms:.0f} ms)", l.code == 0 and "Count" in o and l.ms < 1300, o)
 
 
-ALL = ["slow15", "slow15u", "slow30", "slow30u", "notend", "elsewhere", "early", "ends", "fails", "formlist", "spellings", "stops", "moment", "inside", "sendsto", "words", "apply2", "agentonly", "crawl", "fetch", "quotes", "signed", "blocked", "confirm", "typed", "first", "names", "reveal", "hints", "short", "lean", "ads"]
+MODS = {"issues": "m.innerHTML='<h1>Issues</h1><p>Leaking tap in the boathouse</p>'", "found": "m.innerHTML='<h1>Results</h1><p>serde, a serialization framework</p>'",
+        "box": "setTimeout(()=>document.body.insertAdjacentHTML('beforeend','<div role=dialog><input class=box aria-label=\"Search docs\"> Type to search the docs</div>'),500)"}
+
+
+def ready():
+    # Build 10, 1 and 2: never the old page's text under a new address, nor a loading notice as the page. The page's
+    # next part comes with a script (import), as on GitHub, crates.io and react.dev, 1.2 s after it is asked for.
+    old = "".join(f"<p>Old words of the code page, line {i}</p>" for i in range(8))
+    spa = lambda js: f"<title>Repo</title><nav><a href=/r-issues onclick=\"{js};return false\">Issues</a> <b id=nv>Code</b></nav><main id=m>{old}</main>"
+    PAGES["/r-spa"] = spa("history.pushState(0,'','/r-issues');document.title='Issues';nv.textContent='Issues tab';import('/mod-issues')")
+    PAGES["/r-late"] = spa("setTimeout(()=>{history.pushState(0,'','/r-issues');setTimeout(()=>{m.innerHTML='<p>Leaking tap in the boathouse</p>'},1800)},20)")
+    PAGES["/r-never"] = spa("history.pushState(0,'','/r-issues')")
+    PAGES["/r-anchor"] = spa("location.hash='part2'")
+    PAGES["/r-less"] = "<title>Boats</title><button onclick=\"history.pushState(0,'','?type=kayak');document.querySelectorAll('.s').forEach(e=>e.remove())\">Kayaks</button><ul>" + "".join(f"<li class={'s' if i % 2 else 'k'}>{'Sloop' if i % 2 else 'Kayak'} number {i} at the long pontoon</li>" for i in range(8)) + "</ul>"
+    PAGES["/r-load"] = "<title>Search</title><header><a href=/count>Home</a></header><main id=m>Loading search results...</main><script>import('/mod-found')</script>"
+    PAGES["/r-bare"] = "<title>Search</title><header><a href=/count>Home</a></header><main id=m><h1>Try it</h1></main><script>import('/mod-found')</script>"
+    PAGES["/r-stuck"] = "<title>Search</title><header><a href=/count>Home</a></header><main id=m>Loading search results...</main><p></p><script>/* never */</script>"
+    PAGES["/r-box"] = f"<title>Docs</title><button onclick=\"import('/mod-box')\">Search</button><main>{old}</main>"
+    PAGES["/r-short"] = "<title>Short</title><p id=o>Tide: low</p><button onclick=\"o.textContent='Tide: high'\">Turn</button><script>1</script>"
+    with Lite("am-ready") as l:
+        l("look", A + "/count")
+        for p in ("spa", "late"):
+            for cmd, a in (("look", ["click Issues"]), ("steps", ["click Issues", "read"]), ("steps", ["click Issues", 'find "Leaking tap"'])):
+                o = l(cmd, ("open " if cmd == "steps" else "") + f"{A}/r-{p}", *a); check(f"ready: {p}: {cmd} {a[-1]}: the new page's text, none of the old ({l.ms:.0f} ms)", l.code == 0 and "Leaking tap" in o and "Old words" not in o and "stale" not in o and l.ms < 3500, o)
+        l("look", A + "/r-spa"); o = l("click", "Issues"); check(f"ready: a click alone: its reply has the new text ({l.ms:.0f} ms)", l.code == 0 and "Leaking tap" in o and "stale" not in o and l.ms < 3000, o)
+        for cmd, a in (("look", ["click Issues"]), ("steps", ["click Issues", "read"]), ("steps", ["click Issues", "read --all"]), ("steps", ["click Issues", "query p"])):
+            o = l(cmd, ("open " if cmd == "steps" else "") + f"{A}/r-never", *a); check(f"ready: the text never comes: {cmd} {a[-1]}: stale, exit 1, no text ({l.ms:.0f} ms)", l.code == 1 and "stale: address changed, text has not yet; wait TEXT" in o.splitlines()[0] and "Old words" not in o and 2800 < l.ms < 5000, o)
+        l("look", A + "/r-never"); o = l("click", "Issues"); check(f"ready: a click alone: stale is its first line ({l.ms:.0f} ms)", l.code == 0 and o.startswith("stale: address changed, text has not yet; wait TEXT\n") and "Old words" not in o and l.ms < 4000, o)
+        o = l("read"); check(f"ready: a read straight after: no old text, no second wait ({l.ms:.0f} ms)", l.code == 1 and "stale:" in o.splitlines()[0] and "Old words" not in o and l.ms < 1000, o)
+        o = l("--json", "read"); check("ready: as JSON too", '"ok":false' in o and "Old words" not in o, o)
+        time.sleep(7.5); o = l("read"); check("ready: asked again after 10 s: the text, called what it is", l.code == 0 and o.startswith("stale: address changed 1") and "Old words" in o, o)
+        o = l("look", A + "/r-anchor", "click Issues"); check(f"ready: a #part of the page is no new page ({l.ms:.0f} ms)", l.code == 0 and "Old words" in o and "stale" not in o and l.ms < 1500, o)
+        o = l("look", A + "/r-less", "click Kayaks"); check(f"ready: a filter that only takes rows away is an answer ({l.ms:.0f} ms)", l.code == 0 and "Kayak number 2" in o and "Sloop" not in o and l.ms < 1500, o)
+        for p in ("load", "bare"):
+            for a in (["look", f"{A}/r-{p}"], ["steps", f"open {A}/r-{p}", "read"]):
+                o = l(*a); check(f"ready: {p}: {a[0]}: the results, not the notice ({l.ms:.0f} ms)", l.code == 0 and "serialization" in o and "Loading" not in o and "not ready" not in o and l.ms < 3000, o)
+        o = l("look", A + "/r-stuck"); check(f"ready: a notice that stays: said first ({l.ms:.0f} ms)", o.startswith("not ready: the page shows only a loading notice") and "wait TEXT" in o.splitlines()[0] and 2500 < l.ms < 4500, o)
+        o = l("read"); check(f"ready: ...and not waited for again ({l.ms:.0f} ms)", o.startswith("not ready:") and l.ms < 1000, o)
+        o = l("steps", f"open {A}/r-box", "click Search", "read"); check(f"ready: a box whose script is still coming: steps ({l.ms:.0f} ms)", l.code == 0 and "Type to search" in o, o)
+        l("look", A + "/r-box"); o = l("click", "Search"); check(f"ready: ...and a click alone ({l.ms:.0f} ms)", l.code == 0 and "Type to search" in o and "no visible change" not in o, o)
+        PAGES["/r-pics"] = "<title>Pics</title>" + "".join(f"<img src='/p.png?{i}{'x' * 180}' alt='Boat {i} {'of many colours ' * 8}' width=60 height=40>" for i in range(12)) + "".join(f"<p>Line {i} of the harbour book</p>" for i in range(200))
+        o = l("look", A + "/r-pics", "--limit", "8000"); check("ready: a full part and many pictures: text, not raw data cut short", l.code == 0 and "Line 199 of" in o and "cut:" not in o and '{"' not in o, o)
+        o = l("look", A + "/r-short"); check(f"ready: a short page that is whole is not waited for ({l.ms:.0f} ms)", l.code == 0 and "Tide: low" in o and "not ready" not in o and l.ms < 900, o)
+        o = l("click", "Turn"); check(f"ready: ...nor after a click on it ({l.ms:.0f} ms)", l.code == 0 and "Tide: high" in o and "not ready" not in o and l.ms < 700, o)
+
+
+def small10():
+    # Build 10, 3 to 6: page 1 kept, fill css: waits, pictures as rows, a stray backslash.
+    with Lite("am-small10") as l:
+        l("look", A + "/count")
+        PAGES["/stuck"] = slow_page("on", .1, False, "plain", stuck=1)
+        o = l("steps", f"open {A}/stuck", 'repeat 9: read; click "Next page"'); check("small10: the first press brings nothing: page 1 is in the reply", l.code == 1 and "may not be the end" in o and "Slow row 1-1" in o, o)
+        PAGES["/f-late"] = "<title>Late field</title><p>Words</p><script>setTimeout(()=>{document.body.insertAdjacentHTML('beforeend','<input class=box aria-label=Box oninput=\"this.after(this.value)\">')},2500)</script>"
+        o = l("steps", f"open {A}/f-late", "fill css:.box rope", "read"); check(f"small10: fill css: waits for its field ({l.ms:.0f} ms)", l.code == 0 and "rope" in o and l.ms < 4500, o)
+        o = l("steps", f"open {A}/count", "fill css:.nobox rope"); check(f"small10: ...5 s at most ({l.ms:.0f} ms)", l.code == 1 and "no shown element matches" in o and 4500 < l.ms < 7000, o)
+        o = l("steps", f"open {A}/count", "fill css:[[ rope"); check(f"small10: ...and not for what is no selector ({l.ms:.0f} ms)", l.code == 1 and l.ms < 1500, o)
+        for how, alt, d in (("list", 1, 1.5), ("list", 0, 1.5), ("grid", 0, .3)):
+            w = ("<li>", "</li>") if how == "list" else ("", "")
+            PAGES["/pics10"] = (f"<title>Pics</title><h1>Gallery</h1><div id=u></div><p id=g></p><button id=n>Next page</button><script>let k=0;const u=document.querySelector('#u'),g=document.querySelector('#g'),n=document.querySelector('#n');"
+                                f"const go=()=>{{k++;u.innerHTML=[1,2,3].map(i=>'{w[0]}<img width=60 height=40 src=/p.png?'+k+'-'+i+'{' alt=\"Slow row \'+k+\'-\'+i+\'\"' if alt else ''}>{w[1]}').join('');g.textContent='Page '+k;n.disabled=k>2}};go();n.onclick=()=>setTimeout(go,{d * 1000:.0f})</script>").replace("\\'", "'")
+            o = l("steps", f"open {A}/pics10", 'repeat 9: click "Next page"; query img --attrs'); check(f"small10: rows of pictures ({how}, {'described' if alt else 'bare'}, {d} s): every page ({l.ms:.0f} ms)", l.code == 0 and "no more pages after 2 presses" in o and "2-1" in o and "3-1" in o, o)
+        for a in (["data", "article.p", "title=h3\\ a@title"], ["steps", "data article.p title=h3\\ a@title price=b"], ["steps", "data 'article.p' 'title=h3\\ a@title'"]):
+            l("look", A + "/shop"); o = l(*a); check(f"small10: a stray backslash: {a[-1]}", l.code == 0 and "Rope of many colours number 2" in o and "read_as: h3 a " in o, o)
+
+
+ALL = ["ready", "small10", "slow15", "slow15u", "slow30", "slow30u", "notend", "elsewhere", "early", "ends", "fails", "formlist", "spellings", "stops", "moment", "inside", "sendsto", "words", "apply2", "agentonly", "crawl", "fetch", "quotes", "signed", "blocked", "confirm", "typed", "first", "names", "reveal", "hints", "short", "lean", "ads"]
 if __name__ == "__main__":
     for ip in ("127.0.0.1", "127.0.0.2", "127.0.0.3"):
         s = http.server.ThreadingHTTPServer((ip, PORT), H); s.daemon_threads = True
