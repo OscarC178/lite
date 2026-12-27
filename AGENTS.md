@@ -63,6 +63,7 @@ of it** (`progress:` or `given:` shows a part was left out).
 - `signed_in: yes`: the person signed in on this site by hand. Never type a password.
 - `block_list: yes`: a bank, mail, tax or password site. You may read it, signed out, and
   nothing else; `--confirm` does not help. Never change the list, or where the confirm is off.
+  `block_list: ... stopped before anything was sent`: a page tried to send there. Report it.
 - Exit 0 = ok, 1 = refused or error (`error:`, then `next:` what to do).
 - A litectl that was killed may have acted: `look` first. A form is never sent twice by lite.
 - `opened: tab N`: a tab the page opened; `tab N` goes to it.

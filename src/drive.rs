@@ -813,6 +813,7 @@ impl App {
         let dl_before = crate::downloads::count();
         let is_act = matches!(r.cmd.as_str(), "click" | "press" | "fill");
         let (me_ob, by_agent) = (self.me.clone(), r.session.is_some());
+        let tells = matches!(r.cmd.as_str(), "snapshot" | "read" | "find" | "outline" | "query" | "data" | "look" | "wait");
         // fix3: requests started from here on that fail are named in the action's reply.
         let net_before = crate::netlog::seq();
         // prod6 (LITE_NOSCRIPT_GUARD): in a tab whose page scripts are off (mode
@@ -825,6 +826,11 @@ impl App {
             // The page may have moved to a block-listed address while the command ran.
             if let Some(no) = me_ob.upgrade().and_then(|a| a.out_of_bounds(id, by_agent)) {
                 return send(no);
+            }
+            // Something the page tried to send to a block-listed address was stopped.
+            // A read says it each time; an action once. `settle` and the like do not show it.
+            if let Some(m) = me_ob.upgrade().filter(|_| by_agent && (is_act || tells)).and_then(|a| a.with(id, |t| if is_act { t.listed_said.take() } else { t.listed_said.clone() }).flatten()) {
+                v["block_list"] = m.into();
             }
             // prod6: "this page has no agent script" told an agent nothing it could act on.
             // Say why in plain words and what to do next.
@@ -1148,15 +1154,16 @@ impl App {
                 d.insert_value("b64", &b64.to_variant());
                 d.insert_value("type", &mime.to_variant());
                 let argv = d.end();
+                let guard = if by_agent { crate::signed::js_guard(&crate::signed::js_list()) } else { String::new() };
                 view.call_async_javascript_function(
-                    "return window.__lite && window.__lite.upload ? window.__lite.upload(n, doc || null, name, b64, type) : null",
+                    &format!("{guard}return window.__lite && window.__lite.upload ? window.__lite.upload(n, doc || null, name, b64, type) : null"),
                     Some(&argv), Some(WORLD), None, None::<&gio::Cancellable>,
                     crate::control::gjs("drive.rs:986", move |res| {
                         let v: Value = res.ok().and_then(|x| x.to_json(0)).and_then(|s| serde_json::from_str(s.as_str()).ok()).unwrap_or(Value::Null);
                         match v {
                             Value::Object(mut o) => {
                                 o.insert("tab".into(), id.into());
-                                send(Value::Object(o))
+                                send(crate::signed::listed_reply(Value::Object(o)))
                             }
                             _ => send(json!({"ok":false,"error":"this page has no agent script"})),
                         }
@@ -1416,9 +1423,14 @@ impl App {
                 let off = crate::signed::confirm_off(&self.view_of(id).and_then(|v| v.uri()).map(|u| u.to_string()).unwrap_or_default());
                 let judge = if session.is_none() { 0 } else if args.iter().any(|a| a == "--confirm") { 2 } else if off.is_some() { 3 } else { 1 };
                 args.retain(|a| a != "--confirm");
+                // The block list goes with the action and is checked in the document acted on.
+                let listed = if session.is_some() && crate::signed::acts_on_page(&kind, &args) { crate::signed::js_list() } else { Value::Null };
+                let guard = crate::signed::js_guard(&listed);
+                let listed_frames = if listed.is_null() { Value::Null } else { crate::frames::listed_frames(id, "") };
                 let send = {
                     let (cmd, given) = (r.cmd.clone(), r.args.clone());
-                    move |mut v: Value| {
+                    move |v: Value| {
+                        let mut v = crate::signed::listed_reply(v);
                         if v["held"] == true {
                             return send(crate::signed::refusal(v["error"].as_str().unwrap_or(""), &cmd, &given));
                         }
@@ -1583,7 +1595,7 @@ impl App {
                 if let Some(n) = n.filter(|n| *n >= crate::frames::BASE) {
                     return match crate::frames::by_k(id, n / crate::frames::BASE) {
                         Some((fid, _, _)) => {
-                            let opts = serde_json::from_str::<Value>(&format!("{{\"at\":{at_js},\"hover\":{hover_js},\"dragTo\":{drag_js},\"right\":{right_js},\"dbl\":{dbl_js},\"hold\":{hold_js},\"judge\":{judge},\"signed\":{signed}}}")).ok();
+                            let opts = serde_json::from_str::<Value>(&format!("{{\"at\":{at_js},\"hover\":{hover_js},\"dragTo\":{drag_js},\"right\":{right_js},\"dbl\":{dbl_js},\"hold\":{hold_js},\"judge\":{judge},\"signed\":{signed},\"listed\":{listed}}}")).ok();
                             crate::frames::ACT_OPTS.with(|o| *o.borrow_mut() = opts);
                             crate::frames::act(self, id, fid, Some(n), kind, arg, wait, Rc::new(send))
                         }
@@ -1606,9 +1618,9 @@ impl App {
                 let frame_hits = FRAME_HITS.with(|f| std::mem::take(&mut *f.borrow_mut()));
                 let typed_js = typed_ref.as_deref().map(js_str).unwrap_or_else(|| "null".into());
                 // Web test 17: kept for a click by name that turns out to be in a frame.
-                let frame_opts = serde_json::from_str::<Value>(&format!("{{\"at\":{at_js},\"hover\":{hover_js},\"dragTo\":{drag_js},\"right\":{right_js},\"dbl\":{dbl_js},\"hold\":{hold_js},\"judge\":{judge},\"signed\":{signed}}}")).ok();
+                let frame_opts = serde_json::from_str::<Value>(&format!("{{\"at\":{at_js},\"hover\":{hover_js},\"dragTo\":{drag_js},\"right\":{right_js},\"dbl\":{dbl_js},\"hold\":{hold_js},\"judge\":{judge},\"signed\":{signed},\"listed\":{listed}}}")).ok();
                 let body = format!(
-                    "const l = window.__lite; if (!l) return null; if (l.hydWait) await l.hydWait(); l.typedRef = {typed_js}; l.at = {at_js}; l.hover = {hover_js}; l.dragTo = {drag_js}; l.right = {right_js}; l.dbl = {dbl_js}; l.hold = {hold_js}; l.judge = {judge}; l.signedIn = {signed}; let r; try {{ r = l.act({}, {n_js}, {}, {doc_js}, {w_js}, {}); }} finally {{ l.typedRef = null; l.at = null; l.hover = false; l.dragTo = null; l.right = false; l.dbl = false; l.hold = 0; l.judge = 0; l.signedIn = false; }} r.doc = l.doc; return r;",
+                    "const l = window.__lite; if (!l) return null; if (l.hydWait) await l.hydWait(); {guard}l.listedFrames = {listed_frames}; l.typedRef = {typed_js}; l.at = {at_js}; l.hover = {hover_js}; l.dragTo = {drag_js}; l.right = {right_js}; l.dbl = {dbl_js}; l.hold = {hold_js}; l.judge = {judge}; l.signedIn = {signed}; let r; try {{ r = l.act({}, {n_js}, {}, {doc_js}, {w_js}, {}); }} finally {{ l.typedRef = null; l.at = null; l.hover = false; l.dragTo = null; l.right = false; l.dbl = false; l.hold = 0; l.judge = 0; l.signedIn = false; l.listedFrames = null; }} r.doc = l.doc; return r;",
                     js_str(&kind),
                     js_str(&arg),
                     json!(frame_hits)

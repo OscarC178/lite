@@ -3059,11 +3059,11 @@
   // Which actions need --confirm (signed.rs): a control whose own name, label or address plainly
   // says that it pays, buys, deletes, posts, sends, signs out or closes an account. The answer
   // is why, or null. What says nothing, or has no name, is free.
-  const SAYS = /^(?:(?:yes|ok|permanently|confirm)\s+)*(?:(?:pay|buy|purchase|donate|delete|erase|publish|tweet|repost|send)\b|(?:post|reply|comment)\b(?! (?:by|of|on|code|office|options|menu|settings|details|actions|history|preview|\d))|order(?: now)?$|(?:place|submit|complete|confirm|make) (?:an? |my |your |the )?(?:order|purchase|payment)\b|remove (?:my |your |this |the )?(?:account|post|comment|message|photo|video)\b|(?:close|deactivate|cancel|terminate) (?:my |your |this |the )?account\b|(?:apple|google|shop|amazon) pay\b)/;
+  const SAYS = /^(?:(?:yes|ok|permanently|confirm)\s+)*(?:(?:pay|buy|purchase|donate|delete|erase|publish|tweet|repost|send)\b|(?:post|reply|comment)\b(?! (?:by|of|on|code|office|options|menu|settings|details|actions|history|preview|\d))|order(?: now)?$|(?:place|submit|complete|confirm|make) (?:an? |my |your |the )?(?:order|purchase|payment)\b|remove (?:my |your |this |the )?(?:account|post|comment|message|photo|video)\b|(?:close|deactivate|cancel|terminate) (?:my |your |this |the )?account\b|(?:apple|google|shop|amazon) pay\b|proceed to (?:pay(?:ment)?|check ?out)\b|checkout\b|check out(?: now)?$|transfer (?:money\b|(?:[£$€¥]|gbp|usd|eur) ?\d|\d[\d.]*(?: ?(?:£|€|gbp|usd|eur|pounds?|euros?|dollars?))?$))/;
   const OUT = /\b(?:log ?(?:out|off)|sign ?out)\b/;
   // A plain link only goes somewhere, so only a name that is nothing but the act counts:
   // "Pay rises stall" and "Delete your account: how to" are links to read.
-  const LINK = /^(?:log ?(?:out|off)|sign ?out|(?:pay|buy|post|send|publish)(?: it)?(?: now)?|(?:post|send) (?:a |the )?(?:comment|reply|message)|(?:delete|remove|close|deactivate) (?:my |your |this |the )?(?:account|post|comment|message)|delete|place (?:my |your )?order)$/;
+  const LINK = /^(?:log ?(?:out|off)|sign ?out|(?:pay|buy|post|send|publish)(?: it)?(?: now)?|(?:post|send) (?:a |the )?(?:comment|reply|message)|(?:delete|remove|close|deactivate) (?:my |your |this |the )?(?:account|post|comment|message)|delete|place (?:my |your )?order|proceed to (?:pay(?:ment)?|check ?out)|check ?out(?: now)?|transfer (?:money|(?:[£$€¥]|gbp|usd|eur) ?\d[\d.,]*))$/;
   const PLAIN = (nm) => (OUT.test(nm) && nm.length < 60) || nm.split(/\b(?:and|then)\b|[&+,;]/).some((p) => SAYS.test(p.trim()));
   // Words of a form's address. A form that only asks for a page (get) sends nothing.
   const formSays = (form, by) => {
@@ -3288,6 +3288,13 @@
       }
     } else if (el) {
       el.scrollIntoView({ block: 'center', behavior: 'instant' });
+    }
+    // A point on a frame of a block-listed site: the press would not reach it, so do not say it did.
+    if (el && kind === 'click' && lite.listedFrames) {
+      const h = pt ? (el.getRootNode().elementFromPoint ? el.getRootNode() : document).elementFromPoint(pt.x, pt.y) : null;
+      const f = [h, el].find((x) => x && isFrameEl(x));
+      const no = f && lite.listedFrames[frameIndex(f)];
+      if (no) return { ok: false, listed: no };
     }
     let unasked = false;
     if (lite.judge) {
@@ -3889,6 +3896,10 @@
           // Web test 17: the click's options reach a frame too (hover and drag in a frame
           // were plain clicks: a hovered link was followed).
           const o = q.opts || {};
+          // The block list, checked in this very document (signed.rs).
+          const no = o.listed && window.__liteListed(o.listed);
+          if (no) return { ok: false, listed: no };
+          L.listedFrames = o.listedFrames || null;
           L.at = o.at || null; L.hover = !!o.hover; L.dragTo = o.dragTo || null; L.right = !!o.right; L.dbl = !!o.dbl; L.hold = o.hold || 0; L.judge = o.judge || 0; L.signedIn = !!o.signed;
           const r = L.act(q.kind, q.n, q.arg, null, q.w || null);
           if (!r || r.ok !== true) return r;

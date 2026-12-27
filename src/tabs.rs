@@ -351,6 +351,13 @@ pub fn track_prefix() -> &'static str {
 
 const TRACK_JS: &str = include_str!("track.js");
 
+/// Does this load send something: a form (its fields may be in the address), or a POST?
+fn sends(d: &webkit6::NavigationPolicyDecision) -> bool {
+    let Some(n) = d.navigation_action() else { return false };
+    matches!(n.navigation_type(), webkit6::NavigationType::FormSubmitted | webkit6::NavigationType::FormResubmitted)
+        || n.request().and_then(|r| r.http_method()).map(|m| !m.eq_ignore_ascii_case("GET") && !m.eq_ignore_ascii_case("HEAD")).unwrap_or(false)
+}
+
 /// May a page at `opener` open `target` in a new tab? Web pages may open only http,
 /// https and about:blank; a file: page may also open file:. Everything else (data:,
 /// javascript:, blob:, other file: tricks) is refused. Scheme case does not matter.
@@ -476,6 +483,10 @@ pub struct Tab {
     /// signed.rs: this tab's view is on the signed-in store; and it is a person's sign-in
     /// window (no command may read or use it).
     pub signed: bool,
+    /// A load or a form stopped because it went to a block-listed address: said in the next
+    /// reply, and why the page asked for did not come.
+    pub listed_said: Option<String>,
+    pub listed_hold: Option<String>,
     pub signin: bool,
     /// prod6: this tab is a session's current tab and that session is active: kept awake
     /// while hidden (like a pinned run's tab), not frozen, slept only at the hard figure.
@@ -695,6 +706,12 @@ pub struct App {
     pub site_notes: RefCell<crate::lean::Notes>,
     /// The filter for lean tabs (fonts, video, sound).
     lean_filter: RefCell<Option<(String, UserContentFilter)>>,
+    /// The block list as filters (signed.rs): the list's key, for signed-in tabs, for others.
+    pub listed: RefCell<Option<(String, UserContentFilter, UserContentFilter)>>,
+    pub listed_key: RefCell<String>,
+    pub listed_bad: Cell<bool>,
+    /// Agents' commands held until those are built.
+    pub listed_wait: RefCell<Vec<Request>>,
     light: RefCell<Option<(String, UserContentFilter)>>,
     light_building: Cell<bool>,
     light_again: Cell<bool>,
@@ -864,6 +881,10 @@ impl App {
             signed_ses: RefCell::new(None),
             site_notes: RefCell::new(crate::lean::Notes::load(profile.as_deref())),
             lean_filter: RefCell::new(None),
+            listed: RefCell::new(None),
+            listed_key: RefCell::new(String::new()),
+            listed_bad: Cell::new(false),
+            listed_wait: RefCell::new(vec![]),
             light: RefCell::new(None),
             light_building: Cell::new(false),
             light_again: Cell::new(false),
@@ -1049,6 +1070,8 @@ impl App {
             playing: false,
             owner: self.next_owner.borrow_mut().take(),
             signed: false,
+            listed_said: None,
+            listed_hold: None,
             signin: self.next_signin.take(),
             way: crate::lean::Way { asked: self.next_pictures.take(), ..Default::default() },
             session_keep: false,
@@ -2089,7 +2112,7 @@ impl App {
         }
         // Round 5: settings agent.js reads (in lite's own world, out of the page's reach).
         let opts = agent_opts();
-        let opts = format!("window.__liteOpts = {opts};");
+        let opts = format!("window.__liteOpts = {opts}; window.__liteListed = {};", crate::signed::LISTED_JS.trim_end());
         // Speed round, tests only: LITE_AGENT_JS=off leaves agent.js out, to measure its cost.
         // r9t frames: in every frame (LITE_FRAMES=off: top frame only, as before). In a
         // sub-frame agent.js only links to lite and starts when lite asks it something.
@@ -2302,6 +2325,9 @@ impl App {
                         a.other_store(id, to);
                         return;
                     }
+                    if e == LoadEvent::Started {
+                        a.with(id, |t| { t.listed_said = None; t.listed_hold = None; });
+                    }
                     if e == LoadEvent::Started && !a.with(id, |t| t.signin).unwrap_or(false) {
                         crate::history::tab_started(id, &v.uri().map(|s| s.to_string()).unwrap_or_default());
                     }
@@ -2454,6 +2480,13 @@ impl App {
                 let fixed = true;
                 let download = e.contains("policy change") || e.contains("download");
                 a.with(id, |t| {
+                    // The page asked for led to a block-listed address and was stopped there.
+                    if let Some(m) = t.listed_hold.take().filter(|_| download || e.contains("interrupted")) {
+                        if let Some((_, w)) = t.go_wait.take() {
+                            t.go_fail = Some((w, m));
+                        }
+                        t.last_go = None;
+                    }
                     // WebKit may commit its error page (clearing go_wait) before
                     // load-failed arrives; the address last asked for still counts.
                     let mine = t.go_wait.as_ref().map(|(_, w)| same_addr(w, uri)).unwrap_or(false)
@@ -2621,6 +2654,10 @@ impl App {
                     let u = nd.navigation_action().and_then(|n| n.request()).and_then(|r| r.uri()).map(|s| s.to_string());
                     if let (Some(a), Some(u)) = (me.upgrade(), u) {
                         d.ignore();
+                        // Block list: a form for a new tab (its fields may be in the address).
+                        if a.listed_stop(id, &u, sends(nd), true) {
+                            return true;
+                        }
                         let opener = wv.uri().map(|s| s.to_string()).unwrap_or_default();
                         a.popup(id, &opener, u);
                         return true;
@@ -2643,6 +2680,15 @@ impl App {
                         if u.trim().to_ascii_lowercase().starts_with("file:")
                             && (from.starts_with("http:") || from.starts_with("https:")) {
                             a.note(format!("tab {id}: a web page tried to open a local file; refused"));
+                            d.ignore();
+                            return true;
+                        }
+                    }
+                    // Block list (signed.rs): asked for every page and frame, and again for each
+                    // redirect, before the request goes out.
+                    if let (Some(u), Some(nd)) = (to.as_ref(), d.downcast_ref::<webkit6::NavigationPolicyDecision>()) {
+                        let link = nd.navigation_action().map(|n| n.navigation_type() == webkit6::NavigationType::LinkClicked).unwrap_or(false);
+                        if a.listed_stop(id, u, sends(nd), link) {
                             d.ignore();
                             return true;
                         }
@@ -4818,6 +4864,15 @@ impl App {
 
     pub fn handle(&self, r: Request) {
         let mut r = r;
+        // signed.rs: with LITE_AGENT_ONLY a command with no session (or a name that is not one)
+        // is an agent's too. An agent's command waits for the block list to be in force.
+        if r.session.is_none() && crate::signed::agent_only() {
+            r.session = Some("agent".into());
+        }
+        if r.session.is_some() {
+            let Some(ready) = self.listed_ready(r) else { return };
+            r = ready;
+        }
         // prod4 (fault 1e): a tab that crashed since the last reply is named in this one
         // (`note: tab N crashed (out of memory); reload N`), once.
         if prod4("LITE_CRASH_NOTE") && !matches!(r.cmd.as_str(), "mem" | "log" | "quit") {
@@ -5268,6 +5323,8 @@ impl App {
                     self.touch(id, "eval");
                 }
                 let js = r.args.join(" ");
+                // An agent's: not in a page that has moved to a block-listed address.
+                let js = if r.session.is_some() { format!("{{ const b = ({})({}); if (b) throw new Error('on the block list: ' + b); }} {js}", crate::signed::LISTED_JS.trim_end(), crate::signed::js_list()) } else { js };
                 let tx = r.reply.clone();
                 // Page world on purpose (debugging the page). Wrapped as an async
                 // function body so `return await ...` works.
@@ -5539,6 +5596,7 @@ impl App {
         // it out too, so it is added again each time).
         let trk = self.trackers.borrow().clone();
         let lean = if self.apply_way(id, uri) { self.lean_filter.borrow().clone() } else { None };
+        let listed = self.listed_filter(id);
         let Some((v, had)) = self.with(id, |t| (t.view.clone(), t.filter_id.clone())) else { return };
         if let Some(v) = &v {
             let want_id = match (want_filter.as_ref().map(|(i, _)| i.clone()), trk.as_ref()) {
@@ -5551,13 +5609,17 @@ impl App {
                 Some((l, _)) => Some(format!("{}+{l}", want_id.unwrap_or_default())),
                 None => want_id,
             };
+            let want_id = match &listed {
+                Some((l, _)) => Some(format!("{}+{l}", want_id.unwrap_or_default())),
+                None => want_id,
+            };
             if had != want_id {
                 if let Some(ucm) = v.user_content_manager() {
                     ucm.remove_all_filters();
                     if let Some((_, f)) = &want_filter {
                         ucm.add_filter(f);
                     }
-                    for (_, f) in trk.iter().chain(lean.iter()) {
+                    for (_, f) in trk.iter().chain(lean.iter()).chain(listed.iter()) {
                         ucm.add_filter(f);
                     }
                 }
@@ -5676,6 +5738,27 @@ impl App {
                 Err(e) => a.note(format!("lean filter failed to build: {e}; agents' tabs load fonts and video")),
             }
         });
+    }
+
+    /// Build one filter; None: WebKit would not take it.
+    pub fn save_filter(&self, name: String, json: String, done: impl FnOnce(&App, Option<UserContentFilter>) + 'static) {
+        let me = self.me.clone();
+        let bytes = glib::Bytes::from_owned(json.into_bytes());
+        self.filter_store.save(&name.clone(), &bytes, None::<&gio::Cancellable>, move |r| {
+            let Some(a) = me.upgrade() else { return };
+            if let Err(e) = &r {
+                a.note(format!("filter {name} failed to build: {e}"));
+            }
+            done(&a, r.ok());
+        });
+    }
+
+    /// Put the filters that now stand into every open tab.
+    pub fn filters_again(&self) {
+        let open: Vec<(u32, String)> = self.tabs.borrow().iter().filter(|t| t.view.is_some()).map(|t| (t.id, t.uri.clone())).collect();
+        for (id, uri) in open {
+            self.apply_mode(id, &uri);
+        }
     }
 
     pub fn me(&self) -> Weak<App> {

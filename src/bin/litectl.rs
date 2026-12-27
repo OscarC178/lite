@@ -274,7 +274,7 @@ fn main() {
     };
     let mut line = serde_json::json!({"cmd": cmd, "args": args});
     // prod6: single requests carry the session too (see ask).
-    if let Some(sname) = std::env::var("LITE_SESSION").ok().map(|v| v.trim().to_string()).filter(|v| !v.is_empty()) {
+    if let Some(sname) = session_name() {
         line["session"] = sname.into();
     }
     if ANY.with(|a| a.get()) {
@@ -759,7 +759,8 @@ fn ask(sock: &PathBuf, cmd: &str, args: &[String]) -> Option<serde_json::Map<Str
         // whatever had the focus).
         match css_ref(sock, &args[1][4..]) {
             Some(r) => {
-                hov = vec![args[0].clone(), r];
+                // What follows (--confirm, --wait) goes with it.
+                hov = [args[0].clone(), r].into_iter().chain(args[2..].iter().cloned()).collect();
                 ("press", &hov[..])
             }
             None => (cmd, args),
@@ -797,6 +798,13 @@ fn ask(sock: &PathBuf, cmd: &str, args: &[String]) -> Option<serde_json::Map<Str
     }
 }
 
+/// The session a command is sent with. With LITE_AGENT_ONLY there is always one, so a lite a
+/// person started without it still takes the command for an agent's.
+fn session_name() -> Option<String> {
+    let only = std::env::var("LITE_AGENT_ONLY").map(|v| !matches!(v.trim(), "" | "0" | "off")).unwrap_or(false);
+    std::env::var("LITE_SESSION").ok().map(|v| v.trim().to_string()).filter(|v| !v.is_empty()).or(only.then(|| "agent".to_string()))
+}
+
 fn ask_once(sock: &PathBuf, cmd: &str, args: &[String]) -> Option<serde_json::Map<String, serde_json::Value>> {
     let mut s = UnixStream::connect(sock).ok()?;
     let _ = s.set_read_timeout(Some(Duration::from_secs(70)));
@@ -805,7 +813,7 @@ fn ask_once(sock: &PathBuf, cmd: &str, args: &[String]) -> Option<serde_json::Ma
     // prod6 (sessions): LITE_SESSION names this agent's session; lite then acts only on
     // the session's own tabs. --any-session (taken out of the arguments in main) lets one
     // command act on a tab that is not the session's.
-    if let Some(sname) = std::env::var("LITE_SESSION").ok().map(|v| v.trim().to_string()).filter(|v| !v.is_empty()) {
+    if let Some(sname) = session_name() {
         line["session"] = sname.into();
     }
     if ANY.with(|a| a.get()) {

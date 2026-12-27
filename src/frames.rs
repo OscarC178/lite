@@ -97,6 +97,19 @@ fn path_of(tab: u32, fid: &str) -> Option<String> {
     REG.with(|r| r.borrow().get(&tab)?.recs.iter().find(|x| x.fid == fid).map(|x| x.path.clone()))
 }
 
+/// The addresses of frame `fid` and of the frames around it.
+fn around(tab: u32, fid: &str) -> Vec<String> {
+    let Some(p) = path_of(tab, fid) else { return vec![] };
+    frame_urls(tab).into_iter().filter(|(q, _)| *q == p || p.starts_with(&format!("{q}."))).map(|(_, u)| u).collect()
+}
+
+/// {window index: entry} of the block-listed frames directly under path `under` ("": the page).
+pub fn listed_frames(tab: u32, under: &str) -> Value {
+    let m: serde_json::Map<String, Value> = frame_urls(tab).into_iter()
+        .filter_map(|(p, u)| Some((p.strip_prefix(under).filter(|j| !j.contains('.'))?.to_string(), crate::signed::blocked(&u)?.into()))).collect();
+    m.into()
+}
+
 /// Short frame name for replies (address without the scheme, 60 characters).
 pub fn label(url: &str) -> String {
     url.trim_start_matches("https://").trim_start_matches("http://").chars().take(60).collect()
@@ -550,10 +563,18 @@ pub fn act(a: &App, tab: u32, fid: String, n: Option<u32>, kind: String, arg: St
     let opts = ACT_OPTS.with(|o| o.borrow_mut().take()).unwrap_or(Value::Null);
     // A frame that shows a site on the block list (a payment form in a shop): signed.rs.
     if opts["judge"].as_u64().unwrap_or(0) > 0 {
-        let url = REG.with(|r| r.borrow().get(&tab).and_then(|t| t.recs.iter().find(|x| x.fid == fid).map(|x| x.url.clone()))).unwrap_or_default();
-        if let Some(v) = crate::signed::frame_refusal(&url) {
+        // A blank frame has no address of its own: all it sits inside count.
+        let mut at = around(tab, &fid);
+        if !opts["listed"].is_null() {
+            at.push(a.uri_now(tab));
+        }
+        if let Some(v) = crate::signed::listed_refusal(&at) {
             return send(v);
         }
+    }
+    let mut opts = opts;
+    if !opts["listed"].is_null() {
+        opts["listedFrames"] = listed_frames(tab, &format!("{}.", path_of(tab, &fid).unwrap_or_default()));
     }
     let hovering = opts["hover"] == true;
     let dragging = !opts["dragTo"].is_null();

@@ -12,6 +12,17 @@
 //!    pass it. An entry covers a site and its subdomains, or one part of it (`github.com/settings`).
 //!    lite writes the file once, when it first has to name it; no command changes it.
 //!
+//! The block list is held in three places. The page's own world just before an act (listed.js:
+//! the document acted on, and every page it sits inside, so a page that moved a moment ago
+//! counts); each load WebKit asks about (`listed_stop`: redirects, scripts, forms, frames,
+//! reloads); and a filter in WebKit for what it does not ask about (`listed_json`). A tab of the
+//! signed-in store sends nothing at all to a listed address; an ordinary agent's tab may open
+//! one to read it, but no form or script of another page may send there.
+//!
+//! `LITE_AGENT_ONLY=1` (an agent launcher sets it): every command counts as an agent's, and the
+//! two files are read from the person's own config folder whatever the settings below say.
+//! None of this stops an agent with a full shell from editing those files.
+//!
 //! A person can switch the first one off, for a site or for a time, with `litectl confirm`
 //! (see "The confirm switched off" below). It never opens a site on the block list.
 //!
@@ -39,14 +50,42 @@ fn home(p: &str) -> PathBuf {
     PathBuf::from(std::env::var("HOME").unwrap_or_default()).join(p)
 }
 
+/// `LITE_AGENT_ONLY`: every command on this socket is an agent's.
+pub fn agent_only() -> bool {
+    std::env::var("LITE_AGENT_ONLY").map(|v| !matches!(v.trim(), "" | "0" | "off")).unwrap_or(false)
+}
+
+/// The person's home folder from the system's list of users, which no setting changes.
+fn true_home() -> PathBuf {
+    use std::os::unix::ffi::OsStrExt;
+    // SAFETY: called on the main thread; the record is copied before anything else asks for one.
+    unsafe {
+        let p = libc::getpwuid(libc::getuid());
+        if p.is_null() || (*p).pw_dir.is_null() {
+            return home("");
+        }
+        PathBuf::from(std::ffi::OsStr::from_bytes(std::ffi::CStr::from_ptr((*p).pw_dir).to_bytes()))
+    }
+}
+
+/// A file only a person writes: where `set` says, else `name` in ~/.config/lite. With
+/// `LITE_AGENT_ONLY` the setting does not count.
+fn person_file(only: bool, set: Option<String>, name: &str) -> PathBuf {
+    match set {
+        _ if only => true_home().join(".config/lite").join(name),
+        Some(f) => PathBuf::from(f),
+        None => home(".config/lite").join(name),
+    }
+}
+
 fn blocked_file() -> PathBuf {
-    std::env::var("LITE_BLOCKED_SITES").map(PathBuf::from).unwrap_or_else(|_| home(".config/lite/blocked-sites.json"))
+    person_file(agent_only(), std::env::var("LITE_BLOCKED_SITES").ok(), "blocked-sites.json")
 }
 
 /// The file's name for a reply; written first if it is not there, so a person can find it.
 fn blocked_name() -> String {
     let f = blocked_file();
-    if !f.exists() {
+    if !f.exists() && !agent_only() {
         let _ = crate::modes::write_private(&f, FIRST);
     }
     f.display().to_string().replace(&std::env::var("HOME").unwrap_or("\0".into()), "~")
@@ -90,15 +129,66 @@ fn entries(list: &str) -> Option<Vec<String>> {
     Some(out)
 }
 
+/// (site, part) of an entry, as addresses have them. None: not a site.
+fn entry(e: &str) -> Option<(String, String)> {
+    let e = e.trim();
+    let e = e.split_once("://").map(|x| x.1).unwrap_or(e).to_lowercase();
+    let (site, part) = e.split_once('/').unwrap_or((&e, ""));
+    let site = site.trim_start_matches("www.").trim_start_matches("*.").trim_end_matches('.');
+    let site = if site.is_ascii() { site.to_string() } else { glib::hostname_to_ascii(site)?.to_string() };
+    (site.len() > 1).then(|| (site, part.trim_matches('/').to_string()))
+}
+
 /// The entry of `list` that covers `uri`.
 fn blocked_in(list: &[String], uri: &str) -> Option<String> {
     let (_, host, path) = parts(uri)?;
     list.iter().map(|e| e.trim()).find(|e| {
-        let e = e.split_once("://").map(|x| x.1).unwrap_or(e).to_lowercase();
-        let (site, part) = e.split_once('/').unwrap_or((&e, ""));
-        let (site, part) = (site.trim_start_matches("www.").trim_start_matches("*."), part.trim_matches('/'));
-        site.len() > 1 && covers(site, &host) && (part.is_empty() || path == part || path.starts_with(&format!("{part}/")))
+        entry(e).map(|(site, part)| covers(&site, &host) && (part.is_empty() || path == part || path.starts_with(&format!("{part}/")))).unwrap_or(false)
     }).map(String::from)
+}
+
+/// listed.js: an expression, a function of the list as `js_list` gives it.
+pub const LISTED_JS: &str = include_str!("listed.js");
+
+/// The list for listed.js.
+pub fn js_list() -> Value {
+    list().0.iter().filter_map(|e| entry(e)).map(|(s, p)| json!([s, p])).collect()
+}
+
+/// Start of a script in lite's world: refuses when the document it runs in is listed.
+pub fn js_guard(list: &Value) -> String {
+    if list.is_null() { String::new() } else { format!("{{ const b = window.__liteListed({list}); if (b) return {{ ok: false, listed: b }}; }} ") }
+}
+
+/// The block list as filters for WebKit: for tabs of the signed-in store, and for an agent's
+/// other tabs (two ways to say it: the second is for a WebKit that does not know the first).
+///
+/// Signed in: no page, frame, request or beacon goes there, and scripts, styles, pictures and
+/// fonts go without cookies (a shop's card script is often a listed site's). Otherwise: no request a
+/// page of another site makes by script goes there; pages are asked about in `listed_stop`.
+fn listed_json(list: &[String]) -> (String, [String; 2]) {
+    let (mut signed, mut other, mut other2) = (vec![], vec![], vec![]);
+    let esc = |s: &str| s.chars().map(|c| if c.is_ascii_alphanumeric() || "-_/%".contains(c) { c.to_string() } else { format!("\\{c}") }).collect::<String>();
+    for (site, part) in list.iter().filter_map(|e| entry(e)).filter(|(s, p)| s.is_ascii() && p.is_ascii()) {
+        let base = format!("^[a-z]+://([^/?#]*[@.])?{}\\.?(:[0-9]+)?/", esc(&site));
+        // A filter's pattern has no "or": the part's end is said twice.
+        let pats = if part.is_empty() { vec![base] } else {
+            let p = part.split('/').filter(|s| !s.is_empty()).map(esc).collect::<Vec<_>>().join("/+");
+            vec![format!("{base}/*{p}[/?#]"), format!("{base}/*{p}$")]
+        };
+        for p in &pats {
+            signed.push(json!({"trigger":{"url-filter":p,"resource-type":["document","fetch","websocket","ping","other"]},"action":{"type":"block"}}));
+            signed.push(json!({"trigger":{"url-filter":p,"resource-type":["script","style-sheet","image","font","media","svg-document"]},"action":{"type":"block-cookies"}}));
+            other.push(json!({"trigger":{"url-filter":p,"resource-type":["fetch","websocket","ping","other"],"unless-frame-url":pats},"action":{"type":"block"}}));
+            other2.push(json!({"trigger":{"url-filter":p,"resource-type":["fetch","websocket","ping","other"],"unless-top-url":pats,"load-context":["top-frame"]},"action":{"type":"block"}}));
+        }
+    }
+    // An empty list is not a filter WebKit takes.
+    let text = |mut v: Vec<Value>| {
+        if v.is_empty() { v.push(json!({"trigger":{"url-filter":"^lite-nothing://"},"action":{"type":"block"}})); }
+        Value::Array(v).to_string()
+    };
+    (text(signed), [text(other), text(other2)])
 }
 
 /// The list as it stands (read each time, so an edit counts at once), and whether the file is
@@ -179,9 +269,26 @@ pub fn refusal(what: &str, cmd: &str, args: &[String]) -> Value {
         "next":format!("litectl {cmd} {} --confirm # only if the person asked for this very action", words.join(" "))})
 }
 
-/// The refusal for an action inside a frame that shows a site on the block list.
-pub fn frame_refusal(url: &str) -> Option<Value> {
-    blocked(url).map(|e| on_the_list(&e))
+/// The refusal for an action in a page or frame on the block list, or inside one: the address
+/// of the frame and of all it sits in.
+pub fn listed_refusal(urls: &[String]) -> Option<Value> {
+    urls.iter().find_map(|u| blocked(u)).map(|e| on_the_list(&e))
+}
+
+/// What a script that ran `js_guard` answered, as the refusal it stands for.
+pub fn listed_reply(v: Value) -> Value {
+    match v["listed"].as_str() { Some(e) => on_the_list(e), None => v }
+}
+
+/// Does this command act on the page (rather than read or scroll it)?
+pub fn acts_on_page(c: &str, args: &[String]) -> bool {
+    match c {
+        "click" | "fill" | "upload" | "eval" | "login" => true,
+        // Keys that only scroll, with no target, are reading (`look --scroll`).
+        "press" => !(matches!(args.first().map(|a| a.to_ascii_lowercase()).as_deref(), Some("end" | "home" | "pageup" | "pagedown")) && args.get(1).map(|a| a.starts_with("--")).unwrap_or(true)),
+        "dialog" => args.first().map(|a| a == "accept").unwrap_or(false),
+        _ => false,
+    }
 }
 
 // ---- The confirm switched off by a person: `LITE_CONFIRM_OFF`, else ~/.config/lite/confirm-off.json,
@@ -191,7 +298,7 @@ pub fn frame_refusal(url: &str) -> Option<Value> {
 type Off = serde_json::Map<String, Value>;
 
 fn off_file() -> PathBuf {
-    std::env::var("LITE_CONFIRM_OFF").map(PathBuf::from).unwrap_or_else(|_| home(".config/lite/confirm-off.json"))
+    person_file(agent_only(), std::env::var("LITE_CONFIRM_OFF").ok(), "confirm-off.json")
 }
 
 /// When an entry ends: Some(None) never, None: not understood.
@@ -403,7 +510,86 @@ impl App {
         json!({"ok":true,"tab":id,"did":format!("opened a sign-in window on the signed-in store: a person signs in there by hand, then closes the tab. No command can read or use it. From now on agents use {site} signed in")})
     }
 
-    fn uri_now(&self, id: u32) -> String {
+    /// The filters for the list as it stands. False: they are not built yet, and `r` is kept
+    /// and handled when they are, so an agent's command never runs ahead of an edited list.
+    pub fn listed_ready(&self, r: Request) -> Option<Request> {
+        let (signed, other) = listed_json(&list().0);
+        let key = crate::modes::Modes::light_id(&format!("{signed}{}", other[0])).replace("lite-light-", "");
+        if self.listed_key.borrow().as_str() == key {
+            return match self.listed.borrow().as_ref() {
+                Some((k, _, _)) if *k == key => Some(r),
+                // Not built: `listed_bad` says so, or it is on its way.
+                _ if self.listed_bad.get() => {
+                    let _ = r.reply.send(json!({"ok":false,"error":"the block list could not be put in force, so agents may not use the browser; nothing was done","next":format!("litectl log # says why; the list is {}", blocked_name())}));
+                    None
+                }
+                _ => { self.listed_wait.borrow_mut().push(r); None }
+            };
+        }
+        self.listed_wait.borrow_mut().push(r);
+        self.build_listed(key, signed, other);
+        None
+    }
+
+    fn build_listed(&self, key: String, signed: String, other: [String; 2]) {
+        *self.listed_key.borrow_mut() = key.clone();
+        self.listed_bad.set(false);
+        // One after the other: the signed-in tabs' filter, then the first of the others WebKit takes.
+        let [first, second] = other;
+        self.save_filter(format!("lite-listed-s-{key}"), signed, move |a, s| {
+            let Some(s) = s else { return a.listed_done(key, None) };
+            a.save_filter(format!("lite-listed-o-{key}"), first, move |a, o| match o {
+                Some(o) => a.listed_done(key, Some((s, o))),
+                None => a.save_filter(format!("lite-listed-t-{key}"), second, move |a, o| a.listed_done(key, o.map(|o| (s, o)))),
+            });
+        });
+    }
+
+    fn listed_done(&self, key: String, f: Option<(webkit6::UserContentFilter, webkit6::UserContentFilter)>) {
+        // The list changed again meanwhile: the later build answers.
+        if *self.listed_key.borrow() != key {
+            return;
+        }
+        self.listed_bad.set(f.is_none());
+        if let Some((s, o)) = f {
+            *self.listed.borrow_mut() = Some((key, s, o));
+            self.filters_again();
+        }
+        let waiting: Vec<Request> = self.listed_wait.borrow_mut().drain(..).collect();
+        for r in waiting {
+            self.handle(r);
+        }
+    }
+
+    /// The block-list filter tab `id` wants, with its name.
+    pub fn listed_filter(&self, id: u32) -> Option<(String, webkit6::UserContentFilter)> {
+        let signed = self.with(id, |t| (t.owner.is_some() && !t.signin).then_some(t.signed)).flatten()?;
+        self.listed.borrow().as_ref().map(|(k, s, o)| if signed { (format!("lite-listed-s-{k}"), s.clone()) } else { (format!("lite-listed-o-{k}"), o.clone()) })
+    }
+
+    /// A load WebKit asks about, before any request goes out: a page or a frame, first asked for
+    /// or redirected. True: it goes to a listed address and must not. `sends`: a form, or a POST.
+    pub fn listed_stop(&self, id: u32, uri: &str, sends: bool, link: bool) -> bool {
+        let Some(signed) = self.with(id, |t| (t.owner.is_some() && !t.signin).then_some(t.signed)).flatten() else { return false };
+        let Some(e) = blocked(uri) else { return false };
+        // A link out of a signed-in tab opens signed out, in a tab of its own (`other_store`).
+        if !(sends || (signed && !link)) {
+            return false;
+        }
+        self.listed_said(id, &e, if sends { "a form or script here tried to send to" } else { "this signed-in page tried to go to" });
+        true
+    }
+
+    pub fn listed_said(&self, id: u32, entry: &str, what: &str) {
+        let m = format!("{what} {entry}, which is on the block list: stopped before anything was sent");
+        self.note(format!("tab {id}: {m}"));
+        self.with(id, |t| {
+            t.listed_said = Some(m.clone());
+            t.listed_hold = Some(m);
+        });
+    }
+
+    pub fn uri_now(&self, id: u32) -> String {
         self.view_of(id).and_then(|v| v.uri()).map(|u| u.to_string()).filter(|u| !u.is_empty()).or_else(|| self.with(id, |t| t.uri.clone())).unwrap_or_default()
     }
 
@@ -437,20 +623,28 @@ impl App {
         if signed && matches!(c, "eval" | "login") {
             return no("not on a signed-in site", "litectl read # or litectl find WORDS");
         }
-        if matches!(c, "go" | "back" | "reload") {
+        if c == "reload" {
+            // Never the sign-in, nor a sent form again, to a listed address.
+            let (post, blocked_post) = self.with(id, |t| (t.post, t.post_blocked.clone())).unwrap_or((false, None));
+            let sends = post && r.args.iter().any(|a| a == "--confirm");
+            let e = blocked_post.as_deref().and_then(blocked).or_else(|| blocked(&self.uri_now(id)).filter(|_| signed || sends));
+            return e.map(|e| on_the_list(&e));
+        }
+        if matches!(c, "go" | "back") {
             return None;
         }
         if let Some(v) = self.out_of_bounds(id, true) {
             return Some(v);
         }
-        let acts = match c {
-            "click" | "fill" | "upload" | "eval" | "login" => true,
-            // Keys that only scroll, with no target, are reading (`look --scroll`).
-            "press" => !(matches!(r.args.first().map(|a| a.to_ascii_lowercase()).as_deref(), Some("end" | "home" | "pageup" | "pagedown")) && r.args.get(1).map(|a| a.starts_with("--")).unwrap_or(true)),
-            "dialog" => r.args.first().map(|a| a == "accept").unwrap_or(false),
-            _ => false,
-        };
-        if acts { blocked(&self.uri_now(id)).map(|e| on_the_list(&e)) } else { None }
+        if !acts_on_page(c, &r.args) {
+            return None;
+        }
+        let mut at = vec![self.uri_now(id)];
+        if c == "dialog" {
+            // The page that asks, even while another is on its way.
+            at.extend(self.with(id, |t| t.committed_uri.clone()));
+        }
+        listed_refusal(&at)
     }
 
     /// An address about to be opened by an agent on a site it is signed in to.
@@ -488,6 +682,30 @@ mod tests {
         assert!(!l.iter().any(|e| e.contains(' ')), "a note is not a site");
         assert_eq!(entries("monzo.com\n"), None);
         assert_eq!(entries(r#"{"a":["x.org"],"b":{"_note":"n.org","sites":["y.org"]},"z.org":true}"#).unwrap(), ["x.org", "y.org", "z.org"]);
+    }
+    #[test]
+    fn block_list_filters() {
+        let l: Vec<String> = ["monzo.com", "https://www.github.com/settings/", "b\u{fc}cher.de"].map(String::from).to_vec();
+        let (s, o) = listed_json(&l);
+        for j in [&s, &o[0], &o[1]] {
+            let v: Value = serde_json::from_str(j).unwrap();
+            assert!(v.as_array().unwrap().len() >= 4 && j.is_ascii() && j.contains("xn--bcher-kva"), "{j}");
+        }
+        let first = |j: &str| serde_json::from_str::<Value>(j).unwrap()[0]["trigger"]["url-filter"].as_str().unwrap().to_string();
+        let m = |p: &str, u: &str| glib::Regex::match_simple(p, u, glib::RegexCompileFlags::CASELESS, glib::RegexMatchFlags::empty());
+        let p = first(&listed_json(&l[..1]).0);
+        for y in ["https://monzo.com/", "wss://app.monzo.com/x", "https://monzo.com.:443/", "https://me@monzo.com/"] { assert!(m(&p, y), "{y}"); }
+        for n in ["https://notmonzo.com/", "https://monzo.com.evil.org/", "https://evil.org/?a.monzo.com/", "https://evil.org/a.monzo.com/"] { assert!(!m(&p, n), "{n}"); }
+        let p = first(&listed_json(&l[1..2]).0);
+        assert!(m(&p, "https://github.com/Settings/keys") && m(&p, "https://github.com//settings?x") && !m(&p, "https://github.com/settings-app") && !m(&p, "https://github.com/a/settings/"));
+        assert_ne!(listed_json(&[]).0, "[]");
+    }
+    #[test]
+    fn persons_files() {
+        let set = || Some("/tmp/other.json".to_string());
+        assert_eq!(person_file(false, set(), "a.json"), PathBuf::from("/tmp/other.json"));
+        let f = person_file(true, set(), "a.json");
+        assert!(f.is_absolute() && f.ends_with(".config/lite/a.json"), "{}", f.display());
     }
     #[test]
     fn addresses() {

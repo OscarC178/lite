@@ -314,6 +314,12 @@ impl App {
             let Some(u) = v.as_str().filter(|u| u.starts_with("http://") || u.starts_with("https://")) else {
                 return send(json!({"ok":false,"error":"that ref is not a picture with a web address","next":"litectl pictures"}));
             };
+            // A download asks no filter: never with the sign-in to a block-listed address.
+            if a.with(id, |t| t.signed).unwrap_or(false) {
+                if let Some(no) = crate::signed::listed_refusal(&[u.to_string()]) {
+                    return send(no);
+                }
+            }
             let before = crate::downloads::count();
             let Some(w) = a.view_of(id) else { return send(a.gone(id)) };
             #[cfg(target_os = "linux")]

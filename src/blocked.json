@@ -1,11 +1,11 @@
 {
   "banks and money": {
     "_note": "Money can leave an account here.",
-    "sites": ["monzo.com", "starlingbank.com", "barclays.co.uk", "hsbc.co.uk", "lloydsbank.com", "natwest.com", "santander.co.uk", "nationwide.co.uk", "halifax.co.uk", "revolut.com", "wise.com", "paypal.com", "stripe.com", "freeagent.com"]
+    "sites": ["monzo.com", "starlingbank.com", "barclays.co.uk", "hsbc.co.uk", "lloydsbank.com", "natwest.com", "santander.co.uk", "nationwide.co.uk", "halifax.co.uk", "tsb.co.uk", "firstdirect.com", "chase.co.uk", "revolut.com", "wise.com", "paypal.com", "stripe.com", "freeagent.com"]
   },
   "email and accounts": {
     "_note": "Whoever holds the mailbox or the main account can get into everything else.",
-    "sites": ["mail.google.com", "accounts.google.com", "outlook.live.com", "outlook.office.com", "login.microsoftonline.com", "proton.me", "icloud.com", "appleid.apple.com"]
+    "sites": ["mail.google.com", "accounts.google.com", "myaccount.google.com", "mail.yahoo.com", "outlook.live.com", "outlook.office.com", "outlook.office365.com", "login.microsoftonline.com", "proton.me", "icloud.com", "appleid.apple.com"]
   },
   "government and health": {
     "_note": "The sign-in and tax parts only. The public pages of www.gov.uk and www.nhs.uk are not listed.",
