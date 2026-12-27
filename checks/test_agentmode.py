@@ -650,13 +650,13 @@ def ends():
     pager = lambda js: "<title>Pager</title><div id=o>" + row(1) + "</div><button id=n onclick=\"" + js + "\">Next page</button><script>k=1;go=()=>{k++;o.innerHTML='<p>Row of page '+k+'</p>'}</script>"
     PAGES["/p-grey"] = pager("go();this.disabled=k>2")
     PAGES["/p-gone"] = pager("go();if(k>2)this.remove()")
-    PAGES["/p-same"] = pager("if(k<3)go()")
+    PAGES["/p-last"] = pager("if(k<3)go();g.textContent='Page '+k+' of 3'") + "<span id=g>Page 1 of 3</span>"
     PAGES["/p-late"] = pager("this.disabled=true;setTimeout(()=>{go();n.disabled=k>3},700)")
     PAGES["/p-one"] = "<title>One</title><p>Row of page 1</p><button disabled>Next page</button>"
     PAGES["/quiet"] = "<title>Quiet</title><button onclick=\"fetch('/did?q')\">Tap</button><button onclick=\"fetch('/did?later');setTimeout(()=>{n.textContent=+n.textContent+1},50)\">Add</button><b id=n>0</b>"
     with Lite("am-ends") as l:
         rows3 = lambda o: all(f"Row of page {k}" in o for k in (1, 2, 3))
-        for p, why, most in (("grey", "greyed out", 2500), ("gone", "gone", 3000), ("same", "changed nothing", 3500)):
+        for p, why, most in (("grey", "greyed out", 2500), ("gone", "gone", 3000), ("last", "changed nothing", 2500)):
             for body in ('try click "Next page"; read', 'click "Next page"; read', "try click Next page; find Row"):
                 o = l("steps", f"open {A}/p-{p}", f"repeat 14: {body}"); check(f"ends: {p}: {body}: stops at once, with pages 2 and 3 ({l.ms:.0f} ms)", l.code == 0 and l.ms < most and "no more pages after 2 presses" in o and why in o and "Row of page 2" in o and "Row of page 3" in o, o)
             o = l("steps", f"open {A}/p-{p}", 'repeat 14: read; click "Next page"'); check(f"ends: {p}: read first: all three pages ({l.ms:.0f} ms)", l.code == 0 and l.ms < most and "no more pages after 2 presses" in o and rows3(o), o)
@@ -695,7 +695,91 @@ def formlist():
         o = l("form", A + "/ask", "--submit", "Send it"); check("formlist: --submit alone is still refused", l.code == 1 and "nothing was filled or sent" in o, o)
 
 
-ALL = ["ends", "fails", "formlist", "spellings", "stops", "moment", "inside", "sendsto", "words", "apply2", "agentonly", "crawl", "fetch", "quotes", "signed", "blocked", "confirm", "typed", "first", "names", "reveal", "hints", "short", "lean", "ads"]
+# Build 9, 1: the tester's stand-ins (scorecard claims9b.py and claims9c.py). A list of three
+# pages whose next page comes after D seconds, by a page timer or from the server.
+BEFORE = {"on": ("the button stays on", "", ""), "grey": ("greyed out", "N.disabled=true;", ""), "number": ("greyed out, the page number changes at once", "N.disabled=true;G.textContent=num(n+1);", ""),
+          "gone": ("the button is taken away", "N.remove();", "F.append(N);"), "loading": ("the rows go and it says Loading", "N.disabled=true;U.innerHTML='<li>Loading...</li>';", "")}
+
+
+def slow_page(kind, d, uneven, count, how="timer", stuck=9):
+    _, before, after = BEFORE[kind]
+    row = "[1,2,3,4].map(i=>'<li>Slow row '+p+'-'+i+(" + ("' berth'.repeat(p)" if uneven else "''") + ")+'</li>').join('')"
+    get = f"await new Promise(r=>setTimeout(r,{d * 1000:.0f}))" if how == "timer" else "await fetch('/slow')"
+    num = {"plain": "'Page '+p", "of": "'Page '+p+' of 3'", "range": "(p*4-3)+' to '+(p*4)+' of 12 boats'"}[count]
+    return (f"<title>Slow</title><h1>Slow list</h1><ul id=u></ul><p id=g></p><p id=f><button id=n>Next page</button></p><script>const N=document.querySelector('#n'),U=document.querySelector('#u'),G=document.querySelector('#g'),F=document.querySelector('#f');"
+            f"const rows=p=>{row},num=p=>{num};let n=1,busy=0;U.innerHTML=rows(1);G.textContent=num(1);"
+            f"N.onclick=async()=>{{if(busy)return;busy=1;{before}if(n>={stuck})return;{get};n++;U.innerHTML=rows(n);G.textContent=num(n);{after}N.disabled=n>=3;busy=0}}</script>")
+
+
+def slowlist(d, uneven):
+    with Lite(f"am-slow{d}{uneven}".replace(".", "").lower()) as l:
+        l("look", A + "/count")
+        for kind in ("on", "grey", "number", "gone", "loading"):
+            for count in ("plain",) if kind != "number" else ("plain", "of"):
+                PAGES["/slowlist"] = slow_page(kind, d, uneven, count)
+                o = l("steps", f"open {A}/slowlist", "read", 'repeat 14: click "Next page"; read'); got = sorted(set(re.findall(r"Slow row (\d)-\d", o)))
+                check(f"slowlist: {d} s page timer, {'uneven' if uneven else 'equal'} rows, {BEFORE[kind][0]} ({count}): every page ({l.ms:.0f} ms)", l.code == 0 and got == ["1", "2", "3"] and "no more pages after 2 presses" in o, f"exit {l.code} pages {got} " + o)
+
+
+def slow15(): slowlist(1.5, False)
+def slow15u(): slowlist(1.5, True)
+def slow30(): slowlist(3, False)
+def slow30u(): slowlist(3, True)
+
+
+def notend():
+    # Build 9, 1: an end that is not certain is said, and is an error; one the page confirms is quick.
+    three = lambda o: all(f"Row of page {k}" in o for k in (1, 2, 3))
+    PAGES["/p-same"] = "<title>Pager</title><div id=o><p>Row of page 1</p></div><button onclick=\"if(k<3){k++;o.innerHTML='<p>Row of page '+k+'</p>'}\">Next page</button><script>k=1</script>"
+    with Lite("am-notend") as l:
+        l("look", A + "/count")
+        o = l("steps", f"open {A}/p-same", 'repeat 9: read; click "Next page"'); check(f"notend: a button that stays on and does nothing: not certain ({l.ms:.0f} ms)", l.code == 1 and o.startswith("error:") and "stopped: may not be the end" in o and three(o), o)
+        for kind, count in (("on", "of"), ("grey", "of"), ("grey", "range"), ("gone", "plain")):
+            PAGES["/stuck"] = slow_page(kind, .1, False, count, stuck=2)  # page 3 never comes
+            o = l("steps", f"open {A}/stuck", 'repeat 9: read; click "Next page"'); check(f"notend: {BEFORE[kind][0]}, page 3 never comes ({count}, {l.ms:.0f} ms)", l.code == 1 and "stopped: may not be the end" in o and "Slow row 2-1" in o and l.ms < 8000 and (count == "plain" or {"of": "Page 2 of 3", "range": "5 to 8 of 12"}[count] in o), o)
+        o = l("steps", f"open {A}/stuck", 'until text "Page 9": click "Next page"'); check("notend: in an until loop too", l.code == 1 and "may not be the end" in o, o)
+        PAGES["/fine"] = slow_page("grey", 0, True, "of")
+        o = l("steps", f"open {A}/fine", 'repeat 9: read; click "Next page"'); check(f"notend: the last page by its own count is the end, at once ({l.ms:.0f} ms)", l.code == 0 and l.ms < 1000 and "no more pages after 2 presses" in o and "Slow row 3-1" in o, o)
+        PAGES["/listed"] = "<title>Listed</title><div id=o><p>Row of page 1</p></div><nav><ul id=l></ul></nav><button id=n onclick=\"go()\">Next page</button><script>k=0;draw=()=>{l.innerHTML=[1,2,3].map(i=>'<li><a href=\"#'+i+'\"'+(i==k?' aria-current=page':'')+'>'+i+'</a></li>').join('')};go=()=>{if(k<3){k++;o.innerHTML='<p>Row of page '+k+'</p>';draw()}};go()</script>"
+        o = l("steps", f"open {A}/listed", 'repeat 9: read; click "Next page"'); check(f"notend: a numbered page list says where the end is ({l.ms:.0f} ms)", l.code == 0 and l.ms < 2000 and three(o) and "page 3 of the 3 listed" in o, o)
+        PAGES["/more"] = "<title>More</title><ul id=o><li>Item 1</ul><button id=n onclick=\"k++;o.insertAdjacentHTML('beforeend','<li>Item '+k);if(k>3)this.remove()\">Load more</button><script>k=1</script>"
+        o = l("steps", f"open {A}/more", 'repeat 9: click "Load more"', "read"); check(f"notend: Load more, till it goes ({l.ms:.0f} ms)", l.code == 0 and "Item 4" in o and "after 3 presses" in o and l.ms < 3000, o)
+        PAGES["/slowlist"] = slow_page("grey", 1.5, False, "plain", "fetch")
+        o = l("steps", f"open {A}/slowlist", "read", 'repeat 14: click "Next page"; read'); check(f"notend: rows from the server, 1.5 s ({l.ms:.0f} ms)", l.code == 0 and all(f"Slow row {k}-1" in o for k in (1, 2, 3)), o)
+
+        PAGES["/slowlist"] = slow_page("on", .6, False, "of")
+        o = l("steps", f"open {A}/slowlist", 'repeat 1: click "Next page"; read'); check("notend: as many rounds as asked is a success, and says more is left", l.code == 0 and "more pages are left" in o and "Page 2 of 3" in o, o)
+        l.env["LITE_LOOP_SECS"] = "1"; o = l("steps", f"open {A}/slowlist", 'repeat 9: read; click "Next page"'); check("notend: the time cap is not the end", l.code == 1 and "may not be the end" in o and "time cap" in o, o)
+
+
+def elsewhere():
+    # Build 9, 3: a second try with --confirm, from another page, fails at once and says where it is.
+    PAGES["/del"] = "<title>Tasks</title><button onclick=\"o.textContent='deleted'\">Delete Paint hull</button><p id=o>kept</p>"
+    PAGES["/del-late"] = "<title>Tasks</title><p id=o>kept</p><script>setTimeout(()=>{o.insertAdjacentHTML('afterend','<button onclick=\"o.textContent=\\'deleted\\'\">Delete Paint hull</button>')},1200)</script>"
+    with Lite("am-elsewhere") as l:
+        for cmd in ("steps", "look"):
+            l("look", A + "/count"); o = l(cmd, 'click "Delete Paint hull" --confirm'); check(f"elsewhere: {cmd}: refused at once, with the page it is on ({l.ms:.0f} ms)", l.code == 1 and l.ms < 1000 and "not on this page" in o and A + "/count" in o, o)
+            l("look", A + "/del"); o = l(cmd, 'click "Delete Paint hull" --confirm', "read"); check(f"elsewhere: {cmd}: on the right page it is pressed", l.code == 0 and "deleted" in o, o)
+            o = l(cmd, *(["open " + A + "/del-late"] if cmd == "steps" else [A + "/del-late"]), 'click "Delete Paint hull" --confirm', "read"); check(f"elsewhere: {cmd}: just opened, one that comes late is still waited for", l.code == 0 and "deleted" in o, o)
+
+
+def early():
+    # Build 9, 4: a step that names its control acts as soon as that can be used, and not before.
+    busy = "<script>setTimeout(()=>{},650)</script>"  # one timer of the page's own
+    PAGES["/e-btn"] = "<title>Early</title><button onclick=\"o.textContent='pressed'\">Go on</button><p id=o>not yet</p>" + busy
+    PAGES["/e-late"] = "<title>Early</title><p id=o>not yet</p><script>setTimeout(()=>{o.insertAdjacentHTML('beforebegin','<button onclick=\"o.textContent=\\'pressed\\'\">Go on</button>')},900)</script>"
+    PAGES["/e-link"] = "<title>Early</title><a id=a href=/count>Go on</a><p id=o>not yet</p><script>setTimeout(()=>{a.onclick=()=>{o.textContent='pressed';return false}},500)</script>"
+    PAGES["/e-form"] = "<title>Early</title><form action=/e-res><input name=q aria-label=Words></form>"
+    PAGES["/e-res"] = "<title>Results</title><h1>Search</h1><ul id=u></ul><script>setTimeout(()=>{u.innerHTML='<li><a href=/count>Answer</a>'},300);setTimeout(()=>{},1400)</script>"
+    with Lite("am-early") as l:
+        l("look", A + "/count")
+        for p, most in (("btn", 600), ("late", 2500), ("link", 2000)):
+            for cmd in ("steps", "look"):
+                o = l(cmd, ("open " if cmd == "steps" else "") + f"{A}/e-{p}", 'click "Go on"', "read"); check(f"early: {cmd}: {p} ({l.ms:.0f} ms)", l.code == 0 and "pressed" in o and l.ms < most, o)
+        o = l("steps", f"open {A}/e-form", "fill css:input[name=q] boats", "press Enter", 'wait "Answer"', "click Answer", "read"); check(f"early: a search, its answer waited for and pressed ({l.ms:.0f} ms)", l.code == 0 and "Count" in o and l.ms < 1300, o)
+
+
+ALL = ["slow15", "slow15u", "slow30", "slow30u", "notend", "elsewhere", "early", "ends", "fails", "formlist", "spellings", "stops", "moment", "inside", "sendsto", "words", "apply2", "agentonly", "crawl", "fetch", "quotes", "signed", "blocked", "confirm", "typed", "first", "names", "reveal", "hints", "short", "lean", "ads"]
 if __name__ == "__main__":
     for ip in ("127.0.0.1", "127.0.0.2", "127.0.0.3"):
         s = http.server.ThreadingHTTPServer((ip, PORT), H); s.daemon_threads = True
