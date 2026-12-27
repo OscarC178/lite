@@ -32,6 +32,27 @@ account payments have failed or your spending limit needs to be increased"). An 
 review then found faults in the port; their fixes are listed under "Changed after QA, not yet
 run on a Mac". All of this type-checks for the Mac and passes its unit tests on Linux.
 
+
+## Run on the Linux site-test fixes, 27 December (`83f58d6`, run 52052165856)
+
+The Linux fixes from site tests 37 to 52 were copied onto this branch and run on GitHub's
+hosted Apple-silicon Mac. Everything below ran there; nothing was only type-checked.
+
+- Build, unit tests 35 and 4: passed. `SMOKE: passed`. `QUITS: 8 of 8 rounds left nothing`.
+  `WINDOW ok`. Fixed tasks: 8 of 8 in 20 s and 8 of 8 in 18 s.
+- Checks: 149 of 151, 94 of 96, 135 of 138 = 378 of 385, no new failure. The third group
+  needed three attempts: GitHub cancelled the first for lack of a machine; the second
+  failed one timing comparison (`test_prod9_polish` P3, tab-switch median 239 ms against
+  18 ms with the same build's other setting; the "off" side's own 90th percentile was
+  304 ms); the third passed it.
+- Timing, two passes (ms), Linux the same night in brackets: small look 189, 180 (166);
+  small click 80, 79 (54); small fill 61, 66 (56); small steps x5 378, 362 (256); big
+  look 244, 268 (238); big click 151, 167 (135); big fill 132, 130 (151); big steps x5
+  735, 630 (664).
+- Not in this run: the Linux fixes from site tests 54 to 58 (fill's read-back, the
+  size-observer stand-in, slider keys, the 0 s animation end). No real Mac; no AI driving
+  the Mac build on public sites.
+
 ## Build and run
 
 ```
