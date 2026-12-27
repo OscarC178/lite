@@ -686,7 +686,9 @@
       // Web test 21: a tick box or radio that is itself see-through and lies over the
       // drawn switch (a styled control: the real input takes the click) counts as shown
       // when what holds it is.
-      if (el.tagName === 'INPUT' && (el.type === 'checkbox' || el.type === 'radio') && el.checkVisibility({ visibilityProperty: true }) && el.parentElement) {
+      // Site test 113 (gluestack.io): the same for a see-through <select> laid over a drawn
+      // box: it is what a person's click lands on, and it was "hidden" to click and to fill.
+      if (((el.tagName === 'INPUT' && (el.type === 'checkbox' || el.type === 'radio')) || el.tagName === 'SELECT') && el.checkVisibility({ visibilityProperty: true }) && el.parentElement) {
         try {
           const q = el.getBoundingClientRect();
           if (q.width >= 8 && q.height >= 8 && +getComputedStyle(el).opacity === 0 && shown(el.parentElement)) return true;

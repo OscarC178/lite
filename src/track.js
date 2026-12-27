@@ -424,9 +424,27 @@
       new MutationObserver((list) => {
         if (document.visibilityState === 'visible') return;
         const els = new Set();
-        for (const m of list) { if (m.target.nodeType === 1) els.add(m.target); if (els.size >= 40) break; }
+        let added = 0;
+        for (const m of list) {
+          // Site test 113 (gluestack.io): a closed modal stayed on the page for good.
+          // The library takes the dialog out and puts a copy of it straight under the
+          // body with a fade-out animation already on it, and removes the copy at the
+          // animation's end: an element that is new, not one whose class changed. Elements
+          // just added are looked at too.
+          if (m.type === 'childList') {
+            // (six a batch at most, and none from a batch that adds many: a list being
+            // filled is not a dialog closing; the 6,000-element page's click was 15 ms slower)
+            if (m.addedNodes.length > 3 || added >= 6) continue;
+            for (let i = 0; i < m.addedNodes.length; i++) {
+              const n = m.addedNodes[i];
+              if (n.nodeType !== 1) continue;
+              added++; els.add(n);
+            }
+          } else if (m.target.nodeType === 1) els.add(m.target);
+          if (els.size >= 40) break;
+        }
         for (const el of els) look(el);
-      }).observe(document, { subtree: true, attributes: true, attributeFilter: ['class', 'data-state', 'style', 'hidden', 'open', 'data-status', 'data-open', 'data-closed'] });
+      }).observe(document, { subtree: true, childList: true, attributes: true, attributeFilter: ['class', 'data-state', 'style', 'hidden', 'open', 'data-status', 'data-open', 'data-closed'] });
     } catch (_) {}
   })();
   // Web test 29: a page the server drew whole (Nuxt, Next, a React or Vue root) shows its
