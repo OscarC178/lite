@@ -1,8 +1,7 @@
 # lite: guide for agents
 
 `litectl` is `target/release/litectl` beside this file; it starts lite itself. Each shell
-call costs you a turn, so put every command that does not need an earlier answer in **one
-shell call**, one after another:
+call costs you a turn, so put every command that needs no earlier answer in **one shell call**:
 
 ```
 export LITE_SESSION=NAME                    # once: your own tabs only
@@ -16,12 +15,13 @@ litectl form URL 'Full name=Ada Lee' 'Terms=on' --next Next --submit Send --conf
 litectl steps 'open URL' 'if text Accept cookies: click Accept all' 'fill "Search" "kayak"' 'press Enter' 'wait "results"' 'find "kayak"'
 litectl steps 'open URL' 'until text "Page 5": click Next' 'read'
 ```
-- You need not look at a page before acting on it: `click` and `fill` take the names a
-  person sees, and a wrong name is refused with the right ones listed.
+- Act without looking first: `click` and `fill` take the names a person sees, and a wrong name is
+  refused with the right ones listed.
 - `look` gives a page's text up to 6,000 characters (`--limit N`); `given:` says how much.
   With `--for` you get only what holds the words. `data` works in `look` and `steps` too.
 - `steps` runs up to 20 steps in order, with `try`, `repeat N:`, `until COND:`, `if COND:`.
   COND: `text WORDS`, `exists CSS`, `count CSS >= N`; `not` negates.
+  `stopped: may not be the end`: you have only part of the list.
 - `form` fills every step of a many-step form: it presses `--next`, then `--submit`. A
   select takes an option's text, a radio `GROUP=OPTION`, a checkbox `on`/`off`.
 
@@ -32,8 +32,9 @@ litectl steps 'open URL' 'until text "Page 5": click Next' 'read'
 - `fill NAME TEXT` (or a ref, or `css:`): text, a select's option, `on`/`off`, a number. A
   field hidden behind one control: `fill` clicks that first and says so.
 - `press KEY [REF]`, `hover TARGET`, `drag FROM TO`, `upload TARGET PATH`, `back`.
-- `click X --wait "Order placed"`: reply when it shows (5 s; `--timeout S`, 30 at most).
-  `wait "Done"` (`--now` if it may be there already; `--gone`). `sleep 3` passes time.
+- Waiting: `click X --wait "Order placed"` or `wait "Done"` (5 s; `--timeout S`, 30 at most;
+  `--now` if it may be there already; `--gone`). Never `sleep`: they reply the moment the words
+  show, and every other command waits for the page by itself.
 - "Are you sure?" in a browser dialog: the next step is `dialog accept` or `dialog dismiss`.
 - Clicks and keys are not a person's: bot checks ignore them. Never try to pass one.
 

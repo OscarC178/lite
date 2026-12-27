@@ -1763,6 +1763,75 @@
   };
   lite.pbHint = pbHint;
 
+  // Build 9: what a loop that turns pages needs to know, at once and with no waiting: the
+  // shown words (one number a block, page counts and "Loading" left out), and what the page
+  // itself says about where in the list this is ("Page 2 of 5", "1 to 10 of 140", a
+  // numbered page list). `more`: it says there are later pages; `end`: that this is the last.
+  const PG_OF = /\bpage:?\s*(\d{1,6})\s*(?:of|\/)\s*(\d{1,6})\b/i;
+  const PG_RANGE = /\b(\d[\d,]*)\s*(?:to|-|\u2013|\u2014)\s*(\d[\d,]*)\s+(?:of|out of)\s+(?:about\s+)?(\d[\d,]*)/i;
+  const PG_SHOW = /\bshowing\s+(\d[\d,]*)\s+(?:of|out of)\s+(\d[\d,]*)/i;
+  const PG_WORDS = /\b(previous|prev|next|first|last|older|newer|back|go|page|pages|showing|results?|items?|entries|records|rows|of|to)\b|[^\p{L}]+/giu;
+  const PG_LOADING = /^(loading|please wait|fetching|one moment|just a moment)\b.{0,40}$/i;
+  lite.pageState = () => {
+    const num = (s) => +String(s).replace(/,/g, '');
+    const lines = [], weak = [], says = [];
+    let loading = false;
+    for (const b of pageIndex(null).blocks) {
+      if (lines.length >= 3000) break;
+      if (b.el && !shown(b.el)) continue;
+      const t = b.text;
+      if (t.length <= 120) {
+        if (PG_LOADING.test(t)) { loading = true; continue; }
+        const left = (x) => x.replace(PG_WORDS, ' ').trim();
+        let m = PG_OF.exec(t), at = 0, all = 0;
+        if (m) { at = num(m[1]); all = num(m[2]); }
+        else if ((m = PG_RANGE.exec(t))) { at = num(m[2]); all = num(m[3]); if (num(m[1]) > at) m = null; }
+        else if ((m = PG_SHOW.exec(t))) { at = num(m[1]); all = num(m[2]); }
+        // At most one word beside the count ("1 to 10 of 140 boats"): a sentence is no count.
+        if (m && at <= all && left(t.replace(m[0], ' ')).split(/\s+/).length <= 1) { says.push([at, all, clean(m[0], 40)]); continue; }
+        if (/\bpage:?\s*\d/i.test(t) && !left(t)) { weak.push(t); continue; }
+        if (/\p{L}/u.test(t) && !/\d/.test(t) && !left(t)) continue; // only the turners' own names
+      }
+      lines.push(t);
+    }
+    // A numbered page list: the marked number against the largest one.
+    try {
+      const n = (e) => { const m = /^\D{0,14}?(\d{1,4})\D{0,3}$/.exec(norm(e.textContent)); return m ? +m[1] : 0; };
+      for (const c of [...document.querySelectorAll('[aria-current]:not([aria-current=false]), [class*=pagin i] :is(.active, .current, .selected, .is-active)')].slice(0, 20)) {
+        const k = shown(c) ? n(c) : 0;
+        const box = c.closest('nav, ul, ol, [role=navigation], [class*=pagin i], [class*=pager i]') || c.parentElement;
+        if (!k || !box) continue;
+        const ns = [...box.querySelectorAll('a, button, [role=button], [role=link]')].slice(0, 60).map(n).filter(Boolean);
+        if (!ns.includes(k + 1) && !ns.includes(k - 1)) continue;
+        const top = Math.max(k, ...ns);
+        // The last number shown is the end only when the list is not cut short after it.
+        if (top > k || !/(\u2026|\.\.\.)\W*(next|last|\u203a|\u00bb|>)?\W*$/i.test(norm(box.textContent))) says.push([k, top, `page ${k} of the ${top} listed`]);
+      }
+    } catch (_) { /* no list */ }
+    const h = (t) => { let x = 5381; for (let i = 0; i < t.length; i++) x = (x * 33 + t.charCodeAt(i)) >>> 0; return x; };
+    const open = says.find(([a, z]) => a < z);
+    // A page with nothing but its number: the number is what changes.
+    return { ok: true, doc: lite.doc, lines: (lines.length ? lines : weak).map(h), only_number: !lines.length, loading, more: !!open, end: says.length > 0 && !open,
+      says: open ? open[2] : says.length ? says[0][2] : '' };
+  };
+  // Build 9: may a step that names its control act now, without waiting for the whole page to
+  // go quiet? Only when exactly that control is shown and enabled, the page has loaded, no
+  // request is open and nothing is fading. A link also waits for the page's timers: a script
+  // may be about to take it over (Wikipedia's search link leaves the page until then), but
+  // not one timer left over when the step before waited for these very words (kind 'go').
+  lite.canAct = (kind, arg) => {
+    const i = lite.idle();
+    if (i.ready !== 'complete' || i.moving || i.blank || i.pn > 0 || i.pt > 1 || i.ms < (kind === 'fill' ? 16 : 50)) return { href: i.href, go: false };
+    let e = null;
+    try {
+      const m = /^css:(.*)$/is.exec(arg);
+      if (m) e = qsa(m[1]).find((x) => shown(x) && !x.disabled) || null;
+      else { const hs = nameHits(arg).hits; e = hs.length === 1 ? byRef(hs[0].ref) : null; }
+    } catch (_) { e = null; }
+    const link = !!(e && e.closest('a[href]'));
+    return { href: i.href, go: !!e && shown(e) && !e.disabled && e.getAttribute('aria-disabled') !== 'true' && (i.pt === 0 || kind === 'go' || !(link || kind === 'fill')) };
+  };
+
   lite.look = (qs, from, limit, F, pics) => {
     const I = pageIndex(F || null);
     qs = (qs || []).map((q) => norm(q)).filter(Boolean);

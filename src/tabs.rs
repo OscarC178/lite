@@ -4961,7 +4961,7 @@ impl App {
             if !free {
                 let st = self.with(n, |t| (t.state == State::Awake && t.view.is_some(), held_by_other(t, r.client.as_deref())));
                 let shown = self.current.get() == Some(n);
-                let hidden_ok = matches!(r.cmd.as_str(), "snapshot" | "read" | "click" | "fill" | "press" | "console" | "net" | "wait" | "find" | "outline" | "look" | "upload" | "scripts" | "query" | "data" | "crawlpage" | "pictures" | "fieldinfo" | "hiddenfield" | "go" | "settle")
+                let hidden_ok = matches!(r.cmd.as_str(), "snapshot" | "read" | "click" | "fill" | "press" | "console" | "net" | "wait" | "find" | "outline" | "look" | "upload" | "scripts" | "query" | "data" | "crawlpage" | "pictures" | "fieldinfo" | "hiddenfield" | "go" | "settle" | "pagestate")
                     // prod6: a session's commands all act on its own tab, shown or not.
                     || (r.session.is_some());
                 // prod6 finishing (LITE_MODE_PINNED): `mode` acts on the tab its client
@@ -5497,7 +5497,7 @@ impl App {
                 self.drive(r)
             }
             // prod5 (fault 4): wait for load and quiet only (litectl look).
-            "settle" => self.drive(r),
+            "settle" | "pagestate" => self.drive(r),
             // Round 6 (idea 2): answer a page dialog.
             "dialog" => self.dialog_cmd(self.target_of(&r), &r.args, r.reply.clone()),
             other => reply(serde_json::json!({"ok":false,"error":format!("unknown command {other}"),

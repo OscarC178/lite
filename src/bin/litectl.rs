@@ -1240,7 +1240,12 @@ fn run_steps(sock: &PathBuf, raw: bool, steps: &[String]) -> ! {
         }
         LAST_FAIL.with(|f| f.take());
         let res = match &plan[i] {
-            Item::One(s) => run_one(sock, reads, s, next_snap, matches!(plan.get(i + 1), Some(Item::One(x)) if whole_read(x)), later_refs),
+            Item::One(s) => {
+                NEXT_STEP.with(|x| *x.borrow_mut() = match plan.get(i + 1) { Some(Item::One(n)) if n.fill_name.is_none() => Some((n.cmd.clone(), n.args.clone())), _ => None });
+                // Build 9: the first thing these steps do: its page has long loaded.
+                ON_OLD_PAGE.with(|p| p.set(!plan[..i].iter().any(|x| !matches!(x, Item::One(s) if READS.contains(&s.cmd.as_str())))));
+                run_one(sock, reads, s, next_snap, matches!(plan.get(i + 1), Some(Item::One(x)) if whole_read(x)), later_refs)
+            }
             Item::Loop(l) => run_loop(sock, reads, l, later_refs),
             Item::If(c) => run_if(sock, reads, c, later_refs),
         };
@@ -1761,7 +1766,63 @@ fn whole_read(s: &Step) -> bool {
     s.cmd == "read" && (s.args.is_empty() || s.args.iter().any(|a| a == "--all"))
 }
 
+/// Build 9: what a step needs to be there before it can act: ("click"|"fill", NAME) for one
+/// that names its control in words or by selector.
+fn names_control(cmd: &str, args: &[String]) -> Option<(String, String)> {
+    let a: Vec<String> = args.iter().filter(|a| !a.starts_with("--")).cloned().collect();
+    let first = a.first()?;
+    let css = first.len() > 4 && first[..4].eq_ignore_ascii_case("css:");
+    match cmd {
+        "click" if !is_ref(first) => Some(("click".into(), a.join(" ").trim_matches(['"', '\'']).to_string())),
+        "fill" if css => Some(("fill".into(), first.clone())),
+        _ => None,
+    }
+}
+
+/// Build 9: wait for a page that was just opened: until the control the next step names can be
+/// used, else until the page is quiet. None: no answer worth having (ask with a snapshot).
+fn settle_for(sock: &PathBuf, next: Option<(String, String)>) -> Option<()> {
+    let a = next.map(|(k, n)| vec!["--for".to_string(), k, n]).unwrap_or_default();
+    ask(sock, "settle", &a).filter(|o| o.get("ok") == Some(&true.into()) && o.get("script") == Some(&true.into()) && o.get("capped") != Some(&true.into())).map(|_| ())
+}
+
+/// Build 9: an action whose next step waits by itself: reply once the new page has loaded, then
+/// wait for what the next step names. Used by steps and by look.
+fn act_then(sock: &PathBuf, cmd: &str, args: &[String], next: &Option<(String, Vec<String>)>) -> Option<serde_json::Map<String, serde_json::Value>> {
+    // The page before this one was not waited for beyond a `wait`: this step's control is.
+    if cmd != "wait" && UNSETTLED.with(|u| u.replace(false)) && cmd == "click" {
+        if let Some((_, n)) = names_control(cmd, args) {
+            settle_for(sock, Some(("go".into(), n)));
+        }
+    }
+    let soon = matches!(cmd, "click" | "press") && next_waits(next) && !args.iter().any(|a| a.starts_with("--wait"));
+    if !soon {
+        return ask_act(sock, cmd, args);
+    }
+    let mut a = args.to_vec();
+    a.push("--soon".into());
+    let o = ask_act(sock, cmd, &a);
+    if o.as_ref().and_then(|o| o.get("page")).and_then(|p| p.as_str()) == Some("new") {
+        match next.as_ref().and_then(|(c, a)| names_control(c, a)) {
+            Some(n) => drop(settle_for(sock, Some(n))),
+            None => UNSETTLED.with(|u| u.set(next.as_ref().map(|n| n.0 == "wait").unwrap_or(false))),
+        }
+    }
+    o
+}
+thread_local! { static UNSETTLED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
+
+// The step after this one, for run_one: set by run_steps and look, taken once.
+thread_local! { static NEXT_STEP: std::cell::RefCell<Option<(String, Vec<String>)>> = const { std::cell::RefCell::new(None) }; }
+
+/// Does an action's reply not need a quiet page, because the next step waits by itself?
+fn next_waits(next: &Option<(String, Vec<String>)>) -> bool {
+    // (a read waits for the page to be quiet itself: once is enough)
+    next.as_ref().map(|(c, a)| names_control(c, a).is_some() || READS.contains(&c.as_str()) || (c == "wait" && !a.is_empty() && !a.iter().any(|x| x == "--gone"))).unwrap_or(false)
+}
+
 fn run_one(sock: &PathBuf, reads: bool, s: &Step, next_snap: bool, next_reads: bool, later_refs: bool) -> Ran {
+    let next = NEXT_STEP.with(|n| n.take());
     // fix4: `fill NAME TEXT` first finds the field (one snapshot); a refusal comes back
     // as the step's reply.
     let args = s.args.clone();
@@ -1785,7 +1846,7 @@ fn run_one(sock: &PathBuf, reads: bool, s: &Step, next_snap: bool, next_reads: b
     } else if let Some(rest) = &s.fill_name {
         fill_field(sock, rest, args.iter().any(|a| a == "--confirm")).map(|(o, _)| o)
     } else {
-        ask_act(sock, wire, &args)
+        act_then(sock, wire, &args, &next.clone().filter(|_| !later_refs))
     };
     let Some(mut o) = got else {
         let mut e = serde_json::Map::new();
@@ -1796,7 +1857,14 @@ fn run_one(sock: &PathBuf, reads: bool, s: &Step, next_snap: bool, next_reads: b
     // Round 8: an `open` step waits for the page to load before the next step (a
     // snapshot settles: not loading and quiet), unless the next step is a snapshot.
     if reads && (s.cmd == "open" || s.cmd == "reload") && o.get("ok") == Some(&serde_json::Value::Bool(true)) && !next_snap {
-        match ask(sock, "snapshot", &[]) {
+        // Build 9: no snapshot (its content was never used) unless a later step uses a ref.
+        let named = next.as_ref().and_then(|(c, a)| names_control(c, a));
+        let waits = next.as_ref().map(|n| n.0 == "wait").unwrap_or(false);
+        let quick = !later_refs && !waits && settle_for(sock, named).is_some();
+        match if quick { None } else { ask(sock, "snapshot", &[]) } {
+            _ if quick => {
+                o.insert("loaded".into(), "yes".into());
+            }
             Some(w) if w.get("ok") == Some(&serde_json::Value::Bool(true)) => {
                 o.insert("loaded".into(), "yes".into());
             }
@@ -2008,15 +2076,94 @@ fn ended(o: &serde_json::Map<String, serde_json::Value>) -> Option<&'static str>
     }
 }
 
+/// Build 9: how long a page turner's press may take to show new rows, and a control greyed
+/// out on a page that says there is more may take to come back, before a loop gives up.
+const TURN_WAIT: Duration = Duration::from_secs(4);
+
+/// What the page says about its list now (agent.js pageState).
+struct PageState {
+    doc: String,
+    lines: std::collections::HashSet<u64>,
+    loading: bool,
+    more: bool,
+    end: bool,
+    says: String,
+}
+
+fn page_state(sock: &PathBuf) -> Option<PageState> {
+    let o = ask(sock, "pagestate", &[]).filter(|o| o.get("ok") == Some(&true.into()))?;
+    let b = |k: &str| o.get(k) == Some(&true.into());
+    let s = |k: &str| o.get(k).and_then(|x| x.as_str()).map(no_controls).unwrap_or_default();
+    Some(PageState { doc: s("doc"), lines: o.get("lines")?.as_array()?.iter().filter_map(|x| x.as_u64()).collect(), loading: b("loading"), more: b("more"), end: b("end"), says: s("says") })
+}
+
+/// Has the page turned: words that were not there before, and no "Loading" that came with them?
+fn turned(was: &PageState, now: &PageState) -> bool {
+    now.doc != was.doc || (now.lines.iter().any(|l| !was.lines.contains(l)) && (was.loading || !now.loading))
+}
+
+/// After a press on a page turner: wait until its rows show. None: they do. Some((why, sure)):
+/// nothing new came; `sure` when the page itself said this was the last page.
+fn wait_turn(sock: &PathBuf, was: &PageState, until: Option<&(Cond, bool)>) -> Option<(String, bool)> {
+    let t0 = std::time::Instant::now();
+    let mut late = false;
+    loop {
+        let now = page_state(sock);
+        if let Some(now) = &now {
+            if turned(was, now) {
+                if late {
+                    ask(sock, "settle", &[]); // the rest of the rows, if they come in parts
+                }
+                return None;
+            }
+            if was.end && now.end && t0.elapsed() >= Duration::from_millis(300) {
+                return Some((format!("changed nothing, and the page says {:?}", now.says), true));
+            }
+        }
+        if t0.elapsed() >= TURN_WAIT {
+            // New rows beside a "Loading" that stays: they count.
+            if now.as_ref().map(|n| n.lines.iter().any(|l| !was.lines.contains(l))).unwrap_or(false) {
+                return None;
+            }
+            let says = now.map(|n| n.says).filter(|s| !s.is_empty()).map(|s| format!("; the page says {s:?}")).unwrap_or_default();
+            return Some((format!("showed no new rows in {} s{says}", TURN_WAIT.as_secs()), false));
+        }
+        // An `until` whose words have come is done (a page number may come before its rows).
+        if let Some(c) = until {
+            let number = matches!(&c.0, Cond::Text(t) if t.to_lowercase().contains("page") && t.contains(|x: char| x.is_ascii_digit()));
+            if !number && matches!(cond_now(sock, c), Ok((true, _))) {
+                return None;
+            }
+        }
+        late = true;
+        std::thread::sleep(Duration::from_millis(poll_ms()));
+    }
+}
+
+/// Does this name turn pages towards the end of a list? ("Newer" goes the other way, so what
+/// the page counts says nothing about it.)
+fn pager_forward(n: &str) -> bool {
+    pager_name(n) && !n.to_lowercase().split(|c: char| !c.is_alphanumeric()).any(|w| w == "newer")
+}
+
+/// Why a loop's round ended the list, and whether that is certain.
+struct Over {
+    why: String,
+    sure: bool,
+    /// The press went through but showed nothing (else: the control was greyed out or gone).
+    pressed: bool,
+}
+
 /// Run a list of steps once (a loop round or an if branch). Returns the replies' text,
 /// JSON, the stop (with the failing step named) and how many try steps failed.
 fn run_body(sock: &PathBuf, reads: bool, body: &[Step], later_refs: bool) -> (String, Vec<serde_json::Value>, Stop, bool, usize) {
-    run_round(sock, reads, body, later_refs, None).0
+    run_round(sock, reads, body, later_refs, None, None, None).0
 }
 
 /// `run_body`, and with `end` stop before anything else when that click finds its control
-/// greyed out or gone: the second value says why.
-fn run_round(sock: &PathBuf, reads: bool, body: &[Step], later_refs: bool, end: Option<End>) -> ((String, Vec<serde_json::Value>, Stop, bool, usize), Option<&'static str>) {
+/// greyed out or gone: the second value says why. `turn`: the step that turns pages; the steps
+/// after it run once its new rows show.
+fn run_round(sock: &PathBuf, reads: bool, body: &[Step], later_refs: bool, end: Option<End>, turn: Option<usize>, until: Option<&(Cond, bool)>) -> ((String, Vec<serde_json::Value>, Stop, bool, usize), Option<Over>) {
     let (mut text, mut js, mut changed, mut tf) = (String::new(), vec![], false, 0);
     let body_refs = body.iter().any(step_uses_ref);
     for (k, s) in body.iter().enumerate() {
@@ -2024,26 +2171,43 @@ fn run_round(sock: &PathBuf, reads: bool, body: &[Step], later_refs: bool, end: 
         let end = end.filter(|e| e.step == k);
         let was = LATER_ROUND.with(|l| if end.map(|e| e.gone).unwrap_or(false) { l.replace(3) } else { l.get() });
         let one = || run_one(sock, reads, s, next_snap, body.get(k + 1).map(|x| whole_read(x) && !x.args.is_empty()).unwrap_or(false), later_refs || body_refs);
+        let was_page = if turn == Some(k) { page_state(sock) } else { None };
         let mut r = one();
         if let Some(e) = end {
             // A pager may be greyed out while its page is on the way: looked at again.
             let t0 = std::time::Instant::now();
             let over = |r: &Ran| ended(&r.json).filter(|w| e.gone || w.contains("greyed"));
             while let Some(why) = over(&r) {
-                if t0.elapsed() >= e.wait {
+                // Build 9: the page's own count decides where it has one.
+                let st = if turn == Some(k) { page_state(sock) } else { None };
+                let (more, last) = st.as_ref().map(|s| (s.more, s.end)).unwrap_or((false, false));
+                if last || t0.elapsed() >= if more { TURN_WAIT } else { e.wait } {
                     LATER_ROUND.with(|l| l.set(was));
-                    return ((text, js, Stop::No, changed, tf), Some(why));
+                    let why = if more { format!("{why}, but the page says {:?}", st.map(|s| s.says).unwrap_or_default()) } else { why.to_string() };
+                    return ((text, js, Stop::No, changed, tf), Some(Over { why, sure: !more, pressed: false }));
                 }
                 std::thread::sleep(Duration::from_millis(100));
                 r = one();
             }
         }
         LATER_ROUND.with(|l| l.set(was));
+        // Build 9: the rows this press asked for. (Not for a control in a frame: only the
+        // top page's words are compared.)
+        let mut over = None;
+        if let Some(p) = was_page.filter(|_| r.json.get("ok") == Some(&true.into()) && matches!(r.stop, Stop::No) && !r.json.contains_key("frame") && r.json.get("page").and_then(|p| p.as_str()) != Some("new")) {
+            match wait_turn(sock, &p, until) {
+                None => changed = true,
+                Some((why, sure)) => over = Some(Over { why, sure, pressed: true }),
+            }
+        }
         // (a read's reply names the page's address and title: that is no change)
         changed |= !READS.contains(&s.cmd.as_str()) && reply_changed(&r.json);
         tf += r.tried_failed;
         text.push_str(&r.text);
         js.push(serde_json::Value::Object(r.json));
+        if over.is_some() {
+            return ((text, js, Stop::No, changed, tf), over);
+        }
         let tag = format!(", at its step {} ({})", k + 1, s.text);
         match r.stop {
             Stop::No => {}
@@ -2071,6 +2235,8 @@ fn page_chars(sock: &PathBuf) -> u64 {
 /// At most this much of what a loop's earlier rounds read, in one reply.
 const ROUNDS_CAP: usize = 40_000;
 
+// Build 9: is this command's first act still to come (so nothing of this page is on its way)?
+thread_local! { static ON_OLD_PAGE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
 // 0: not in a loop's later round; 1: in one; 2: in one of a `repeat` whose click ends it; 3: at that click.
 thread_local! { static LATER_ROUND: std::cell::Cell<u8> = const { std::cell::Cell::new(0) }; }
 fn last_err_css(o: &serde_json::Map<String, serde_json::Value>) -> bool {
@@ -2089,6 +2255,7 @@ fn run_loop(sock: &PathBuf, reads: bool, l: &Loop, later_refs: bool) -> Ran {
     // Build 8: where the list's end shows, and what each earlier round read (a loop that reads
     // every page gave only the last one back).
     let end_at = end_step(&l.body);
+    let turn = end_at.filter(|k| pager_forward(&l.body[*k].args.join(" ")));
     let gathers = l.body.iter().any(|b| READS.contains(&b.cmd.as_str()));
     let (mut earlier, mut left_out) = (String::new(), 0u32);
     let scroll_keys = l.body.iter().filter(|b| step_acts(b)).all(|b| b.cmd == "press" && b.args.first().map(|k| matches!(k.as_str(), "End" | "PageDown")).unwrap_or(false));
@@ -2119,11 +2286,19 @@ fn run_loop(sock: &PathBuf, reads: bool, l: &Loop, later_refs: bool) -> Ran {
             }
         }
         if rounds >= l.max {
-            why = if l.until.is_some() { format!("reached the cap of {} rounds; the condition is still false", l.max) } else { format!("ran all {} rounds", l.max) };
+            why = if l.until.is_some() { format!("reached the cap of {} rounds; the condition is still false", l.max) } else {
+                // Build 9: asked for so many rounds and did them; if the page says there is more, say so.
+                let left = turn.and_then(|_| page_state(sock)).filter(|s| s.more).map(|s| format!("; more pages are left: the page says {:?}", s.says)).unwrap_or_default();
+                format!("ran all {} rounds{left}", l.max)
+            };
             break;
         }
         if t0.elapsed() >= cap {
             why = format!("reached the time cap ({} s)", cap.as_secs());
+            if turn.is_some() && l.until.is_none() {
+                LAST_FAIL.with(|l| l.replace(Some((format!("stopped: may not be the end ({why}, after {}); what was read is only part of the list", press_words(presses)), "litectl read # then the same loop again from here".into()))));
+                stop = Stop::Failed(String::new());
+            }
             break;
         }
         rounds += 1;
@@ -2133,13 +2308,20 @@ fn run_loop(sock: &PathBuf, reads: bool, l: &Loop, later_refs: bool) -> Ran {
         // In round 1 a control that is not there is a failure (or a `try`), as on its own; and
         // an `until` loop keeps its own rules for one that has gone.
         let end = end_at.filter(|_| rounds > 1).map(|step| End { step, wait: end_wait, gone: l.until.is_none() });
-        let ((text, js, st, mut changed, f), over) = run_round(sock, reads, &l.body, later_refs, end);
+        let ((text, js, st, mut changed, f), over) = run_round(sock, reads, &l.body, later_refs, end, turn, l.until.as_ref());
         if let Some(w) = over {
             // What this round read before the click is kept.
             rounds -= 1;
             why = match l.until.as_ref().map(|c| (c, cond_now(sock, c))) {
                 Some((c, Ok((true, _)))) => format!("{} is true", cond_text(c)),
-                _ => format!("{} after {}: {w}", if pager_name(&l.body[end_at.unwrap_or(0)].args.join(" ")) { "no more pages" } else { "nothing more to press" }, press_words(presses)),
+                _ if !w.sure => {
+                    // Build 9: part of a list must not pass for all of it.
+                    let w = format!("may not be the end (after {}: {})", press_words(presses), if w.pressed { format!("press {} {}", presses + 1, w.why) } else { w.why });
+                    LAST_FAIL.with(|l| l.replace(Some((format!("stopped: {w}; what was read is only part of the list"), "litectl read # has the page moved on? then the same loop again from here".into()))));
+                    stop = Stop::Failed(String::new());
+                    w
+                }
+                _ => format!("{} after {}: {}", if pager_name(&l.body[end_at.unwrap_or(0)].args.join(" ")) { "no more pages" } else { "nothing more to press" }, press_words(presses), if w.pressed { format!("press {} {}", presses + 1, w.why) } else { w.why }),
             };
             if !text.is_empty() {
                 if gathers && !last_text.is_empty() {
@@ -2161,7 +2343,7 @@ fn run_loop(sock: &PathBuf, reads: bool, l: &Loop, later_refs: bool) -> Ran {
         // How long a greyed-out control gets in the next round: 0.3 s, or 2 s when this press
         // brought no words yet (or was a `try` that found it greyed out from the start).
         let press = end_at.and_then(|k| js.get(k)).and_then(|r| r.as_object());
-        end_wait = Duration::from_millis(if press.map(answered).unwrap_or(false) { 300 } else { 2000 });
+        end_wait = Duration::from_millis(if turn.is_some() && press.map(|o| o.get("ok") == Some(&true.into())).unwrap_or(false) { 500 } else if press.map(answered).unwrap_or(false) { 300 } else { 2000 });
         presses += press.map(|o| o.get("ok") == Some(&serde_json::Value::Bool(true))).unwrap_or(false) as u32;
         // r9u fix8: a round whose every step went through without scrolling or changing
         // anything (press End at the very bottom) fires no scroll event, so nothing will
@@ -3345,7 +3527,18 @@ fn run_look(sock: &PathBuf, args: &[String], raw: bool) -> ! {
                     o
                 })
             } else {
-                ask_act(sock, &cmd, &w)
+                ON_OLD_PAGE.with(|p| p.set(!items[..i].iter().any(|x| !words(x).first().map(|w| READS.contains(&w.as_str())).unwrap_or(false))));
+                // Build 9: look's own reading comes last, and waits by itself.
+                let next = match items.get(i + 1) {
+                    None => Some(("read".to_string(), vec![])),
+                    Some(n) => {
+                        let n = cut_confirm(after_try(n).unwrap_or(n)).0;
+                        let mut w = if is_step(&n) || words(&n).first().map(|w| LOOK_READS.contains(&w.as_str())).unwrap_or(false) { words(&n) } else { vec![] };
+                        if w.is_empty() { None } else { Some((w.remove(0), w)) }
+                    }
+                };
+                let refs = items[i + 1..].iter().any(|x| words(x).get(1).map(|w| is_ref(w)).unwrap_or(false));
+                act_then(sock, &cmd, &w, &next.filter(|_| !refs))
             };
             let Some(o) = got else {
                 failed = Some(format!("item {} ({it}): no answer from lite", i + 1));
@@ -3495,7 +3688,8 @@ fn run_look(sock: &PathBuf, args: &[String], raw: bool) -> ! {
             // on a ref number (`click 3`): refs come from that snapshot.
             let later_ref = items[i + 1..].iter().any(|x| is_step(x) && words(x).get(1).map(|w| is_ref(w)).unwrap_or(false));
             if !later_ref {
-                ask(sock, "settle", &[]);
+                let next = items.get(i + 1).map(|n| cut_confirm(after_try(n).unwrap_or(n)).0).filter(|n| is_step(n)).map(|n| words(&n)).filter(|w| !w.is_empty());
+                settle_for(sock, next.and_then(|w| names_control(&w[0], &w[1..])));
             } else {
                 ask(sock, "snapshot", &[]);
             }
@@ -3615,6 +3809,7 @@ fn download_lines(sock: &PathBuf, from: usize) -> String {
 /// controls that arrive after the page has loaded (a cookie screen). Nothing is clicked
 /// until exactly one control matches.
 fn ask_act(sock: &PathBuf, cmd: &str, args: &[String]) -> Option<serde_json::Map<String, serde_json::Value>> {
+    let old_page = ON_OLD_PAGE.with(|p| p.replace(false));
     let mut o = ask(sock, cmd, args)?;
     // Web test 14: a click refused because something covers the target is tried again for
     // up to 2 s (a pop-up that was just closed is still fading out over the page).
@@ -3653,6 +3848,21 @@ fn ask_act(sock: &PathBuf, cmd: &str, args: &[String]) -> Option<serde_json::Map
     // Evals 1: but the next item may be a moment away (targets that appear one after
     // another, with a gap): look again every 50 ms for up to 3 s before calling the list done.
     let later = LATER_ROUND.with(|l| l.get());
+    // Build 9: `--confirm` is a second try at a control the first reply named. As the first act
+    // of a command, on a page that has long loaded, a control that is not there is on another
+    // page: said at once, with where this is.
+    if old_page && args.iter().any(|a| a == "--confirm") && later == 0 {
+        let st = ask(sock, "look", &["--limit".into(), "500".into()]);
+        let at = |k: &str| no_controls(st.as_ref().and_then(|o| o.get(k)).and_then(|u| u.as_str()).unwrap_or("")).replace('\n', " ").chars().take(120).collect::<String>();
+        // (the look waited for the page to be quiet: ask once more)
+        o = ask(sock, cmd, args)?;
+        if none(&o) {
+            let e = format!("that control is not on this page, which is {} ({:?}): nothing was done", at("url"), at("title"));
+            o.insert("error".into(), e.into());
+            o.insert("next".into(), "litectl history # open the page that has it, then the same click with --confirm".into());
+        }
+        return Some(o);
+    }
     if later == 3 {
         return Some(o); // run_round looks again itself
     }

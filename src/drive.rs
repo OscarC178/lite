@@ -266,6 +266,88 @@ impl App {
         });
     }
 
+    /// Build 9: ask every 25 ms whether the named control can be used; `done` once, when it
+    /// can. Ends by itself when `slot` is taken (the page went quiet first) or after 5 s.
+    fn act_tick<S: 'static>(&self, id: u32, t0: Instant, ask: String, slot: Rc<RefCell<Option<S>>>, done: Rc<dyn Fn(u64)>) {
+        if slot.borrow().is_none() || t0.elapsed() >= CAP {
+            return;
+        }
+        let Some(v) = self.view_of(id) else { return };
+        let me = self.me.clone();
+        let later = {
+            let (me, ask, slot, done) = (me.clone(), ask.clone(), slot.clone(), done.clone());
+            move || {
+                glib::timeout_add_local_once(Duration::from_millis(25), crate::control::g0("drive.rs:act_tick", move || {
+                    if let Some(a) = me.upgrade() {
+                        a.act_tick(id, t0, ask, slot, done)
+                    }
+                }));
+            }
+        };
+        if v.is_loading() {
+            return later();
+        }
+        self.js(&v, ask, move |r| {
+            let Some(a) = me.upgrade() else { return };
+            // Only the page that was asked for may answer (as in settle_tick).
+            let here = a.view_of(id).and_then(|v| v.uri()).map(|u| u.split('#').next().unwrap_or("").to_string());
+            let want = a.with(id, |t| t.uri.split('#').next().unwrap_or("").to_string());
+            let go = r.as_ref().ok().map(|x| x["go"] == true && x["href"].as_str().is_some() && x["href"].as_str() == here.as_deref() && here == want).unwrap_or(false);
+            if !go || a.view_of(id).map(|v| v.is_loading()).unwrap_or(true) {
+                return later();
+            }
+            let end = move |_: &App| done(t0.elapsed().as_millis() as u64);
+            // The one check a page gets before its first command (lean.rs) comes first still.
+            if a.way_unchecked(id) {
+                let gen = a.with(id, |t| t.nav_gen);
+                return a.way_check(id, Box::new(move |a: &App| {
+                    a.with(id, |t| if Some(t.nav_gen) == gen { t.way.checked = gen });
+                    // Loaded again in full: the usual wait answers for that page.
+                    if a.with(id, |t| t.nav_gen) == gen && !a.view_of(id).map(|v| v.is_loading()).unwrap_or(true) {
+                        end(a)
+                    }
+                }));
+            }
+            end(&a)
+        });
+    }
+
+    /// Build 9: an action that loaded a new page, when the next step waits for something of
+    /// its own there: reply once that page has loaded, with no quiet time.
+    fn settle_loaded(&self, id: u32, t0: Instant, done: Done) {
+        let Some(v) = self.view_of(id) else { return done(self, t0.elapsed().as_millis() as u64, true) };
+        let me = self.me.clone();
+        if t0.elapsed() >= CAP {
+            return done(self, t0.elapsed().as_millis() as u64, true);
+        }
+        let again = move |done: Done| {
+            glib::timeout_add_local_once(Duration::from_millis(15), crate::control::g0("drive.rs:settle_loaded", move || {
+                if let Some(a) = me.upgrade() {
+                    a.settle_loaded(id, t0, done)
+                }
+            }));
+        };
+        if v.is_loading() {
+            return again(done);
+        }
+        let me = self.me.clone();
+        self.js(&v, "return window.__lite ? window.__lite.idle() : null".into(), move |r| {
+            let Some(a) = me.upgrade() else { return };
+            let here = a.view_of(id).and_then(|v| v.uri()).map(|u| u.split('#').next().unwrap_or("").to_string());
+            // Loaded since the action, and the page the tab is at.
+            let new = r.as_ref().ok().map(|x| x["ready"] == "complete" && x["href"].as_str() == here.as_deref()
+                && x["sl"].as_i64().map(|s| s >= 0 && (s as u128) < t0.elapsed().as_millis()).unwrap_or(false)).unwrap_or(false);
+            if new {
+                return done(&a, t0.elapsed().as_millis() as u64, false);
+            }
+            // Not a new page after all (a download, a stopped load): the usual wait decides.
+            if t0.elapsed() > Duration::from_millis(1500) && !a.view_of(id).map(|v| v.is_loading()).unwrap_or(false) {
+                return a.settle(id, Duration::from_millis(quiet_ms()), done);
+            }
+            again(done)
+        });
+    }
+
     /// `settle` with its own quiet time (0 = reply as soon as the page is not loading).
     pub fn settle_q(&self, id: u32, min: Duration, quiet: u64, done: Done) {
         let t0 = Instant::now();
@@ -443,13 +525,14 @@ impl App {
     /// DOM has been quiet for 50 ms, and (c) 40 ms have passed. A page that keeps
     /// changing (an animation) gets its reply 900 ms after the action, or 500 ms after its
     /// last request finished. If a page load starts, the usual settle takes over.
-    pub fn settle_smart(&self, id: u32, t0: Instant, most: Duration, done: Done) {
+    /// `soon` (build 9): then only until that page has loaded (settle_loaded).
+    pub fn settle_smart(&self, id: u32, t0: Instant, most: Duration, soon: bool, done: Done) {
         let slot: Rc<RefCell<Option<Done>>> = Rc::new(RefCell::new(Some(done)));
         let free_at: Rc<RefCell<Option<Instant>>> = Rc::new(RefCell::new(None));
-        self.smart_tick(id, t0, most, slot, free_at);
+        self.smart_tick(id, t0, most, soon, slot, free_at);
     }
 
-    fn smart_tick(&self, id: u32, t0: Instant, most: Duration, slot: Rc<RefCell<Option<Done>>>, free_at: Rc<RefCell<Option<Instant>>>) {
+    fn smart_tick(&self, id: u32, t0: Instant, most: Duration, soon: bool, slot: Rc<RefCell<Option<Done>>>, free_at: Rc<RefCell<Option<Instant>>>) {
         if slot.borrow().is_none() {
             return;
         }
@@ -463,6 +546,9 @@ impl App {
             // A page load started after all: hand over to the usual settle.
             let d = slot.borrow_mut().take();
             if let Some(d) = d {
+                if soon {
+                    return self.settle_loaded(id, t0, d);
+                }
                 self.settle(id, Duration::from_millis(quiet_ms()), d);
             }
             return;
@@ -542,7 +628,7 @@ impl App {
             let me2 = a.me.clone();
             glib::timeout_add_local_once(Duration::from_millis(15), crate::control::g0("drive.rs:436", move || {
                 if let Some(a) = me2.upgrade() {
-                    a.smart_tick(id, t0, most, slot, free_at)
+                    a.smart_tick(id, t0, most, soon, slot, free_at)
                 }
             }));
         });
@@ -997,10 +1083,34 @@ impl App {
         // most) and runs no reading script; litectl's `look` uses it after loading an
         // address instead of a snapshot it threw away (on a busy page that snapshot's
         // script alone waited up to 26 s).
+        // Build 9: `settle --for click|fill NAME` replies as soon as that control can be used
+        // (agent.js canAct), or once the page is quiet, whichever comes first.
         if r.cmd == "settle" {
-            return self.settle(id, Duration::ZERO, Box::new(move |_a: &App, ms: u64, capped: bool| {
-                send(json!({"ok":true,"tab":id,"ms":ms,"capped":capped}))
+            let named = (args.len() >= 3 && args[0] == "--for").then(|| (args[1].clone(), args[2..].join(" ")));
+            let slot = Rc::new(RefCell::new(Some(send)));
+            if let Some((kind, name)) = named {
+                let s = slot.clone();
+                self.act_tick(id, Instant::now(), format!("const l = window.__lite; return l && l.canAct ? l.canAct({}, {}) : null", json!(kind), json!(name)), slot.clone(), Rc::new(move |ms| {
+                    if let Some(send) = s.borrow_mut().take() {
+                        send(json!({"ok":true,"tab":id,"ms":ms,"capped":false,"script":true,"early":true}))
+                    }
+                }));
+            }
+            return self.settle(id, Duration::ZERO, Box::new(move |a: &App, ms: u64, capped: bool| {
+                let Some(send) = slot.borrow_mut().take() else { return };
+                let Some(v) = a.view_of(id) else { return send(a.gone(id)) };
+                a.js(&v, "return !!window.__lite".into(), move |r| {
+                    send(json!({"ok":true,"tab":id,"ms":ms,"capped":capped,"script":r.map(|x| x == Value::Bool(true)).unwrap_or(false)}))
+                });
             }));
+        }
+        // Build 9: what a page-turning loop compares, with no wait (agent.js pageState).
+        if r.cmd == "pagestate" {
+            let Some(v) = self.view_of(id) else { return send(self.gone(id)) };
+            return self.js(&v, "const l = window.__lite; return l && l.pageState ? l.pageState() : null".into(), move |res| match res {
+                Ok(Value::Object(o)) => send(Value::Object(o)),
+                _ => send(json!({"ok":false,"error":"no page state"})),
+            });
         }
         // console needs no live page: it is lite's own record.
         if r.cmd == "console" {
@@ -1420,6 +1530,9 @@ impl App {
                 self.touch(id, &kind);
                 // 7: --wait TEXT / --wait-gone TEXT / --timeout S come out first.
                 let (mut args, wait) = take_wait(&args, false);
+                // Build 9: the next step waits for what it names (litectl steps, look).
+                let soon = args.iter().any(|a| a == "--soon");
+                args.retain(|a| a != "--soon");
                 // signed.rs: which controls an agent needs `--confirm` for. A command with no
                 // session is a person's own and is never judged.
                 let signed = self.with(id, |t| t.signed).unwrap_or(false);
@@ -1699,7 +1812,14 @@ impl App {
                         // Idea 1: follow what the action started instead of a fixed quiet time.
                         let scrolls = kind == "press" && matches!(arg.as_str(), "PageDown" | "PageUp" | "End" | "Home" | "ArrowDown" | "ArrowUp" | "Space");
                         let most = if scrolls { Duration::from_millis(1500) } else { CAP };
-                        a.settle_smart(id, t0, most, Box::new(move |a, _ms, capped| {
+                        a.settle_smart(id, t0, most, soon, Box::new(move |a, _ms, capped| {
+                            if capped {
+                                out["busy"] = "page still changing after 5 s".into();
+                            }
+                            a.action_reply(id, out, act_doc, n_opened, t0, false, send);
+                        }));
+                    } else if soon {
+                        a.settle_loaded(id, t0, Box::new(move |a, _ms, capped| {
                             if capped {
                                 out["busy"] = "page still changing after 5 s".into();
                             }

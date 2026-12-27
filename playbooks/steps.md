@@ -5,9 +5,10 @@
    the rest still runs.
 3. `repeat N: STEP; STEP` (N up to 20) runs N rounds, or fewer when the list ends (`Next`
    greyed out, gone, or changing nothing), and gives what every round read:
-   `'repeat 20: read; click "Next page"'` reads them all. `until COND: STEP; STEP` stops
-   when COND is true, after 20 rounds or 60 s, or when nothing more shows (`rounds:` says
-   why; COND never true: first line `... stopped unmet`, exit 0).
+   `'repeat 20: read; click "Next page"'` reads them all. It waits up to 4 s for each page's
+   rows. `stopped: may not be the end` (exit 1): you have only part of the list.
+   `until COND: STEP; STEP` stops when COND is true, after 20 rounds or 60 s, or when nothing
+   more shows (`rounds:` says why; COND never true: first line `... stopped unmet`, exit 0).
 4. `if COND: STEP; STEP else: STEP` (`else:` optional).
 5. COND: `text WORDS` (shown now; `wait` first for late text; quote WORDS that hold `: `),
    `count CSS >= N` (or `>`, `<`, `<=`, `=`), `exists CSS` (shown elements; `count --all CSS`
