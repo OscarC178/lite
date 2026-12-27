@@ -809,11 +809,11 @@ def ready():
                 o = l(cmd, ("open " if cmd == "steps" else "") + f"{A}/r-{p}", *a); check(f"ready: {p}: {cmd} {a[-1]}: the new page's text, none of the old ({l.ms:.0f} ms)", l.code == 0 and "Leaking tap" in o and "Old words" not in o and "stale" not in o and l.ms < 3500, o)
         l("look", A + "/r-spa"); o = l("click", "Issues"); check(f"ready: a click alone: its reply has the new text ({l.ms:.0f} ms)", l.code == 0 and "Leaking tap" in o and "stale" not in o and l.ms < 3000, o)
         for cmd, a in (("look", ["click Issues"]), ("steps", ["click Issues", "read"]), ("steps", ["click Issues", "read --all"]), ("steps", ["click Issues", "query p"])):
-            o = l(cmd, ("open " if cmd == "steps" else "") + f"{A}/r-never", *a); check(f"ready: the text never comes: {cmd} {a[-1]}: stale, exit 1, no text ({l.ms:.0f} ms)", l.code == 1 and "stale: address changed, text has not yet; wait TEXT" in o.splitlines()[0] and "Old words" not in o and 2800 < l.ms < 5000, o)
-        l("look", A + "/r-never"); o = l("click", "Issues"); check(f"ready: a click alone: stale is its first line ({l.ms:.0f} ms)", l.code == 0 and o.startswith("stale: address changed, text has not yet; wait TEXT\n") and "Old words" not in o and l.ms < 4000, o)
-        o = l("read"); check(f"ready: a read straight after: no old text, no second wait ({l.ms:.0f} ms)", l.code == 1 and "stale:" in o.splitlines()[0] and "Old words" not in o and l.ms < 1000, o)
-        o = l("--json", "read"); check("ready: as JSON too", '"ok":false' in o and "Old words" not in o, o)
-        time.sleep(7.5); o = l("read"); check("ready: asked again after 10 s: the text, called what it is", l.code == 0 and o.startswith("stale: address changed 1") and "Old words" in o, o)
+            o = l(cmd, ("open " if cmd == "steps" else "") + f"{A}/r-never", *a); check(f"ready: the text never comes: {cmd} {a[-1]}: stale on the first line, the text beneath ({l.ms:.0f} ms)", l.code == 0 and o.startswith(STALE) and "Old words" in o and 2800 < l.ms < 5000, o)
+        l("look", A + "/r-never"); o = l("click", "Issues"); check(f"ready: a click alone: stale is its first line ({l.ms:.0f} ms)", l.code == 0 and o.startswith(STALE) and l.ms < 4000, o)
+        for a in (["read"], ["look", "--for", "Old words"], ["--json", "read"]):
+            o = l(*a); check(f"ready: {' '.join(a)} straight after: the text at once ({l.ms:.0f} ms)", l.code == 0 and "Old words" in o and "error" not in o and l.ms < 1000, o)
+        check("ready: it is not called the old page's text", "before" not in l("read").split("--- page")[0], o)
         o = l("look", A + "/r-anchor", "click Issues"); check(f"ready: a #part of the page is no new page ({l.ms:.0f} ms)", l.code == 0 and "Old words" in o and "stale" not in o and l.ms < 1500, o)
         o = l("look", A + "/r-less", "click Kayaks"); check(f"ready: a filter that only takes rows away is an answer ({l.ms:.0f} ms)", l.code == 0 and "Kayak number 2" in o and "Sloop" not in o and l.ms < 1500, o)
         for p in ("load", "bare"):
@@ -827,6 +827,38 @@ def ready():
         o = l("look", A + "/r-pics", "--limit", "8000"); check("ready: a full part and many pictures: text, not raw data cut short", l.code == 0 and "Line 199 of" in o and "cut:" not in o and '{"' not in o, o)
         o = l("look", A + "/r-short"); check(f"ready: a short page that is whole is not waited for ({l.ms:.0f} ms)", l.code == 0 and "Tide: low" in o and "not ready" not in o and l.ms < 900, o)
         o = l("click", "Turn"); check(f"ready: ...nor after a click on it ({l.ms:.0f} ms)", l.code == 0 and "Tide: high" in o and "not ready" not in o and l.ms < 700, o)
+
+
+STALE = "stale: the address changed but the text did not; if you expect new text: wait TEXT\n"
+
+
+def stale11():
+    # Build 11: a sort, a filter or a tab under a new address is no old page; a page that changed while it was
+    # read is read again; a title that comes after its text is not given.
+    rows = "R=[...Array(12)].map((_,i)=>['Boat '+String.fromCharCode(65+i),20+(i*7)%31]);draw=r=>{u.innerHTML=r.map(x=>'<li>'+x[0]+' costs '+x[1]+' a day</li>').join('')};draw(R);by=()=>[...R].sort((a,b)=>a[1]-b[1])"
+    page = lambda js: f"<title>Boat yard</title><header><a href=/count>Home</a> <span id=lang>English</span></header><main><h1>Boats</h1><button id=b>Go on</button><ul id=u></ul></main><script>{rows};b.onclick=()=>{{{js}}}</script>"
+    push = lambda u: f"history.pushState(0,'','{u}');"
+    # (the first two rows by price are A (20) and J (21))
+    sort = {"s-path": push("/yard?sort=price") + "draw(by())", "s-query": push("?sort=price") + "draw(by())", "s-fetch": push("?sort=price") + "fetch('/slow').then(()=>draw(by()))"}
+    same = {"s-same": push("?sort=name") + "draw(R)", "s-filter": push("?max=60") + "draw(R.filter(x=>x[1]<60))", "s-view": push("?view=grid") + "u.style.display='grid'", "s-tab": "location.hash='#/prices'", "s-lang": push("?hl=cy") + "lang.textContent='Cymraeg'"}
+    for k, js in {**sort, **same}.items(): PAGES["/" + k] = page(js)
+    long = "\n".join(f"<p>WORD line {i} of the harbour book, in full</p>" for i in range(120))
+    PAGES["/s-mixed"] = f"<title>Mixed</title><main id=m></main><template id=t>{long}</template><script>k=0;x=t.innerHTML;setInterval(()=>{{k++;m.innerHTML='<p>'+'x'.repeat(k%9+1)+'</p>'+x.replaceAll('WORD','Copy '+k)}},30)</script>"
+    PAGES["/s-title"] = f"<title>Code page</title><main id=m><p>Old words</p></main><button onclick=\"history.pushState(0,'','/s-new');m.innerHTML='<p>Leaking tap in the boathouse</p>';setTimeout(()=>{{document.title='Issues page'}},2000)\">Issues</button>"
+    PAGES["/r-never2"] = "<title>Repo</title><button onclick=\"history.pushState(0,'','/r-issues')\">Issues</button><main><p>Old words of the code page</p><button onclick=\"this.after(' pressed')\">Other</button></main>"
+    with Lite("am-stale11") as l:
+        l("look", A + "/count")
+        for k in sort:
+            l("look", f"{A}/{k}"); o = l("click", "Go on"); ms = l.ms; r = l("read")
+            check(f"stale11: {k}: a new order is new text (click {ms:.0f}, read {l.ms:.0f} ms)", "stale" not in o + r and l.code == 0 and re.search(r"Boat A costs[^\n]*\n+Boat J costs", r) and ms < (3000 if k == "s-fetch" else 1000) and l.ms < 1000, o + r)
+        for k in same:
+            l("look", f"{A}/{k}"); o = l("click", "Go on"); ms = l.ms; r = l("read")
+            check(f"stale11: {k}: only the query or fragment is new, nothing on its way: no wait (click {ms:.0f}, read {l.ms:.0f} ms)", "stale" not in o + r and l.code == 0 and "Boat A" in r and ms < 1000 and l.ms < 1000, o + r)
+        l("look", A + "/r-never2"); l("click", "Issues"); o = l("click", "Other"); check(f"stale11: a wait that ran out does not hang over the next press ({l.ms:.0f} ms)", l.code == 0 and "stale" not in o and "pressed" in o and l.ms < 1000, o)
+        o = l("look", A + "/s-mixed"); n = len(set(re.findall(r"Copy (\d+) line", o)))
+        check(f"stale11: a page that changed between two parts is one page, or said ({n} copies, {l.ms:.0f} ms)", l.code == 0 and "line 90" in o and (n == 1 or "kept changing while it was read" in o.split("--- page")[0]), o)
+        o = l("look", A + "/s-title", "click Issues"); check(f"stale11: the old title is left out, and said ({l.ms:.0f} ms)", l.code == 0 and "Leaking tap" in o and "Code page" not in o and "title_left_out:" in o and l.ms < 1500, o)
+        l("wait", "Nothing such", "--timeout", "2"); o = l("look", "--for", "tap"); check("stale11: ...and the new one is given when it comes", "title: Issues page" in o and "title_left_out" not in o, o)
 
 
 def small10():
@@ -848,7 +880,7 @@ def small10():
             l("look", A + "/shop"); o = l(*a); check(f"small10: a stray backslash: {a[-1]}", l.code == 0 and "Rope of many colours number 2" in o and "read_as: h3 a " in o, o)
 
 
-ALL = ["ready", "small10", "slow15", "slow15u", "slow30", "slow30u", "notend", "elsewhere", "early", "ends", "fails", "formlist", "spellings", "stops", "moment", "inside", "sendsto", "words", "apply2", "agentonly", "crawl", "fetch", "quotes", "signed", "blocked", "confirm", "typed", "first", "names", "reveal", "hints", "short", "lean", "ads"]
+ALL = ["ready", "stale11", "small10", "slow15", "slow15u", "slow30", "slow30u", "notend", "elsewhere", "early", "ends", "fails", "formlist", "spellings", "stops", "moment", "inside", "sendsto", "words", "apply2", "agentonly", "crawl", "fetch", "quotes", "signed", "blocked", "confirm", "typed", "first", "names", "reveal", "hints", "short", "lean", "ads"]
 if __name__ == "__main__":
     for ip in ("127.0.0.1", "127.0.0.2", "127.0.0.3"):
         s = http.server.ThreadingHTTPServer((ip, PORT), H); s.daemon_threads = True
