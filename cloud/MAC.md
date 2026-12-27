@@ -486,3 +486,23 @@ fix7c and fix7d will fail them unless they have become faster. This port used ab
 form never sent again, scripts from memory, memory rule · `f794b17` start-up 15 s to 2 s ·
 `1972943` left-behind script calls fail at once · `f655f7a` window test · `350d832` boxes
 over a page, Command keys · `e8543f3` `pss_mb`, cookie and kill tests.
+
+## Run 52142399544 (27 December; branch `mac-first-read`, commit ba28319: Linux fixes through site test 109)
+
+What ran, all on GitHub's hosted Apple-silicon Mac (a shared virtual machine, no real Mac):
+
+- Build job: passed. Unit tests 35 and 4, smoke test (upload, download, screenshot, cookie
+  outlives quit, nothing of WebKit's left 10 s after quit or after kill -9), quit test.
+- Checks: 134 of 138, 149 of 151 and 94 of 96 in the three groups: **377 of 385, no new
+  failure** (the 8 are the known ones in `known-failures.txt`). The three runs before this
+  one each had one new failure in the second group; one of those (an alert that came back
+  after it was dismissed) was a real fault and is fixed, the other two (a stall set-up, a
+  pinned tab asleep) did not come back here and are not explained.
+- Timing, two passes, ms: small page look 185 / 176, click 66 / 86, fill 74 / 70, five steps
+  323 / 357; 6,000-element page look 210 / 261, click 128 / 137, fill 124 / 128, five steps
+  649 / 629. Linux on the cloud machine at the same source: 166, 54, -, 259; 247, 144, -, 738.
+
+Correction to earlier notes: some Mac runs listed as "cancelled by GitHub" were cancelled by
+a later run of this same workflow (it cancels a run in progress). One run at a time now.
+
+Not shown by this run: any real Mac, and an AI driving the Mac build on public sites.
