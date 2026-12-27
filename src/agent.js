@@ -3997,6 +3997,26 @@
       return r;
     };
   }
+  // Site test 106 (hyperui.dev): a search of a page whose lazy frames had not loaded
+  // said "that is all of it". A reply that reads or searches the page says how many
+  // frames are still waiting to load (lite loads them a few at a time).
+  for (const k of ['look', 'query', 'find', 'read']) {
+    const f = lite[k];
+    if (typeof f !== 'function') continue;
+    lite[k] = (...a) => {
+      const r = f(...a);
+      try {
+        if (r && typeof r === 'object' && r.ok !== false && window === window.top) {
+          const n = document.querySelectorAll('iframe[loading=lazy]').length;
+          if (n) {
+            const t = `${n} frame(s) on this page have not loaded yet (they load when scrolled to; lite loads them two at a time): what is in them is not in this reply. litectl wait TEXT, or the same command again in a few seconds`;
+            r.note = typeof r.note === 'string' && r.note ? r.note + '; ' + t : t;
+          }
+        }
+      } catch (_) {}
+      return r;
+    };
+  }
 
   // net: resource timing entries the page has recorded (newest last). Status codes
   // only where WebKit fills responseStatus.

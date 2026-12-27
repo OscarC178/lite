@@ -232,6 +232,43 @@
           }
         }
       }).observe(document, { subtree: true, childList: true, attributes: true, attributeFilter: ['loading'] });
+      // Site test 106 (hyperui.dev): a page with more than 12 lazy previews: the 13th on
+      // stayed empty for good, even when scrolled to (nothing is drawn, so nothing ever
+      // "comes into view"), and a search of the page said it had seen all of it. When
+      // the page is scrolled, the lazy frames in or within a screen of the window are
+      // told to load, as they would be for a person who scrolled there.
+      let scT = 0;
+      const near = () => {
+        scT = 0;
+        if (document.visibilityState === 'visible') return;
+        try {
+          const fs = document.querySelectorAll('iframe[loading=lazy]');
+          const vh = W.innerHeight || 800, vw = W.innerWidth || 1200;
+          let n = 0;
+          for (let k = 0; k < fs.length && k < 400 && n < 8; k++) {
+            const r = fs[k].getBoundingClientRect();
+            if (r.width < 1 && r.height < 1) continue;
+            if (r.bottom > -vh && r.top < 2 * vh && r.right > -vw && r.left < 2 * vw) { n++; fs[k].setAttribute('loading', 'eager'); }
+          }
+        } catch (_) {}
+      };
+      W.addEventListener('scroll', () => { if (!scT) scT = ST.call(W, near, 120); }, { capture: true, passive: true });
+      // ...and the rest follow two at a time, every half second (60 at most), so a page
+      // of many previews is whole within seconds without loading them all at once.
+      let moreN = 0;
+      const more = () => {
+        if (document.visibilityState !== 'visible') {
+          try {
+            const fs = document.querySelectorAll('iframe[loading=lazy]');
+            for (let k = 0; k < fs.length && k < 2 && moreN < 60; k++) { moreN++; fs[k].setAttribute('loading', 'eager'); }
+            if (!fs.length && document.readyState === 'complete' && ++idleN > 20) return;
+            if (fs.length) idleN = 0;
+          } catch (_) {}
+        }
+        if (moreN < 60) ST.call(W, more, 500);
+      };
+      let idleN = 0;
+      ST.call(W, more, 1500);
     } catch (_) {}
   })();
   // Web test 23: a CSS animation or transition never ends in a tab that is not drawn (its
