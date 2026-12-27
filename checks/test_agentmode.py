@@ -606,6 +606,21 @@ def words():
         for x in ("myaccount.google.com", "tsb.co.uk", "firstdirect.com", "chase.co.uk", "mail.yahoo.com", "outlook.office365.com"): check(f"words: {x} is on the list as it comes", x in have)
 
 
+def apply2():
+    # Build 8, 6.
+    PAGES["/apply2"] = "<title>Apply</title>" + "".join(f"<button onclick=\"fetch('/did?b{i}')\">{n}</button> " for i, n in enumerate(APPLY2)) + "<a href=/did?link>Apply for this role</a>"
+    with Lite("am-apply2") as l:
+        l("look", A + "/apply2")
+        for i, n in enumerate(APPLY2):
+            SEEN.clear(); o = l("click", n)
+            if i > 2: check(f"apply2: {n} is free", l.code == 0 and did(f"b{i}"), o); continue
+            check(f"apply2: {n} asks", l.code == 1 and "needs --confirm" in o and not sent(), o); o = l("click", n, "--confirm"); check(f"apply2: {n} works with --confirm", l.code == 0 and did(f"b{i}"), o)
+        SEEN.clear(); o = l("click", "Apply for this role"); check("apply2: a link of that name asks", l.code == 1 and "needs --confirm" in o and not sent(), o)
+
+
+APPLY2 = ("Apply to job", "Apply for this job", "Apply to this position", "Apply", "Apply filters", "Apply to all")
+
+
 def agentonly():
     # 8: LITE_AGENT_ONLY=1: every command is an agent's, and only the person's own files count.
     with Lite("am-only", LITE_AGENT_ONLY="1") as l:
@@ -621,12 +636,66 @@ def agentonly():
         for who, env in (("unset", hidden), ("0", dict(hidden, LITE_AGENT_ONLY="0")), ("off, with a name", dict(named, LITE_AGENT_ONLY="off"))):
             l.env = named; l("look", A + "/buttons"); l.env = env; l("open", A + "/buttons"); SEEN.clear(); o = l("click", "Pay now"); check(f"agentonly: started with it, the agent's own {who}: Pay now asks", l.code == 1 and "needs --confirm" in o and not sent(), o)
             o = l("confirm", "off", "all", "--for", "1h"); check(f"agentonly: started with it, the agent's own {who}: confirm off is refused", l.code == 1 and "only a person" in o, o)
-        l.env = named
+        # Build 8: nobody quits it over the socket (and so starts it again without the switch).
+        for who, env in (("a named session", named), ("no session name", hidden), ("the agent's own 0", dict(hidden, LITE_AGENT_ONLY="0"))):
+            l.env = env; o = l("quit"); check(f"agentonly: {who}: quit is refused, and says why", l.code == 1 and "LITE_AGENT_ONLY" in o and "did: quit" not in o, o)
+        l.env = named; o = l("look", A + "/count"); check("agentonly: and lite is still there", l.code == 0 and "Count" in o, o)
     with Lite("am-only2") as l:  # a lite started without it, and an agent whose launcher set it
         l("look", A + "/count"); l.env.pop("LITE_SESSION"); l.env["LITE_AGENT_ONLY"] = "1"; o = l("confirm"); check("agentonly: set for the agent alone, a nameless command is still an agent's", l.code == 1 and "only a person" in o, o)
 
 
-ALL = ["spellings", "stops", "moment", "inside", "sendsto", "words", "agentonly", "crawl", "fetch", "quotes", "signed", "blocked", "confirm", "typed", "first", "names", "reveal", "hints", "short", "lean", "ads"]
+def ends():
+    # Build 8, 1: a loop stops when the list does, and gives back what every round read.
+    row = lambda k: f"<p>Row of page {k}</p>"
+    pager = lambda js: "<title>Pager</title><div id=o>" + row(1) + "</div><button id=n onclick=\"" + js + "\">Next page</button><script>k=1;go=()=>{k++;o.innerHTML='<p>Row of page '+k+'</p>'}</script>"
+    PAGES["/p-grey"] = pager("go();this.disabled=k>2")
+    PAGES["/p-gone"] = pager("go();if(k>2)this.remove()")
+    PAGES["/p-same"] = pager("if(k<3)go()")
+    PAGES["/p-late"] = pager("this.disabled=true;setTimeout(()=>{go();n.disabled=k>3},700)")
+    PAGES["/p-one"] = "<title>One</title><p>Row of page 1</p><button disabled>Next page</button>"
+    PAGES["/quiet"] = "<title>Quiet</title><button onclick=\"fetch('/did?q')\">Tap</button><button onclick=\"fetch('/did?later');setTimeout(()=>{n.textContent=+n.textContent+1},50)\">Add</button><b id=n>0</b>"
+    with Lite("am-ends") as l:
+        rows3 = lambda o: all(f"Row of page {k}" in o for k in (1, 2, 3))
+        for p, why, most in (("grey", "greyed out", 2500), ("gone", "gone", 3000), ("same", "changed nothing", 3500)):
+            for body in ('try click "Next page"; read', 'click "Next page"; read', "try click Next page; find Row"):
+                o = l("steps", f"open {A}/p-{p}", f"repeat 14: {body}"); check(f"ends: {p}: {body}: stops at once, with pages 2 and 3 ({l.ms:.0f} ms)", l.code == 0 and l.ms < most and "no more pages after 2 presses" in o and why in o and "Row of page 2" in o and "Row of page 3" in o, o)
+            o = l("steps", f"open {A}/p-{p}", 'repeat 14: read; click "Next page"'); check(f"ends: {p}: read first: all three pages ({l.ms:.0f} ms)", l.code == 0 and l.ms < most and "no more pages after 2 presses" in o and rows3(o), o)
+        o = l("steps", f"open {A}/p-late", 'repeat 9: click "Next page"; read'); check("ends: a button greyed out while its page comes is not the end", l.code == 0 and "after 3 presses" in o and "Row of page 4" in o, o)
+        o = l("steps", f"open {A}/p-one", 'repeat 9: try click "Next page"; read'); check(f"ends: only one page: read once ({l.ms:.0f} ms)", l.code == 0 and l.ms < 3500 and "after 0 presses" in o and o.count("Row of page 1") == 1 and "Row of page 1" in o, o)
+        o = l("steps", f"open {A}/list", 'until text "Page: 9": try click "Next page"'); check(f"ends: until, with the end first ({l.ms:.0f} ms)", l.code == 0 and l.ms < 2500 and "stopped unmet" in o and "greyed out" in o, o)
+        PAGES["/lock"] = "<title>Lock</title><button onclick=\"n.textContent=+n.textContent+1;this.disabled=n.textContent>2\">Add</button><b id=n>0</b>"
+        o = l("steps", f"open {A}/lock", "repeat 9: click Add"); check("ends: another button that greys out ends it too, not called a page", l.code == 0 and "nothing more to press after 3 presses" in o, o)
+        SEEN.clear(); o = l("steps", f"open {A}/quiet", "repeat 4: click Tap"); n = len([x for x in SEEN if x[1] == "/did?q"]); check(f"ends: a button that shows nothing is still pressed 4 times ({n}, {l.ms:.0f} ms)", l.code == 0 and n == 4 and "ran all 4 rounds" in o, o)
+        o = l("steps", f"open {A}/quiet", "repeat 5: click Add", "read"); check("ends: and one that counts, 5 times", l.code == 0 and "ran all 5 rounds" in o and re.search(r"\b5\b", o.split("last_round")[-1]), o)
+        o = l("steps", f"open {A}/list", "repeat 20: press End"); check(f"ends: End at the bottom ({l.ms:.0f} ms)", l.code == 0 and l.ms < 3500 and "changed nothing" in o, o)
+
+
+def fails():
+    # Build 8, 3: an item that prints `error:` makes the reply an error, first line, last line and exit code.
+    with Lite("am-fails") as l:
+        l("look", A + "/count")  # (a first command's reply starts with the note that lite was started)
+        for it in ("data ':::'", "query ':::'", "read --section Nowhere"):
+            o = l("look", A + "/rows", it, "outline"); e = o.strip().splitlines()
+            check(f"fails: look with {it}: said first and last, exit 1, the rest still run", l.code == 1 and e[0].startswith("error: item 2") and e[-1].startswith("failed: item 2") and e[1].startswith("next: ") and "item: outline" in o, o)
+            o = l("steps", f"open {A}/rows", it, "read"); e = o.strip().splitlines(); check(f"fails: steps with {it}", l.code == 1 and e[0].startswith("error: step 2") and "error:" not in "\n".join(e[1:]) and (len(e) < 3 or e[-1].startswith("failed: step 2")), o)
+        o = l("look", A + "/rows", "try data ':::'", "outline"); check("fails: with try it is no failure", l.code == 0 and "failed: item" not in o, o)
+        o = l("look", A + "/rows", "data li t=b"); check("fails: a good item is still a success", l.code == 0 and "Ash" in o and "failed:" not in o, o)
+        o = l("look", A + "/rows", "find Nowhere"); check("fails: and finding nothing is an answer", l.code == 0 and "matches: 0" in o, o)
+        o = l("--json", "look", A + "/rows", "data ':::'"); check("fails: in JSON too", l.code == 1 and json.loads(o)["ok"] is False, o)
+
+
+def formlist():
+    # Build 8, 4: form with nothing to fill says what there is.
+    PAGES["/ask"] = "<title>Ask</title><a href=/count>Away</a><form action=/found><label>Full name <input name=n value=Ada></label><label>Country <select name=c><option>Norway<option>Spain</select></label><label><input type=checkbox name=t> Terms</label><button>Send it</button></form>"
+    with Lite("am-form") as l:
+        l("look", A + "/count")
+        for a in (["form", A + "/ask"], ["form"]):
+            SEEN.clear(); o = l(*a); check(f"formlist: {' '.join(a)[:5]}{' URL' if a[1:] else ''}: fields and buttons, nothing sent", l.code == 0 and o.startswith("did: nothing filled or pressed") and all(x in o for x in ("Full name", "Country", "Terms", "Send it", "3 field(s) and 1 button(s)")) and "Away" not in o and not any(x[1].startswith("/found") for x in SEEN), o)
+        o = l("form", A + "/count"); check("formlist: a page with no form", l.code == 0 and "0 field(s)" in o and "Count" in o, o)
+        o = l("form", A + "/ask", "--submit", "Send it"); check("formlist: --submit alone is still refused", l.code == 1 and "nothing was filled or sent" in o, o)
+
+
+ALL = ["ends", "fails", "formlist", "spellings", "stops", "moment", "inside", "sendsto", "words", "apply2", "agentonly", "crawl", "fetch", "quotes", "signed", "blocked", "confirm", "typed", "first", "names", "reveal", "hints", "short", "lean", "ads"]
 if __name__ == "__main__":
     for ip in ("127.0.0.1", "127.0.0.2", "127.0.0.3"):
         s = http.server.ThreadingHTTPServer((ip, PORT), H); s.daemon_threads = True
