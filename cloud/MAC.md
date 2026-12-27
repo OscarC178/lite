@@ -33,6 +33,24 @@ review then found faults in the port; their fixes are listed under "Changed afte
 run on a Mac". All of this type-checks for the Mac and passes its unit tests on Linux.
 
 
+
+## Run on the Linux fixes through site test 61, 27 December (`316366c`, run 52075422597)
+
+Everything below ran on GitHub's hosted Apple-silicon Mac; nothing was only type-checked.
+
+- Build, unit tests 35 and 4: passed. `SMOKE: passed`. `QUITS: 8 of 8 rounds left nothing`.
+  `WINDOW ok` (6 of 6). Fixed tasks: 8 of 8 in 19 s and 8 of 8 in 18 s.
+- Checks: 150 of 151, 94 of 96, 135 of 138 = 379 of 385, no new failure (the second group
+  ran on its second attempt: GitHub cancelled the first for lack of a machine).
+- Timing, two passes (ms), Linux the same day in brackets: small look 175, 187 (165);
+  small click 81, 61 (53); small fill 75, 56 (55); small steps x5 382, 286 (252); big
+  look 262, 257 (234); big click 133, 136 (131); big fill 143, 136 (139); big steps x5
+  587, 628 (615).
+- Not in this run: the Linux fixes of site tests 63 to 66 (lost click on an emptied page,
+  clipped range inputs, headings in inner blocks, links in a scrolled menu, a load that
+  never ends, shadow-tree transitions, non-ASCII names). No real Mac; no AI driving the
+  Mac build on public sites.
+
 ## Run on the Linux site-test fixes, 27 December (`83f58d6`, run 52052165856)
 
 The Linux fixes from site tests 37 to 52 were copied onto this branch and run on GitHub's
