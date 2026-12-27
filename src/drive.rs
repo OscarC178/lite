@@ -72,6 +72,30 @@ pub fn fast_act() -> bool {
 const WAIT_DEFAULT_MS: u64 = 5000;
 const WAIT_MAX_MS: u64 = 30_000;
 
+thread_local! {
+    // The tab, address and time at which a load still under way was first seen when
+    // an action began (site test 65).
+    static LOAD_SEEN: std::cell::RefCell<Option<(u32, String, Instant)>> = const { std::cell::RefCell::new(None) };
+}
+/// Called when an action begins.
+fn note_load(id: u32, loading: bool, uri: Option<String>) {
+    LOAD_SEEN.with(|l| {
+        let mut l = l.borrow_mut();
+        match (loading, uri) {
+            (true, Some(u)) => {
+                if !matches!(&*l, Some((i, x, _)) if *i == id && *x == u) {
+                    *l = Some((id, u, Instant::now()));
+                }
+            }
+            _ => {
+                if matches!(&*l, Some((i, _, _)) if *i == id) {
+                    *l = None;
+                }
+            }
+        }
+    });
+}
+
 /// What to wait for: `text` to appear (or to be gone), at most `ms`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct WaitSpec {
@@ -435,7 +459,15 @@ impl App {
             }
             return;
         };
-        if v.is_loading() {
+        // Site test 65 (arco.design): a page whose load event never comes (one file never
+        // answers) made every action wait the full 5 s. A load that was already under
+        // way, for the same address, 6 s or more before this action began is not waited
+        // for again (the reply's `unloaded:` line still says so).
+        let stuck = v.is_loading() && LOAD_SEEN.with(|l| {
+            let l = l.borrow();
+            matches!(&*l, Some((i, u, at)) if *i == id && Some(u.as_str()) == v.uri().as_deref() && t0.duration_since(*at) >= Duration::from_secs(6))
+        });
+        if v.is_loading() && !stuck {
             // A page load started after all: hand over to the usual settle.
             let d = slot.borrow_mut().take();
             if let Some(d) = d {
@@ -1451,6 +1483,9 @@ impl App {
                 );
                 let me = self.me.clone();
                 let t0 = Instant::now();
+                if let Some(v) = self.view_of(id) {
+                    note_load(id, v.is_loading(), v.uri().map(|u| u.to_string()));
+                }
                 // 3: tabs a page opens during this action are reported in the reply.
                 let n_opened = self.opened.borrow().len();
                 let send: Rc<dyn Fn(Value)> = Rc::new(send);
@@ -1810,7 +1845,7 @@ pub fn wait_failed(res: &Value, gone: bool, ms: u64, did: Option<&str>) -> Value
     // Site test 61: a wait that failed because the words were showing already said only
     // "did not appear".
     if !gone && res["already"].as_u64().unwrap_or(0) > 0 {
-        v["nothing"] = "no NEW text appeared, but these words were already shown on the page before the action (--wait counts only new text): litectl find TEXT shows where".into();
+        v["note"] = "these words were already shown on the page before the action (--wait counts only new text): litectl find TEXT shows where".into();
     }
     // Cloud race 3: controls that came while waiting (the text may need one of them).
     if let Some(a) = res["new_controls"].as_array().filter(|a| !a.is_empty()) {

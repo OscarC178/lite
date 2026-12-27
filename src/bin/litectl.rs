@@ -165,7 +165,7 @@ fn main() {
         let mut rest = args.clone();
         // Web test 21: a css: selector given as one word with a space in it
         // (css:input[aria-label="Switch demo"]) is the whole selector; the rest is the text.
-        let css_word = rest[0].len() > 4 && rest[0][..4].eq_ignore_ascii_case("css:") && rest[0].contains(char::is_whitespace);
+        let css_word = rest[0].len() > 4 && rest[0].get(..4).is_some_and(|p| p.eq_ignore_ascii_case("css:")) && rest[0].contains(char::is_whitespace);
         if css_word {
             rest[0] = format!("css\u{1}{}\u{1}", &rest[0][4..]);
         } else if rest[0].contains(char::is_whitespace) {
@@ -245,7 +245,7 @@ fn main() {
     // Web test 16 (and the audit): `press KEY css:SEL` and `upload css:SEL PATH` were
     // resolved only inside `steps`; alone, the target was ignored. They go the same way
     // here (`ask` resolves the selector and sends the command as one client).
-    if (cmd == "press" || cmd == "upload") && args.iter().take(2).any(|a| a.len() > 4 && a[..4].eq_ignore_ascii_case("css:")) {
+    if (cmd == "press" || cmd == "upload") && args.iter().take(2).any(|a| a.len() > 4 && a.get(..4).is_some_and(|p| p.eq_ignore_ascii_case("css:"))) {
         let mut a2 = args.clone();
         if cmd == "upload" && a2.len() > 1 && !a2[1].starts_with('/') {
             if let Ok(d) = std::env::current_dir() {
@@ -608,7 +608,7 @@ fn ask(sock: &PathBuf, cmd: &str, args: &[String]) -> Option<serde_json::Map<Str
         // Evals 4: `drag SOURCE TARGET` is a click on SOURCE that carries it to TARGET.
         hov = vec![args[0].clone(), "--drag-to".to_string(), args[1].clone()].into_iter().chain(args[2..].iter().cloned()).collect();
         ("click", &hov[..])
-    } else if cmd == "upload" && args.len() >= 2 && args[0].len() > 4 && args[0][..4].eq_ignore_ascii_case("css:") {
+    } else if cmd == "upload" && args.len() >= 2 && args[0].len() > 4 && args[0].get(..4).is_some_and(|p| p.eq_ignore_ascii_case("css:")) {
         // Evals 4: `upload css:SELECTOR PATH`.
         match css_ref(sock, &args[0][4..]) {
             Some(r) => {
@@ -617,7 +617,7 @@ fn ask(sock: &PathBuf, cmd: &str, args: &[String]) -> Option<serde_json::Map<Str
             }
             None => (cmd, args),
         }
-    } else if cmd == "press" && args.len() >= 2 && args[1].len() > 4 && args[1][..4].eq_ignore_ascii_case("css:") {
+    } else if cmd == "press" && args.len() >= 2 && args[1].len() > 4 && args[1].get(..4).is_some_and(|p| p.eq_ignore_ascii_case("css:")) {
         // Web test 16: `press KEY css:SELECTOR` (the target was ignored: the key went to
         // whatever had the focus).
         match css_ref(sock, &args[1][4..]) {
@@ -641,7 +641,7 @@ fn ask(sock: &PathBuf, cmd: &str, args: &[String]) -> Option<serde_json::Map<Str
             let mut a2 = args.to_vec();
             let mut changed = false;
             for a in a2.iter_mut() {
-                if a.len() > 4 && a[..4].eq_ignore_ascii_case("css:") {
+                if a.len() > 4 && a.get(..4).is_some_and(|p| p.eq_ignore_ascii_case("css:")) {
                     if let Some(r) = css_ref(sock, &a[4..]) {
                         *a = r;
                         changed = true;
@@ -757,7 +757,7 @@ fn words(step: &str) -> Vec<String> {
             // Web test 20: ...and so are quotes inside [ ] in any word (the selector had a
             // space before .item[href='#x'], so that word did not start with css:).
             (None, '"') | (None, '\'')
-                if (cur.len() > 4 && cur.is_char_boundary(4) && cur[..4].eq_ignore_ascii_case("css:"))
+                if (cur.len() > 4 && cur.is_char_boundary(4) && cur.get(..4).is_some_and(|p| p.eq_ignore_ascii_case("css:")))
                     || cur.matches('[').count() > cur.matches(']').count() =>
             {
                 cur.push(c);
@@ -1160,7 +1160,7 @@ fn parse_step(st: &str, allowed: &[&str]) -> Result<Step, String> {
     let cmd = w.remove(0);
     // Web test 20: a css: selector with spaces (css:#nav .item[href='#x']) is one target:
     // only its first word was used, so the click went to #nav itself.
-    if (cmd == "click" || cmd == "hover") && w.first().map(|x| x.len() > 4 && x[..4].eq_ignore_ascii_case("css:")).unwrap_or(false) {
+    if (cmd == "click" || cmd == "hover") && w.first().map(|x| x.len() > 4 && x.get(..4).is_some_and(|p| p.eq_ignore_ascii_case("css:"))).unwrap_or(false) {
         let n = w.iter().position(|x| x.starts_with("--")).unwrap_or(w.len());
         if n > 1 {
             let joined = w[..n].join(" ");
@@ -1169,7 +1169,7 @@ fn parse_step(st: &str, allowed: &[&str]) -> Result<Step, String> {
     }
     // Head-to-head: `press KEY css:.a .b` too (the selector was cut at its first space and
     // the key went to the page, with no error).
-    if cmd == "press" && w.len() > 2 && w[1].len() > 4 && w[1][..4].eq_ignore_ascii_case("css:") {
+    if cmd == "press" && w.len() > 2 && w[1].len() > 4 && w[1].get(..4).is_some_and(|p| p.eq_ignore_ascii_case("css:")) {
         let n = w.iter().position(|x| x.starts_with("--")).unwrap_or(w.len());
         if n > 2 {
             let joined = w[1..n].join(" ");
@@ -1188,7 +1188,7 @@ fn parse_step(st: &str, allowed: &[&str]) -> Result<Step, String> {
         // ("css:#a .b" 60) it was read as a label; unquoted (css:#a [role=slider] 60) it
         // was cut at the space. Words that can only go on a selector ([..], .x, #x, >, :x)
         // belong to it, as long as one word is left for the text.
-        if w.len() >= 2 && w[0].len() > 4 && w[0][..4].eq_ignore_ascii_case("css:") {
+        if w.len() >= 2 && w[0].len() > 4 && w[0].get(..4).is_some_and(|p| p.eq_ignore_ascii_case("css:")) {
             let mut k = 1;
             if !w[0].contains(char::is_whitespace) {
                 while k < w.len() - 1 && (w[k].starts_with(['[', '.', '#', '>', ':', '~', '+', '*']) || w[k - 1].ends_with(['>', '~', '+', ','])) {
@@ -1847,6 +1847,17 @@ fn css_ref(sock: &PathBuf, sel: &str) -> Option<String> {
             }
         }
     }
+    // Site test 64: a field clipped away for keyboard use only (a slider's real range
+    // input) is still a target for keys; the page refuses it if it cannot take them.
+    for l in o.get("found")?.as_array()? {
+        let l = l.as_str()?;
+        if let (Some(a), Some(b)) = (l.find('['), l.find(']')) {
+            let rest = l[b + 1..].trim_start();
+            if a < b && l[a + 1..b].chars().all(|c| c.is_ascii_digit()) && (rest.starts_with("input") || rest.starts_with("select") || rest.starts_with("textarea")) {
+                return Some(l[a + 1..b].to_string());
+            }
+        }
+    }
     None
 }
 
@@ -1855,7 +1866,7 @@ fn fill_by_name(sock: &PathBuf, rest: &str) -> Result<(Vec<String>, String), ser
     // (before, it was looked for as a label).
     let unq: String;
     let rest = match rest.chars().next() {
-        Some(q @ ('"' | '\'')) if rest.len() > 6 && rest[1..5].eq_ignore_ascii_case("css:") => match rest[1..].find(q) {
+        Some(q @ ('"' | '\'')) if rest.len() > 6 && rest.get(1..5).is_some_and(|p| p.eq_ignore_ascii_case("css:")) => match rest[1..].find(q) {
             Some(e) => {
                 unq = format!("css\u{1}{}\u{1}{}", rest[5..1 + e].trim(), rest[2 + e..].trim());
                 unq.as_str()
@@ -1865,7 +1876,7 @@ fn fill_by_name(sock: &PathBuf, rest: &str) -> Result<(Vec<String>, String), ser
         _ => rest,
     };
     // Evals 4: `fill css:SELECTOR TEXT` (as click takes css:): the first shown match.
-    if rest.len() > 4 && (rest[..4].eq_ignore_ascii_case("css:") || rest.starts_with("css\u{1}")) {
+    if rest.len() > 4 && (rest.get(..4).is_some_and(|p| p.eq_ignore_ascii_case("css:")) || rest.starts_with("css\u{1}")) {
         let (sel, text) = if let Some(r) = rest.strip_prefix("css\u{1}") {
             r.split_once('\u{1}').unwrap_or((r, ""))
         } else {
@@ -2843,11 +2854,14 @@ fn ask_act(sock: &PathBuf, cmd: &str, args: &[String]) -> Option<serde_json::Map
     // page says so in `redrawn:`; a click by name or selector is then made once more, on
     // the control as it is now. Not when the click led to another address.
     if by_name && o.get("url").is_none() && o.get("redrawn").and_then(|r| r.as_str()).map(|r| r.starts_with("the page drew itself again")).unwrap_or(false) {
-        std::thread::sleep(Duration::from_millis(300));
-        if let Some(mut o2) = ask(sock, cmd, args) {
-            if o2.get("ok").and_then(|v| v.as_bool()) != Some(false) {
-                o2.insert("again".into(), "the page drew itself again right after the first click (it was still starting), so the click was made a second time; this reply is the second click's".into());
-                return Some(o2);
+        // Site test 63: the page may not have put the control back yet; three tries.
+        for ms in [300u64, 700, 1200] {
+            std::thread::sleep(Duration::from_millis(ms));
+            if let Some(mut o2) = ask(sock, cmd, args) {
+                if o2.get("ok").and_then(|v| v.as_bool()) != Some(false) {
+                    o2.insert("again".into(), "the page drew itself again right after the first click (it was still starting), so the click was made a second time; this reply is the second click's".into());
+                    return Some(o2);
+                }
             }
         }
         return Some(o);

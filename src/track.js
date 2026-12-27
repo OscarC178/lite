@@ -172,10 +172,36 @@
   (() => {
     const S0 = W.setInterval, done = new WeakSet(), seen = new WeakMap();
     if (typeof document.getAnimations !== 'function' || 'CSSEND' === 'off') return;
+    const roots = [], held = new Map();
+    try {
+      const AS = Element.prototype.attachShadow;
+      if (typeof WeakRef === 'function' && typeof AS === 'function') {
+        Element.prototype.attachShadow = function (init) {
+          const r = AS.call(this, init);
+          try { if (roots.length < 3000 && typeof r.getAnimations === 'function') roots.push(new WeakRef(r)); } catch (_) {}
+          return r;
+        };
+      }
+    } catch (_) {}
     S0.call(W, () => {
       if (document.visibilityState === 'visible') return;
       let list;
       try { list = document.getAnimations(); } catch (_) { return; }
+      // Site test 66 (tdesign): the page's content sits in a web component whose shadow
+      // tree fades in by a transition on opacity and visibility; WebKit's list above
+      // leaves shadow trees out, the transition never ran, and the whole page stayed
+      // invisible after a link in the side menu. Shadow roots made by script are asked too.
+      if (roots.length) {
+        let w = 0;
+        for (let i = 0; i < roots.length; i++) {
+          const r = roots[i].deref();
+          if (!r) continue;
+          roots[w++] = roots[i];
+          if (!r.host || !r.host.isConnected) continue;
+          try { const more = r.getAnimations(); if (more.length) list = list.concat(more); } catch (_) {}
+        }
+        roots.length = w;
+      }
       for (const a of list) {
         if (done.has(a)) continue;
         const isT = typeof CSSTransition === 'function' && a instanceof CSSTransition;
@@ -187,8 +213,18 @@
         // Not before it is 120 ms old: a page that steps its own states by frames (start,
         // then active) must be listening by the time the end comes.
         const t0 = seen.get(a), nowT = performance.now();
-        if (t0 === undefined) { seen.set(a, nowT); continue; }
+        if (t0 === undefined) {
+          seen.set(a, nowT);
+          // Site test 66: a fade that decides whether something is seen at all is work
+          // under way, so an action's reply waits for it to be finished here.
+          // Site test 69 (webawesome.com): a dialog closes when its closing animation
+          // ends; the click's reply came first and said "no visible change". Any
+          // animation of a second or less is waited for the same way (40 at a time).
+          if (((isT && /^(visibility|opacity)$/.test(a.transitionProperty || '')) || end <= 1000) && held.size < 40) { held.set(a, gen); ev('t+'); }
+          continue;
+        }
         if (nowT - t0 < 120) continue;
+        if (held.has(a)) { evEnd('t-', held.get(a)); held.delete(a); }
         done.add(a);
         const el = a.effect && a.effect.target;
         try { a.finish(); } catch (_) {}
@@ -213,6 +249,11 @@
       const was = named.get(el);
       named.set(el, name);
       if (!name || name === 'none' || name === was) return;
+      // QA: an element seen for the first time may have ended this animation long ago (a
+      // toast that slid in); only an animation of no length is given its end then.
+      if (was === undefined) {
+        try { if (!getComputedStyle(el).animationDuration.split(',').every((d) => parseFloat(d) === 0)) return; } catch (_) { return; }
+      }
       // Counted as work under way, so an action's reply waits for it (the closed dialog
       // is gone in the same reply).
       const g = gen; ev('t+');
@@ -222,7 +263,7 @@
           if (!el.isConnected || document.visibilityState === 'visible' || getComputedStyle(el).animationName !== name) return;
           if (el.getAnimations().some((a) => a.animationName && a.playState !== 'finished')) return;
           const p = sent.get(el);
-          if (p && p[0] === name && performance.now() - p[1] < 1000) return;
+          if (p && name.split(',').some((x) => x.trim() === p[0]) && performance.now() - p[1] < 1000) return;
           for (const one of name.split(',').map((x) => x.trim()).filter((x) => x && x !== 'none')) {
             sent.set(el, [one, performance.now()]);
             el.dispatchEvent(new AnimationEvent('animationend', { animationName: one, elapsedTime: 0, bubbles: true }));

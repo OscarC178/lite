@@ -485,8 +485,13 @@
     if (now - clipAt > 60) { clipMemo = new WeakMap(); clipAt = now; }
     const path = [];
     let ans = false;
-    for (let e = el.parentElement, k = 0; e && e !== document.body && k < 6; e = e.parentElement, k++) {
+    let child = el;
+    for (let e = el.parentElement, k = 0; e && e !== document.body && k < 6; child = e, e = e.parentElement, k++) {
       if (clipMemo.has(e)) { ans = clipMemo.get(e); break; }
+      // Site test 69 (webawesome.com): what a web component is given (slotted) is drawn
+      // where its shadow tree puts the slot (a dialog in the top layer), not in the
+      // component's own box, which had no height: an open dialog's words read as hidden.
+      if (e.shadowRoot && child.assignedSlot) continue;
       path.push(e);
       const r = e.getBoundingClientRect();
       // Site test 39 (materializeweb.com): a closed panel was max-height 0 with a 1 px
@@ -552,13 +557,48 @@
       return !!(el.labels && [...el.labels].some(shown));
     }
     const r = el.getBoundingClientRect();
-    if (r.width < 1 || r.height < 1) return !!(el.labels && [...el.labels].some(shown));
+    if (r.width < 1 || r.height < 1) {
+      // Site test 69: a web component with no box of its own whose shadow tree draws
+      // something (an open dialog, a tooltip in the top layer) is shown.
+      if (el.shadowRoot) {
+        try {
+          // (three levels down, through parts that are components themselves; 40 looked at)
+          let level = [...el.shadowRoot.children], seen = 0;
+          for (let d = 0; d < 3 && level.length; d++) {
+            const next = [];
+            for (const c of level) {
+              if (c.tagName === 'STYLE' || c.tagName === 'SLOT' || ++seen > 40) continue;
+              const z = c.getBoundingClientRect();
+              if (z.width >= 1 && z.height >= 1) { if (!c.checkVisibility || c.checkVisibility({ visibilityProperty: true, opacityProperty: true })) return true; continue; }
+              for (const k of c.children) next.push(k);
+              if (c.shadowRoot) for (const k of c.shadowRoot.children) next.push(k);
+            }
+            level = next;
+          }
+        } catch (_) { /* fall through */ }
+      }
+      return !!(el.labels && [...el.labels].some(shown));
+    }
     // prod3 (fault D3): placed off the page by positioning (left:-9999px, top:-9999px:
     // wholly left of or above the page's start, where no scrolling can reach), or a
     // 1-by-1 pixel "visually hidden" box: not shown. Text in the page's own colour on
     // the same background is not detected (a documented limit).
-    if (P3 && (r.right + window.scrollX <= 0 || r.bottom + window.scrollY <= 0 || (r.width <= 1 && r.height <= 1)))
-      return !!(el.labels && [...el.labels].some(shown));
+    if (P3 && (r.right + window.scrollX <= 0 || r.bottom + window.scrollY <= 0 || (r.width <= 1 && r.height <= 1))) {
+      // Site test 65 (arco.design): a side menu that starts scrolled down had its upper
+      // links above the page's start: "hidden", in no list, not clickable, though one
+      // scroll of the menu shows them. Inside a box that is itself scrolled, scrolling
+      // can reach it: not placed off the page.
+      let reach = false;
+      if (r.width > 1 || r.height > 1) {
+        const up = r.bottom + window.scrollY <= 0, left = r.right + window.scrollX <= 0;
+        // (through the edges of web components too: site test 70)
+        const upOf = (x) => x.assignedSlot || x.parentElement || (x.parentNode && x.parentNode.host) || null; // as drawn: a slotted element sits in its slot
+        for (let e = upOf(el), k = 0; e && e !== document.documentElement && k < 40; e = upOf(e), k++) {
+          if ((up && e.scrollTop > 0) || (left && e.scrollLeft > 0)) { reach = true; break; }
+        }
+      }
+      if (!reach) return !!(el.labels && [...el.labels].some(shown));
+    }
     if (clipped(el)) return false;
     return true;
   };
@@ -807,6 +847,22 @@
   // r9t: with `F` (top frame), a shown frame's controls are listed where its <iframe>
   // is, between "(frame ADDRESS)" and "(frame end)" (ref 0, so action replies never
   // compare them). With `slots` (a sub-frame's own dump), {slot: j} marks a child frame.
+  // Site test 64 (rsuitejs.com): a slider whose real control is a range input clipped to
+  // nothing (keyboard and screen reader only) was in no list, was skipped by Tab and
+  // could not be named by selector. A field hidden that way, in a shown parent, is
+  // listed and takes keys.
+  const kbdField = (el, rangeOnly) => {
+    if (el.tagName !== 'INPUT' && (rangeOnly || !/^(SELECT|TEXTAREA)$/.test(el.tagName))) return false;
+    if (rangeOnly && el.type !== 'range') return false;
+    if (el.disabled || el.type === 'hidden' || +(el.getAttribute('tabindex') || 0) < 0) return false;
+    try {
+      const cs = getComputedStyle(el);
+      if (cs.display === 'none' || cs.visibility === 'hidden') return false;
+      // (the thumb that holds it may have no size of its own: three levels up)
+      for (let x = el.parentElement, k = 0; x && k < 3; x = x.parentElement, k++) if (shown(x)) return true;
+      return false;
+    } catch (_) { return false; }
+  };
   const collect = (F, slots) => {
     const plain = !F && !slots;
     if (plain && MEMO.col && MEMO.ids === showIds) return MEMO.col;
@@ -822,6 +878,7 @@
       if (out.length === at + 1) out.length = at;
       else out.push({ ref: 0, line: '(frame end)' });
     };
+    const interactiveInside = new WeakSet();
     const walk = (root) => {
       const it = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT);
       for (let el = it.nextNode(); el; el = it.nextNode()) {
@@ -835,6 +892,24 @@
           if (h && shown(el)) out.push({ ref: 0, line: '#'.repeat(+el.tagName[1]) + ' ' + h });
         } else if (interactive(el) && shown(el)) {
           out.push({ ref: refOf(el), line: lineOf(el) });
+        } else if (el.hasAttribute('tabindex') && el.hasAttribute('aria-label') && !interactiveInside.has(el)) {
+          // Site test 68: a page picker whose only named, focusable part has no size (the
+          // drawn box around it takes the click) was in no list. The nearest shown box
+          // that holds it is listed under its name.
+          try {
+            const cs = getComputedStyle(el);
+            if (+el.getAttribute('tabindex') >= 0 && cs.display !== 'none' && cs.visibility !== 'hidden' && el.getAttribute('aria-disabled') !== 'true') {
+              for (let x = el.parentElement, k = 0; x && x !== document.body && k < 4; x = x.parentElement, k++) {
+                if (interactive(x)) break;
+                if (shown(x)) {
+                  if (!interactiveInside.has(x)) { interactiveInside.add(x); out.push({ ref: refOf(x), line: `[${refOf(x)}] clickable "${clean(norm(el.getAttribute('aria-label')), 60)}"` }); }
+                  break;
+                }
+              }
+            }
+          } catch (_) { /* not rendered */ }
+        } else if (el.tagName === 'INPUT' && el.type === 'range' && kbdField(el, true)) {
+          out.push({ ref: refOf(el), line: lineOf(el) + ' (not drawn itself; takes keys: litectl press ArrowRight ' + refOf(el) + ')' });
         }
         if (el.shadowRoot) walk(el.shadowRoot);
       }
@@ -1105,7 +1180,16 @@
       let cur = null, buf = '';
       const flush = () => {
         const t = buf.replace(/\s+/g, ' ').trim();
-        if (t && cur) { blocks.push({ el: cur, text: t, start: total, h: headLevel(cur), frame, fe }); total += t.length + 1; }
+        if (t && cur) {
+          // Site test 64: a heading whose words sit in a block of their own inside it
+          // (h2 > div + a "#" link) was no heading for outline and read --section.
+          let he = cur, h = headLevel(cur);
+          if (!h && cur.closest) { const up = cur.closest('h1,h2,h3,h4,h5,h6,[role=heading]'); if (up && root.contains(up)) { he = up; h = headLevel(up); } }
+          const last = blocks[blocks.length - 1];
+          if (h && he !== cur && last && last.el === he) { if (!/^[#¶§🔗]$/.test(t)) { last.text += ' ' + t; total += t.length + 1; } }
+          else if (h && he !== cur && /^[#¶§🔗]$/.test(t)) { /* the heading's own anchor mark alone */ }
+          else { blocks.push({ el: he, text: h ? t.replace(/\s*[#¶§🔗]$/, '') || t : t, start: total, h, frame, fe }); total += t.length + 1; }
+        }
         buf = '';
       };
       const tw = (root.ownerDocument || root).createTreeWalker(root, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT, {
@@ -1125,18 +1209,20 @@
             else away.push(clean((n.src || '').replace(/^https?:\/\//, '').split(/[/?#]/)[0] || 'unnamed frame', 60));
             return NodeFilter.FILTER_REJECT;
           }
-          if (n.shadowRoot) shadows.push(n.shadowRoot);
+          // Site test 70 (spectrum web components): what a web component draws from its
+          // shadow tree (a live example's label and value, the code shown beside it) was
+          // read after all the rest of the page, so `read --section` left it out of its
+          // section. It is read where the component stands.
+          if (n.shadowRoot) { flush(); cur = null; walkRoot(n.shadowRoot, frame, fe); }
           return NodeFilter.FILTER_SKIP;
         },
       });
-      const shadows = [];
       for (let n = tw.nextNode(); n; n = tw.nextNode()) {
         const b = blockOf(n);
         if (b !== cur) { flush(); cur = b; }
         buf += n.data;
       }
       flush();
-      for (const sr of shadows) walkRoot(sr, frame, fe);
     };
     walkRoot(document.body, null, null);
     // The whole page as one string (blocks joined by a space), so a match may run
@@ -2098,10 +2184,11 @@
     // such a field is allowed.
     const srOnly = () => {
       if (!lite.pressing || !/^(INPUT|SELECT|TEXTAREA)$/.test(el.tagName) || el.disabled || el.type === 'hidden') return false;
+      if (lite.pressing === 2 && el.type !== 'range') return false; // a value only for a clipped slider
       const cs = getComputedStyle(el);
       if (cs.display === 'none' || cs.visibility === 'hidden') return false;
-      const pr = el.parentElement;
-      return !!pr && shown(pr);
+      for (let x = el.parentElement, k = 0; x && k < 3; x = x.parentElement, k++) if (shown(x)) return true;
+      return false;
     };
     if (!shown(el) && !srOnly()) {
       // r9u fix6: name the control(s) that open the closed part around it, by ref, so
@@ -2305,7 +2392,7 @@
   };
   for (let i = 1; i <= 12; i++) KEYS['F' + i] = ['F' + i, 'F' + i, 111 + i];
   const focusables = () => [...document.querySelectorAll('a[href],button,input,select,textarea,summary,[tabindex],[contenteditable=""],[contenteditable=true]')]
-    .filter((e) => !e.disabled && e.type !== 'hidden' && +(e.getAttribute('tabindex') || 0) >= 0 && shown(e));
+    .filter((e) => !e.disabled && e.type !== 'hidden' && +(e.getAttribute('tabindex') || 0) >= 0 && (shown(e) || kbdField(e, false)));
 
   // Press one key (with optional Control+/Shift+/Alt+/Meta+ prefixes) on the focused
   // element. Synthetic key events do nothing by themselves, so the browser's usual
@@ -2866,7 +2953,7 @@
   };
   let lastResized = false;
   const actInner = (kind, n, arg, doc, w, fh) => {
-    lite.pressing = kind === 'press';
+    lite.pressing = kind === 'press' ? 1 : kind === 'fill' ? 2 : 0;
     pendingWait = null;
     lastResized = false;
     looks.clear();
@@ -2913,9 +3000,11 @@
         if (ok) { n = refOf(m[0]); doc = null; byName = true; asked = '(no control has that name: the one shown element with those words)'; }
         // Web test 24: several shown elements with exactly the words (accordion titles):
         // say so and list them, where the reply said only that no control has the name.
-        else if (m.length > 1 && !(nh.near && nh.near.length) && !(nh.hidden && nh.hidden.length)) {
+        // Site test 68 (baseweb.design): `hover "Hover me"` (three examples with those
+        // words) listed a radio "hover" and two links instead: near names came first.
+        else if (m.length > 1 && !(nh.hidden && nh.hidden.length)) {
           return { ok: false, holds: true, error: `${m.length >= 9 ? 'many' : m.length} shown elements have exactly those words and none is a listed control; nothing was done`,
-            next: 'litectl click REF (one of the refs below; the first is the first on the page)',
+            next: `litectl ${lite.hover ? 'hover' : 'click'} REF (one of the refs below; the first is the first on the page)`,
             candidates: m.slice(0, 8).map((e) => `[${refOf(e)}] ${safeRole(e)} "${clean(norm(e.textContent), 60)}"`) };
         }
       }
@@ -2939,6 +3028,8 @@
       }
       let first = null, k = 0;
       for (let i = 0; i < list.length && i < 20000; i++) if (shown(list[i]) && !list[i].disabled) { k++; if (!first) first = list[i]; }
+      // Site test 64: keys and a value for a field that is clipped away in a shown parent.
+      if (!first && (kind === 'press' || kind === 'fill')) for (let i = 0; i < list.length && i < 2000; i++) if (kbdField(list[i], kind === 'fill')) { k++; if (!first) first = list[i]; }
       if (!first) {
         // Web test 14: say why (a button at opacity 0 takes a person's click at its spot).
         let whyNot = '';
@@ -3019,7 +3110,7 @@
         // the named element and not be covered.
         const [x, y] = lite.at;
         const r0 = el.getBoundingClientRect();
-        if (!(x >= r0.left && x <= r0.right && y >= r0.top && y <= r0.bottom)) {
+        if (!(x >= Math.floor(r0.left) && x <= Math.ceil(r0.right) && y >= Math.floor(r0.top) && y <= Math.ceil(r0.bottom))) {
           return { ok: false, error: `--at ${x},${y} is not inside [${n}]: its box in the window is ${Math.round(r0.left)},${Math.round(r0.top)} to ${Math.round(r0.right)},${Math.round(r0.bottom)}; nothing was done`, next: 'litectl shot /full/path/page.png, and give a point of that picture' };
         }
         const h = (el.getRootNode().elementFromPoint ? el.getRootNode() : document).elementFromPoint(x, y);
@@ -3287,7 +3378,8 @@
         if (el.type !== 'password' && !el.isContentEditable && typeof el.value === 'string' && el.value !== String(arg)) {
           r.did = el.value === ''
             ? `typed into [${n}], but the field is EMPTY now: the page or the field's type refused "${clean(String(arg), 40)}" (a field for digits, a date or a set pattern takes only that)`
-            : `typed into [${n}], but the field now holds "${clean(el.value, 60)}", not the text given (the page changed or cut it)`;
+            : `typed into [${n}], but the field does not hold the text given now (the page changed or cut it): field_now says what it holds`;
+          if (el.value !== '') r.field_now = clean(el.value, 60);
         }
       } else if (t === 'INPUT' && el.type === 'color') {
         // Web test 6: a colour field takes #rrggbb (or #rgb); it has no text to type into.
@@ -3366,6 +3458,7 @@
 
   // What changed since lite.act. Lists are cut to keep replies short.
   lite.changes = (fast) => {
+    let emptied = 0;
     if (!before) return {};
     replyText = visText();
     const b = before, a = state();
@@ -3395,15 +3488,23 @@
       for (const p of parts) { while (rest.includes(p) && k++ < 20) rest = rest.replace(p, ' '); }
       return !rest.trim();
     };
-    if (tplus.length <= 40) {
-      for (let i = tplus.length - 1; i >= 0; i--) if (madeOf(tplus[i], b.text)) tplus.splice(i, 1);
-    }
     let tminus = [...b.text].filter((t) => !a.text.has(t));
+    // Site test 70 (spectrum web components): a tooltip's words came on its button's
+    // line ("Hover me | Tooltip overlay ...") and the line was dropped as "made of old
+    // lines" (short words found anywhere on the page), leaving only `text_gone: Hover
+    // me`. Only lines that went can have joined, and only new lines can be what a gone
+    // line split into.
+    const wentSet = new Set(tminus), cameSet = new Set(tplus);
+    if (tplus.length <= 40) {
+      for (let i = tplus.length - 1; i >= 0; i--) if (madeOf(tplus[i], wentSet)) tplus.splice(i, 1);
+    }
     // ...and a "new" line that is a piece of a line that went (the line was split).
     if (tplus.length <= 40 && tminus.length <= 40) {
       for (let i = tplus.length - 1; i >= 0; i--) if (tplus[i].length >= 2 && tminus.some((g) => g.length > tplus[i].length && g.includes(tplus[i]))) tplus.splice(i, 1);
     }
-    if (tminus.length <= 40) tminus = tminus.filter((l) => !madeOf(l, a.text));
+    if (tminus.length <= 40) tminus = tminus.filter((l) => !madeOf(l, cameSet));
+    // ...and a line that went only because more words came onto it is not gone.
+    if (tminus.length <= 40 && tplus.length <= 40) tminus = tminus.filter((g) => !(g.length >= 4 && tplus.some((n) => n.length > g.length && n.includes(g))));
     const cut = (arr, n) => (arr.length > n ? [...arr.slice(0, n), `... ${arr.length - n} more`] : arr);
     // Evals 1 (LITE_REDRAW_NOTE): a page that redraws its board after every move gives
     // every control a new ref, and each reply listed them all again under new: and gone:
@@ -3431,13 +3532,25 @@
     if (added.length > 1 && moved.size < 400) {
       const tref = b.target ? parseInt(String(b.target).replace(/\D/g, ''), 10) : 0;
       const keep = [], view = [];
+      const tel = tref ? byRef(tref) : null;
       for (const l of added) {
         const m = /^\[(\d+)\]/.exec(l), r = m ? +m[1] : 0, e = r ? byRef(r) : null;
         let hit = !e || r === tref || b.lines.has(r);
+        // QA: a control shown by a style rule (a list after an opened button) is not
+        // "scrolled into view": only one inside a scrolling box that does not hold the
+        // control acted on is counted so.
+        if (!hit) {
+          let box = null;
+          const upF = (y) => y.assignedSlot || y.parentElement || (y.parentNode && y.parentNode.host) || null;
+          for (let x = upF(e), k = 0; x && x !== document.body && x !== document.documentElement && k < 60; x = upF(x), k++) {
+            if (x.scrollHeight > x.clientHeight + 4 && /auto|scroll/.test(getComputedStyle(x).overflowY)) { box = x; break; }
+          }
+          if (!box || (tel && box.contains(tel))) hit = true;
+        }
         for (let x = e, k = 0; !hit && x && x.nodeType === 1 && x !== document.body && k < 60; x = x.parentElement, k++) if (moved.has(x)) hit = true;
         (hit ? keep : view).push(l);
       }
-      if (keep.length && view.length) {
+      if (view.length && (keep.length || view.length >= 3)) {
         added.length = 0; added.push(...keep);
         out.in_view = `${view.length} more control${view.length === 1 ? ' is' : 's are'} in view now that the page did not change (scrolled into view): litectl snapshot`;
       }
@@ -3448,10 +3561,19 @@
     // Site test 44 (patternfly.org): a click made while the page was still putting itself
     // together was reported as done, and the page then drew every control again and the
     // click was lost. When the control acted on was itself replaced among many, say so.
-    if (redrawn >= 20 && b.target) {
+    if (redrawn >= 20 && b.target && !navWant) {
       const tn = parseInt(String(b.target).replace(/\D/g, ''), 10);
       const te = tn ? byRef(tn) : null;
       if (!te || !te.isConnected) out.redrawn = `the page drew itself again right after this action (${redrawn} controls, the one acted on among them): it was still starting, and the action may have been lost. Check the result; if it is not there, do the action again by name`;
+    }
+    // Site test 63 (primeng): the same loss, caught earlier: at the reply the page had
+    // taken everything away (137 controls and all its text) and had put nothing back yet,
+    // and the click was reported as done. The control acted on is gone with 20 or more
+    // others, and nothing at all is new.
+    if (!out.redrawn && b.target && removed.length >= 20 && !added.length && !out.url) {
+      const tn = parseInt(String(b.target).replace(/\D/g, ''), 10);
+      const te = tn ? byRef(tn) : null;
+      if ((!te || !te.isConnected) && !navWant) emptied = removed.length;
     }
     // Web test 5: a section opened by this action whose words were already in the page's
     // text (squeezed shut, not removed) shows no new text. For a control that went from
@@ -3487,6 +3609,7 @@
       } catch (_) { /* no dialog text */ }
     }
     if (tplus.length) out.text_new = cut(tplus, 8);
+    if (emptied && !tplus.length) out.redrawn = `the page drew itself again right after this action (${emptied} controls went, the one acted on among them, and nothing had come back yet): it was still starting, and the action may have been lost. Check the result; if it is missing, do the action again`;
     if (tminus.length) out.text_gone = cut(tminus, 5);
     // r9u fix6: the same lines in a new order (a sorted table) are a change too: say so
     // and give the first lines from where the order differs.
