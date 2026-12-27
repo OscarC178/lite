@@ -362,7 +362,7 @@ const SAFE: &[&str] = &[
     // r9u fix6: lite's own fixed sentences (the page text goes in order_now / frame_now).
     "reordered", "frame_loaded", "redrawn", "playbook", "moved", "resized", "looks", "style_text", "shown_now", "order_changed",
     // prod3: how many tabs came back from the last session; how many query matches are shown.
-    "restored", "count_shown",
+    "restored", "count_shown", "sites",
     // prod4: lite's fixed drawn:false warning goes above the page block; the main
     // document's HTTP status (a number lite read from the response).
     "drawn", "warning", "status", "adjusted",
@@ -3209,7 +3209,7 @@ Pages and reading: open URL, tabs [--long], tab N, close N, reload, back, snapsh
   data 'ROW CSS' [name=CSS link='CSS@href' ...]  (records as JSON, one a line; no names: every field found)
   crawl URL... [--follow 'PATTERN'] [--max N] [--out FILE.jsonl]  (many pages, one JSON record each; robots.txt obeyed)
   pictures [REF] (list them; or save one to a file), look/open URL --pictures (load them)
-  signin SITE   (for a person: a window to sign in by hand; agents then use that site signed in)
+  signin SITE, signin --list, signin --remove SITE   (for a person: sign in by hand; agents then use that site signed in)
   confirm, confirm off SITE|all [--for 2h|30m|1d], confirm on SITE|all   (for a person: where agents need no --confirm)
 Acting: click REF|NAME (a bare number is a ref; name:3 or '\"3\"' is the control named 3),
   fill REF|NAME TEXT, press KEY [REF], wait TEXT [--gone] [--timeout S] (30 s at most), sleep S, upload REF PATH

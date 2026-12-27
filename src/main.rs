@@ -223,10 +223,10 @@ fn main() {
             control::Msg::Pressure(mb) => a.pressure_now(mb),
             // prod5 (fault 7e): SIGTERM (see `watch_sigterm`).
             control::Msg::Term => {
-                let list: Vec<(String, String)> = a.tabs.borrow().iter().filter(|t| !t.signin).map(|t| (t.uri.clone(), t.title.clone())).collect();
+                let list: Vec<(String, String)> = a.tabs.borrow().iter().filter(|t| t.signin.is_none()).map(|t| (t.uri.clone(), t.title.clone())).collect();
                 a.note(format!("stopped from outside (SIGTERM): {} tab(s) saved to reopen asleep", list.len()));
                 // prod8: owners as they are now (the 2 s update may not have run yet).
-                session::set_owners(a.tabs.borrow().iter().filter(|t| !t.signin).map(|t| (t.uri.clone(), t.owner.clone().unwrap_or_default())).collect());
+                session::set_owners(a.tabs.borrow().iter().filter(|t| t.signin.is_none()).map(|t| (t.uri.clone(), t.owner.clone().unwrap_or_default())).collect());
                 session::stopped_from_outside(list);
                 a.shutdown();
             }

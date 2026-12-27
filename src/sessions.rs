@@ -491,7 +491,7 @@ impl App {
             return Some(r);
         }
         if cmd == "go" {
-            if self.target_of(&r).and_then(|c| self.with(c, |t| t.signin)).unwrap_or(false) {
+            if self.target_of(&r).and_then(|c| self.with(c, |t| t.signin.is_some())).unwrap_or(false) {
                 r.pin = None;
                 r.args.push("--new-tab".into());
                 return Some(r);

@@ -33,6 +33,8 @@
 //!   reads or acts on that window, so an agent never sees or types a password. Signing in there
 //!   is the consent: the site's name is kept in the store (`sites.json`), and from then on
 //!   agents' tabs use the store for it. An agent's session cannot give the command.
+//!   `signin --list` and `signin --remove SITE`, and the profile button at the right of a
+//!   person's toolbar (ui.rs), show the sites and sign agents out of one again.
 //! - Never for a site on the block list, and only over https. Every tab keeps one store for
 //!   life: an address of the other kind opens in a new tab.
 
@@ -335,16 +337,52 @@ fn owner_site(uri: &str) -> Option<String> {
     Some(crate::tabs::site(uri))
 }
 
-fn signed_sites() -> Vec<String> {
+/// The sites agents are signed in to.
+pub fn signed_sites() -> Vec<String> {
     std::fs::read_to_string(store_dir().join("sites.json")).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
 }
 
+fn sites_write(l: &[String]) -> std::io::Result<()> {
+    crate::modes::write_private(&store_dir().join("sites.json"), &json!(l).to_string())
+}
+
+/// Cookies must not travel in the clear; this machine is let through for checks.
+fn safe_scheme(uri: &str) -> bool {
+    parts(uri).map(|(scheme, host, _)| scheme == "https" || (scheme == "http" && host.starts_with("127."))).unwrap_or(false)
+}
+
+/// Clear what store `s` holds for `site` and its subdomains, then look again (`tries` times):
+/// `done` hears that it is gone only when it is.
+fn clear_site(s: NetworkSession, site: String, tries: u32, done: Box<dyn FnOnce(Value)>) {
+    use webkit6::WebsiteDataTypes as T;
+    let Some(m) = s.website_data_manager() else { return done(json!({"ok":false,"error":format!("{site} is off the list, but its cookies could not be cleared"),"next":"litectl signin --list"})) };
+    m.clone().fetch(T::all(), gtk4::gio::Cancellable::NONE, move |r| {
+        let failed = |e: String| json!({"ok":false,"error":format!("{site} is off the list, so agents no longer use it signed in, but its cookies could not be cleared ({e})"),"next":format!("litectl signin {site} # then remove it again")});
+        let all = match r { Ok(l) => l, Err(e) => return done(failed(e.to_string())) };
+        let its: Vec<&webkit6::WebsiteData> = all.iter().filter(|d| d.name().map(|n| covers(&site, &n.to_lowercase())).unwrap_or(false)).collect();
+        // Caches and the like may linger; what signs someone in may not.
+        let keeps = T::COOKIES | T::LOCAL_STORAGE | T::SESSION_STORAGE | T::INDEXEDDB_DATABASES | T::SERVICE_WORKER_REGISTRATIONS | T::DOM_CACHE;
+        let left = its.iter().any(|d| d.types().intersects(keeps));
+        if its.is_empty() || (tries < 3 && !left) {
+            return done(json!({"ok":true,"did":format!("agents are signed out of {site}: it is off the list, and its cookies and site data are cleared from the signed-in store")}));
+        }
+        if tries == 0 {
+            return done(failed("some were still there after three tries".into()));
+        }
+        // WebKit's callback must be one that could go to another thread; it never does.
+        let next = glib::thread_guard::ThreadGuard::new((s, site.clone(), done));
+        m.remove(T::all(), &its, gtk4::gio::Cancellable::NONE, move |_| {
+            let (s, site, done) = next.into_inner();
+            clear_site(s, site, tries - 1, done);
+        });
+    });
+}
+
 /// Do agents' tabs open `uri` in the signed-in store? A site a person signed in to there, not
-/// on the block list. Cookies must not travel in the clear; this machine is let through for checks.
+/// on the block list.
 pub fn in_store(uri: &str) -> bool {
-    let Some((scheme, host, _)) = parts(uri) else { return false };
-    (scheme == "https" || (scheme == "http" && host.starts_with("127.")))
-        && signed_sites().iter().any(|s| covers(s, &host)) && blocked(uri).is_none()
+    let Some((_, host, _)) = parts(uri) else { return false };
+    safe_scheme(uri) && signed_sites().iter().any(|s| covers(s, &host)) && blocked(uri).is_none()
 }
 
 /// An address that by itself deletes something or signs out.
@@ -574,13 +612,14 @@ impl App {
         }
         crate::downloads::watch(&s);
         *self.signed_ses.borrow_mut() = Some(s.clone());
+        *self.signed_known.borrow_mut() = signed_sites();
         s
     }
 
     /// Which store tab `id` belongs in for `uri`; remembered on the tab.
     pub fn store_for(&self, id: u32, uri: &str) -> NetworkSession {
         let signed = self.with(id, |t| {
-            t.signed = t.signin || (t.owner.is_some() && in_store(uri));
+            t.signed = t.signin.is_some() || (t.owner.is_some() && in_store(uri));
             t.signed
         }).unwrap_or(false);
         if signed { self.signed_store() } else { self.ses.clone() }
@@ -589,36 +628,113 @@ impl App {
     /// Would `uri` be in the wrong store in tab `id`? (Only an agent's tabs are split.)
     pub fn wrong_store(&self, id: u32, uri: &str) -> bool {
         let web = uri.starts_with("http://") || uri.starts_with("https://");
-        web && self.with(id, |t| t.owner.is_some() && !t.signin && t.view.is_some() && t.signed != in_store(uri)).unwrap_or(false)
+        web && self.with(id, |t| t.owner.is_some() && t.signin.is_none() && t.view.is_some() && t.signed != in_store(uri)).unwrap_or(false)
     }
 
-    /// `signin SITE`: a window on the signed-in store, for a person.
-    pub fn signin(&self, r: &Request) -> Value {
+    /// `signin SITE`, `signin --list`, `signin --remove SITE`: for a person only.
+    pub fn signin(&self, r: &Request) {
+        let say = |v: Value| { let _ = r.reply.send(v); };
+        let a: Vec<&str> = r.args.iter().map(|s| s.as_str()).collect();
         if r.session.is_some() {
-            return json!({"ok":false,"error":"signing in is for a person, and lets agents use the site signed in: an agent's session cannot start it; nothing was opened",
-                "next":"ask the person to run: litectl signin SITE"});
+            return say(if a.first().map(|a| a.starts_with("--")).unwrap_or(false) {
+                json!({"ok":false,"error":"only a person may see or change where agents are signed in; nothing was changed","next":"ask the person to run: litectl signin --list"})
+            } else {
+                json!({"ok":false,"error":"signing in is for a person, and lets agents use the site signed in: an agent's session cannot start it; nothing was opened",
+                    "next":"ask the person to run: litectl signin SITE"})
+            });
         }
-        let Some(a) = r.args.first() else {
-            return json!({"ok":false,"error":"signin needs a site","next":"litectl signin example.org"});
-        };
+        match a[..] {
+            [] => say(json!({"ok":false,"error":"signin needs a site","next":"litectl signin example.org"})),
+            ["--list"] => {
+                let l = signed_sites();
+                say(json!({"ok":true,"sites":if l.is_empty() { "none".to_string() } else { l.join(", ") }}))
+            }
+            ["--remove", s] => {
+                let out = r.reply.clone();
+                self.signin_remove(s, move |v| { let _ = out.send(v); })
+            }
+            [s, ..] if s.starts_with("--") => say(json!({"ok":false,"error":"signin: that is not how it is written; nothing was changed","next":"litectl signin --list # or: signin example.org, signin --remove example.org"})),
+            [s, ..] => say(self.signin_open(s)),
+        }
+    }
+
+    /// Open the sign-in window for the site a person named (a command, or the profile button).
+    pub fn signin_open(&self, a: &str) -> Value {
+        let no = |e: String| json!({"ok":false,"error":format!("{e}; nothing was opened"),"next":"litectl signin example.org"});
+        let a = a.trim();
+        // One word with no dot would go to the search engine, and that would be the site noted.
+        if !a.contains("://") && (a.contains(char::is_whitespace) || !a.contains('.')) {
+            return no(format!("\"{a}\" is not a site's address, such as example.org"));
+        }
         let u = crate::ui::to_url(a);
-        let Some(site) = owner_site(&u).filter(|_| crate::tabs::usable_url(&u).is_ok()) else {
-            return json!({"ok":false,"error":"not a usable address; nothing was opened","next":"litectl signin example.org"});
+        let Some(site) = owner_site(&u).filter(|_| crate::ui::bad_address(a).is_none() && crate::tabs::usable_url(&u).is_ok()) else {
+            return no("not a usable address".into());
         };
         if let Some(e) = blocked(&u) {
             return json!({"ok":false,"error":format!("that site is on the block list ({e}), so agents never use it signed in; nothing was opened"),
                 "next":format!("litectl open {site} # your own window; the list is {}", blocked_name())});
         }
+        if !safe_scheme(&u) {
+            return no("agents are only signed in over https".into());
+        }
         let mut l = signed_sites();
         if !l.contains(&site) {
             l.push(site.clone());
-            if let Err(e) = crate::modes::write_private(&store_dir().join("sites.json"), &json!(l).to_string()) {
+            if let Err(e) = sites_write(&l) {
                 return json!({"ok":false,"error":format!("could not note the site in the signed-in store ({e}); nothing was opened"),"next":"litectl help"});
             }
         }
-        self.next_signin.set(true);
+        *self.next_signin.borrow_mut() = Some(site.clone());
         let id = self.open_tab(&u, true);
         json!({"ok":true,"tab":id,"did":format!("opened a sign-in window on the signed-in store: a person signs in there by hand, then closes the tab. No command can read or use it. From now on agents use {site} signed in")})
+    }
+
+    /// Sign agents out of a site: off the list first, so no tab goes there signed in again, then
+    /// its open tabs, cookies and site data, in the signed-in store only.
+    pub fn signin_remove(&self, a: &str, done: impl FnOnce(Value) + 'static) {
+        let l = signed_sites();
+        let typed = a.trim().to_lowercase();
+        let Some(site) = l.iter().find(|s| **s == typed).cloned().or_else(|| owner_site(&crate::ui::to_url(&typed)).filter(|s| l.contains(s))) else {
+            return done(json!({"ok":false,"error":format!("agents are not signed in to \"{}\"; nothing was changed", a.trim()),"next":"litectl signin --list"}));
+        };
+        let l: Vec<String> = l.into_iter().filter(|s| *s != site).collect();
+        if let Err(e) = sites_write(&l) {
+            return done(json!({"ok":false,"error":format!("the list of sites could not be written ({e}); nothing was changed"),"next":"litectl signin --list"}));
+        }
+        self.signed_store();
+        *self.signed_known.borrow_mut() = l;
+        self.forget_site(site, done);
+    }
+
+    /// Close the signed-in tabs of `site` and clear what the store holds for it.
+    fn forget_site(&self, site: String, done: impl FnOnce(Value) + 'static) {
+        let on = |u: &str| parts(u).map(|p| covers(&site, &p.1)).unwrap_or(false);
+        let ids: Vec<u32> = self.tabs.borrow().iter()
+            .filter(|t| if t.signin.is_some() { t.signin.as_ref() == Some(&site) } else { t.signed && (on(&t.uri) || on(&t.committed_uri)) })
+            .map(|t| t.id).collect();
+        for id in ids {
+            self.note(format!("tab {id}: closed, the person signed agents out of {site}"));
+            self.close(id);
+        }
+        clear_site(self.signed_store(), site, 3, Box::new(done));
+    }
+
+    /// The agents' browser is often another lite than the one the person signs in and out with,
+    /// on the same store: a site gone from the list since this lite last looked is forgotten
+    /// here too (its open tabs, and the cookies this lite holds in memory).
+    pub fn signed_sync(&self) {
+        if self.signed_ses.borrow().is_none() {
+            return;
+        }
+        // Not there, or not readable: nothing is known to have changed.
+        let Some(now) = std::fs::read_to_string(store_dir().join("sites.json")).ok().and_then(|s| serde_json::from_str::<Vec<String>>(&s).ok()) else { return };
+        let was = self.signed_known.replace(now.clone());
+        for site in was.into_iter().filter(|s| !now.contains(s)) {
+            let me = self.me.clone();
+            self.forget_site(site, move |v| {
+                if let Some(a) = me.upgrade() { a.note(format!("signed-in store: {}", v["did"].as_str().or(v["error"].as_str()).unwrap_or(""))); }
+            });
+        }
     }
 
     /// The filters for the list as it stands. False: they are not built yet, and `r` is kept
@@ -674,14 +790,14 @@ impl App {
 
     /// The block-list filter tab `id` wants, with its name.
     pub fn listed_filter(&self, id: u32) -> Option<(String, webkit6::UserContentFilter)> {
-        let signed = self.with(id, |t| (t.owner.is_some() && !t.signin).then_some(t.signed)).flatten()?;
+        let signed = self.with(id, |t| (t.owner.is_some() && t.signin.is_none()).then_some(t.signed)).flatten()?;
         self.listed.borrow().as_ref().map(|(k, s, o)| if signed { (format!("lite-listed-s-{k}"), s.clone()) } else { (format!("lite-listed-o-{k}"), o.clone()) })
     }
 
     /// A load WebKit asks about, before any request goes out: a page or a frame, first asked for
     /// or redirected. True: it goes to a listed address and must not. `sends`: a form, or a POST.
     pub fn listed_stop(&self, id: u32, uri: &str, sends: bool, link: bool) -> bool {
-        let Some(signed) = self.with(id, |t| (t.owner.is_some() && !t.signin).then_some(t.signed)).flatten() else { return false };
+        let Some(signed) = self.with(id, |t| (t.owner.is_some() && t.signin.is_none()).then_some(t.signed)).flatten() else { return false };
         let Some(e) = blocked(uri) else { return false };
         // A link out of a signed-in tab opens signed out, in a tab of its own (`other_store`).
         if !(sends || (signed && !link)) {
@@ -722,8 +838,8 @@ impl App {
         let no = |e: &str, n: &str| Some(json!({"ok":false,"error":format!("{e}; nothing was done"),"next":n}));
         let named = r.args.iter().find_map(|a| a.trim_start_matches('t').parse::<u32>().ok()).filter(|_| matches!(c, "reload" | "mute"));
         let id = named.or(self.target_of(r))?;
-        let (signin, signed) = self.with(id, |t| (t.signin, t.signed))?;
-        let about_tabs = matches!(c, "open" | "tab" | "tabs" | "close" | "session" | "signin" | "mem" | "log" | "help" | "history" | "downloads" | "quit" | "budget" | "mute");
+        let (signin, signed) = self.with(id, |t| (t.signin.is_some(), t.signed))?;
+        let about_tabs = matches!(c, "open" | "tab" | "tabs" | "close" | "session" | "signin" | "mem" | "log" | "help" | "history" | "downloads" | "quit" | "budget" | "mute" | "ui-profile");
         if signin && !about_tabs {
             return no("this tab is a person's sign-in window; no command reads or uses it", "litectl tabs # or litectl open ADDRESS: another tab");
         }

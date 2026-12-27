@@ -507,7 +507,8 @@ pub struct Tab {
     /// reply, and why the page asked for did not come.
     pub listed_said: Option<String>,
     pub listed_hold: Option<String>,
-    pub signin: bool,
+    /// The site it is for.
+    pub signin: Option<String>,
     /// prod6: this tab is a session's current tab and that session is active: kept awake
     /// while hidden (like a pinned run's tab), not frozen, slept only at the hard figure.
     pub session_keep: bool,
@@ -723,7 +724,9 @@ pub struct App {
     /// before its view is, so its first load is right).
     pub next_owner: RefCell<Option<String>>,
     pub next_pictures: Cell<bool>,
-    pub next_signin: Cell<bool>,
+    pub next_signin: RefCell<Option<String>>,
+    /// signed.rs: the sites of the signed-in store as this lite last saw them.
+    pub signed_known: RefCell<Vec<String>>,
     /// The fast path's own connection (fetch.rs): no cookies, no cache.
     #[cfg(target_os = "linux")]
     pub soup: RefCell<Option<webkit6::soup::Session>>,
@@ -900,7 +903,8 @@ impl App {
             modes: RefCell::new(Modes::load(profile.as_deref())),
             next_owner: RefCell::new(None),
             next_pictures: Cell::new(false),
-            next_signin: Cell::new(false),
+            next_signin: RefCell::new(None),
+            signed_known: RefCell::new(vec![]),
             #[cfg(target_os = "linux")]
             soup: RefCell::new(None),
             #[cfg(target_os = "linux")]
@@ -1081,6 +1085,11 @@ impl App {
         let id = self.next_id.get();
         self.next_id.set(id + 1);
         let (page, crash_box, button, label, note_box) = crate::ui::tab_widgets(self, id);
+        // The strip that marks a sign-in window goes by the page's name (ui.rs `mark_signin`).
+        let signin = self.next_signin.take();
+        if let Some(site) = &signin {
+            page.set_widget_name(&format!("{}{site}", crate::ui::SIGNIN_PAGE));
+        }
         self.stack.add_named(&page, Some(&format!("t{id}")));
         self.tabs.borrow_mut().push(Tab {
             id,
@@ -1099,7 +1108,7 @@ impl App {
             signed: false,
             listed_said: None,
             listed_hold: None,
-            signin: self.next_signin.take(),
+            signin,
             way: crate::lean::Way { asked: self.next_pictures.take(), ..Default::default() },
             session_keep: false,
             opener: None,
@@ -2421,7 +2430,7 @@ impl App {
                     if e == LoadEvent::Started {
                         a.with(id, |t| { t.listed_said = None; t.listed_hold = None; });
                     }
-                    if e == LoadEvent::Started && !a.with(id, |t| t.signin).unwrap_or(false) {
+                    if e == LoadEvent::Started && !a.with(id, |t| t.signin.is_some()).unwrap_or(false) {
                         crate::history::tab_started(id, &v.uri().map(|s| s.to_string()).unwrap_or_default());
                     }
                     a.with(id, |t| {
@@ -2548,7 +2557,7 @@ impl App {
                         {
                             let arrived = a.with(id, |x| x.committed_uri == u).unwrap_or(false);
                             if arrived {
-                                if !a.with(id, |t| t.signin).unwrap_or(false) { crate::history::tab_finished2(id, &u, &t, !was_wake); }
+                                if !a.with(id, |t| t.signin.is_some()).unwrap_or(false) { crate::history::tab_finished2(id, &u, &t, !was_wake); }
                             }
                         }
                     }
@@ -2613,7 +2622,7 @@ impl App {
                 // prod1 (history): the recorded page gets its title when it arrives.
                 if !t.is_empty() {
                     let u = v.uri().map(|s| s.to_string()).unwrap_or_default();
-                    if !a.with(id, |t| t.signin).unwrap_or(false) { crate::history::title_changed(id, &u, &t); }
+                    if !a.with(id, |t| t.signin.is_some()).unwrap_or(false) { crate::history::title_changed(id, &u, &t); }
                 }
                 a.with(id, |x| {
                     if !(t.is_empty() && x.killing) {
@@ -3939,12 +3948,12 @@ impl App {
         // opens behind: the window is not changed for an agent's page.
         let owner = { self.with(from, |t| t.owner.clone()).flatten() };
         let behind = behind || owner.is_some();
-        let signin = self.with(from, |t| t.signin).unwrap_or(false);
+        let signin = self.with(from, |t| t.signin.clone()).flatten();
         let me = self.me.clone();
         glib::idle_add_local_once(crate::control::g0("tabs.rs:3610", move || {
             let Some(a) = me.upgrade() else { return };
             *a.next_owner.borrow_mut() = owner.clone();
-            a.next_signin.set(signin);
+            *a.next_signin.borrow_mut() = signin;
             let id = a.open_tab(&url, !behind);
             if let Some(o) = owner {
                 a.refresh_label(id);
@@ -3985,8 +3994,8 @@ impl App {
         if self.popup_refused(from, url) {
             return None;
         }
-        let (signin, group) = self.with(from, |t| (t.signin, *t.group.get_or_insert(from)))?;
-        self.next_signin.set(signin);
+        let (signin, group) = self.with(from, |t| (t.signin.clone(), *t.group.get_or_insert(from)))?;
+        *self.next_signin.borrow_mut() = signin;
         let first = if url.trim().is_empty() { "about:blank" } else { url };
         let id = self.tab_record(first);
         self.with(id, |t| {
@@ -4022,7 +4031,7 @@ impl App {
 
     /// The block list holds for pop-ups of the sign-in window: refused, and said in its tab.
     fn popup_refused(&self, from: u32, url: &str) -> bool {
-        if !popup_opener() || !self.with(from, |t| t.signin).unwrap_or(false) {
+        if !popup_opener() || !self.with(from, |t| t.signin.is_some()).unwrap_or(false) {
             return false;
         }
         let Some(e) = crate::signed::blocked(url) else { return false };
@@ -4039,7 +4048,7 @@ impl App {
     /// press or a redirect led there (a frame the page loads by itself is only noted).
     #[cfg(target_os = "linux")]
     fn popup_listed(&self, id: u32, uri: &str, say: bool) -> bool {
-        let Some((from, page)) = self.with(id, |t| t.opener.filter(|_| t.popup && t.signin).map(|o| (o, t.committed_uri.starts_with("http")))).flatten() else { return false };
+        let Some((from, page)) = self.with(id, |t| t.opener.filter(|_| t.popup && t.signin.is_some()).map(|o| (o, t.committed_uri.starts_with("http")))).flatten() else { return false };
         let Some(e) = crate::signed::blocked(uri).filter(|_| popup_opener()) else { return false };
         let empty = !page && self.with(from, |_| ()).is_some();
         if empty || say {
@@ -4831,6 +4840,7 @@ impl App {
     }
 
     pub fn got_mem(&self, v: serde_json::Value) {
+        self.signed_sync();
         let mut v = v;
         let mb = v["mb"].as_f64().unwrap_or(0.0) as u64;
         let container = v["container_mb"].as_f64().map(|c| c as u64);
@@ -4866,12 +4876,12 @@ impl App {
         self.quiet_leftovers();
         // prod3 (fault B2): keep the session file up to date (written only on change).
         if crate::session::enabled() && !self.quitting.get() {
-            let list: Vec<(String, String)> = self.tabs.borrow().iter().filter(|t| !t.signin).map(|t| (t.uri.clone(), t.title.clone())).collect();
+            let list: Vec<(String, String)> = self.tabs.borrow().iter().filter(|t| t.signin.is_none()).map(|t| (t.uri.clone(), t.title.clone())).collect();
             if prod4("LITE_PROD4_SESSION") {
                 crate::session::set_posts(self.tabs.borrow().iter().filter(|t| t.post || t.held_post).map(|t| t.uri.clone()).collect());
             }
             // prod8: which session owns each tab, for a restart.
-            crate::session::set_owners(self.tabs.borrow().iter().filter(|t| !t.signin).map(|t| (t.uri.clone(), t.owner.clone().unwrap_or_default())).collect());
+            crate::session::set_owners(self.tabs.borrow().iter().filter(|t| t.signin.is_none()).map(|t| (t.uri.clone(), t.owner.clone().unwrap_or_default())).collect());
             crate::session::update(list);
         }
         // 9: the live figure on a home page, only while it is the shown tab.
@@ -4938,7 +4948,7 @@ impl App {
             let name = if t.title.is_empty() { &t.uri } else { &t.title };
             let short: String = name.chars().take(22).collect();
             // prod6: an agent session's tab shows its session's name first.
-            let who = match t.owner.as_deref().filter(|_| true) { Some(o) => format!("[{}] ", o.chars().take(8).collect::<String>()), None => String::new() };
+            let who = match t.owner.as_deref().filter(|_| true) { Some(o) => format!("[{}] ", o.chars().take(8).collect::<String>()), None if t.signin.is_some() => "[sign-in] ".into(), None => String::new() };
             t.label.set_text(&format!("{who}{mark}{keep}{short}"));
             t.button.set_tooltip_text(Some(&format!("{} - {}", t.state.name(), name)));
         });
@@ -5099,6 +5109,7 @@ impl App {
             r.session = Some("agent".into());
         }
         if r.session.is_some() {
+            self.signed_sync();
             let Some(ready) = self.listed_ready(r) else { return };
             r = ready;
         }
@@ -5168,8 +5179,7 @@ impl App {
             return self.fetch_cmd(&r.args, r.reply.clone());
         }
         if r.cmd == "signin" {
-            let _ = r.reply.send(self.signin(&r));
-            return;
+            return self.signin(&r);
         }
         if r.cmd == "confirm" {
             let _ = r.reply.send(crate::signed::confirm_cmd(&r));
@@ -5663,6 +5673,8 @@ impl App {
             // it, places the caret on release, then lite's release handler runs);
             // `ui-wheel DY` scrolls the shown page as DY wheel notches at its centre.
             "ui-addr" => reply(crate::ui::test_addr(self)),
+            // Tests only: what the profile button's menu shows. It opens nothing.
+            "ui-profile" if r.session.is_none() || crate::signed::agent_only() => reply(crate::ui::test_profile(self)),
             "ui-shot" => reply(crate::ui::test_shot(self, r.args.first().map(|s| s.as_str()).unwrap_or(""))),
             "ui-addr-click" => reply(crate::ui::test_addr_click(self, r.args.first().map(|s| s == "blur").unwrap_or(false))),
             "ui-wheel" => {

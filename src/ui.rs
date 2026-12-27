@@ -25,6 +25,8 @@ const CSS: &str = "
 .tab.current { background: alpha(@accent_bg_color, 0.25); }
 .mem { font-feature-settings: 'tnum'; margin: 0 8px; opacity: 0.8; }
 .crash { background: alpha(black, 0.75); color: white; padding: 24px; border-radius: 12px; }
+.signin { background: #e5a50a; color: black; padding: 6px 12px; }
+.profiles .heading { font-weight: bold; }
 ";
 
 /// prod9 (H5): light polish of the window's own parts (never page content). GTK CSS only:
@@ -37,6 +39,8 @@ const POLISH_CSS: &str = "
 .litebar > button { min-width: 32px; min-height: 32px; border-radius: 8px;
   transition: background-color 120ms ease-out, transform 100ms ease-out; }
 .litebar > button:active { transform: scale(0.94); }
+.litebar > menubutton > button { min-width: 32px; min-height: 32px; border-radius: 8px;
+  transition: background-color 120ms ease-out; }
 entry.addr { min-height: 32px; border-radius: 10px; padding-left: 10px; padding-right: 10px;
   transition: box-shadow 150ms ease-out, background-color 150ms ease-out; }
 entry.addr:focus-within { box-shadow: 0 0 0 2px alpha(@accent_bg_color, 0.55); }
@@ -110,9 +114,39 @@ pub fn build() -> Ui {
     let col = gtk4::Box::new(gtk4::Orientation::Vertical, 2);
     col.append(&bar);
     col.append(&strip_scroll);
+    col.append(&mark_signin(&win, &stack));
     col.append(&stack);
     win.set_child(Some(&col));
     Ui { win, stack, strip, addr, mem_label, back, fwd, reload, new_tab, mode }
+}
+
+/// The page of a sign-in window has this and the site as its widget name.
+pub const SIGNIN_PAGE: &str = "lite-signin:";
+
+/// The coloured strip over a sign-in window (signed.rs), and the window's title with it. It
+/// follows the page the stack shows, so it cannot stand over a person's own tab, or be missing.
+fn mark_signin(win: &gtk4::Window, stack: &gtk4::Stack) -> gtk4::Label {
+    let l = gtk4::Label::new(None);
+    l.add_css_class("signin");
+    l.set_wrap(true);
+    l.set_visible(false);
+    let (lw, w) = (l.downgrade(), win.downgrade());
+    stack.connect_visible_child_notify(move |s| {
+        let (Some(l), Some(w)) = (lw.upgrade(), w.upgrade()) else { return };
+        let site = s.visible_child().and_then(|c| c.widget_name().strip_prefix(SIGNIN_PAGE).map(String::from));
+        l.set_visible(site.is_some());
+        match site {
+            Some(site) => {
+                l.set_text(&format!("Agents' sign-in: {site}. Agents will use the account you sign in to here. Close this tab when you are done."));
+                w.set_title(Some(&format!("Agents' sign-in: {site} - lite")));
+            }
+            None => {
+                l.set_text("");
+                w.set_title(Some("lite"));
+            }
+        }
+    });
+    l
 }
 
 /// prod6 (LITE_ADDR_GUARD): text an agent gave as an address that is not one lite may
@@ -415,6 +449,9 @@ pub fn connect(app: &Rc<App>, ui_reload: &gtk4::Button, new_tab: &gtk4::Button) 
     if crate::history::enabled() {
         suggest_setup(app);
         history_button(app);
+    }
+    if !crate::signed::agent_only() && crate::tabs::setting("LITE_PROFILE_BUTTON", true) {
+        profile_button(app);
     }
     click_selects_all(app);
     // Keys: Ctrl+T new tab, Ctrl+W close, Ctrl+L address, Ctrl+Tab next tab, Ctrl+M mute,
@@ -1045,6 +1082,180 @@ pub fn test_history_window(a: &App, action: Option<&str>) -> serde_json::Value {
         return serde_json::json!({"ok":true,"did":"closed"});
     }
     serde_json::json!({"ok":true,"open": w.is_visible(),"rows": list.observe_children().n_items()})
+}
+
+// ------------------------------------------------------------------ the profile button
+
+/// The profile button's menu (LITE_PROFILE_BUTTON): a person's window only.
+#[derive(Clone)]
+struct Profiles {
+    button: gtk4::MenuButton,
+    pop: gtk4::Popover,
+    list: gtk4::Box,
+    entry: gtk4::Entry,
+    say: gtk4::Label,
+}
+
+thread_local! {
+    static PROFILES: std::cell::RefCell<Option<Profiles>> = const { std::cell::RefCell::new(None) };
+}
+
+/// At the right of the toolbar: whose window this is, the sites agents are signed in to (each
+/// with Remove), and "Add a site...". What it does is in signed.rs, as for `litectl signin`.
+fn profile_button(app: &Rc<App>) {
+    let Some(bar) = app.addr.parent().and_then(|p| p.downcast::<gtk4::Box>().ok()) else { return };
+    let label = |text: &str, class: Option<&str>| {
+        let l = gtk4::Label::new(Some(text));
+        l.set_xalign(0.0);
+        l.set_wrap(true);
+        l.set_max_width_chars(38);
+        if let Some(c) = class { l.add_css_class(c) }
+        l
+    };
+    let col = gtk4::Box::new(gtk4::Orientation::Vertical, 8);
+    col.set_width_request(300);
+    for set in [gtk4::Widget::set_margin_top, gtk4::Widget::set_margin_bottom, gtk4::Widget::set_margin_start, gtk4::Widget::set_margin_end] {
+        set(col.upcast_ref(), 8);
+    }
+    let mine = gtk4::Box::new(gtk4::Orientation::Horizontal, 8);
+    mine.append(&gtk4::Image::from_icon_name("object-select-symbolic"));
+    mine.append(&label("Mine", None));
+    col.append(&mine);
+    col.append(&gtk4::Separator::new(gtk4::Orientation::Horizontal));
+    col.append(&label("Agents' sign-ins", Some("heading")));
+    let list = gtk4::Box::new(gtk4::Orientation::Vertical, 4);
+    col.append(&gtk4::ScrolledWindow::builder().child(&list).hscrollbar_policy(gtk4::PolicyType::Never).propagate_natural_height(true).max_content_height(300).build());
+    let add = gtk4::Button::with_label("Add a site...");
+    let row = gtk4::Box::new(gtk4::Orientation::Horizontal, 6);
+    let entry = gtk4::Entry::builder().hexpand(true).placeholder_text("example.org").build();
+    entry.update_property(&[gtk4::accessible::Property::Label("Site to sign agents in to")]);
+    let go = gtk4::Button::with_label("Sign in");
+    row.append(&entry);
+    row.append(&go);
+    row.set_visible(false);
+    col.append(&add);
+    col.append(&row);
+    let say = label("", None);
+    say.set_visible(false);
+    col.append(&say);
+    col.append(&gtk4::Separator::new(gtk4::Orientation::Horizontal));
+    col.append(&label("Agents never see passwords. Sign in with the site's own password, not with Google.", Some("dim-label")));
+    let pop = gtk4::Popover::new();
+    pop.add_css_class("profiles");
+    pop.set_child(Some(&col));
+    let button = gtk4::MenuButton::builder().icon_name("avatar-default-symbolic").tooltip_text("Profiles and agents' sign-ins").popover(&pop).build();
+    button.update_property(&[gtk4::accessible::Property::Label("Profiles and agents' sign-ins")]);
+    bar.append(&button);
+    PROFILES.with(|p| *p.borrow_mut() = Some(Profiles { button, pop: pop.clone(), list, entry: entry.clone(), say }));
+
+    let me = app.me.clone();
+    let (a2, r2) = (add.downgrade(), row.downgrade());
+    pop.connect_show(move |_| {
+        let (Some(a), Some(add), Some(row)) = (me.upgrade(), a2.upgrade(), r2.upgrade()) else { return };
+        add.set_visible(true);
+        row.set_visible(false);
+        profile_say("");
+        profile_list(&a);
+    });
+    let (e2, r2) = (entry.downgrade(), row.downgrade());
+    add.connect_clicked(move |b| {
+        let (Some(e), Some(row)) = (e2.upgrade(), r2.upgrade()) else { return };
+        e.set_text("");
+        row.set_visible(true);
+        e.grab_focus();
+        b.set_visible(false);
+        profile_say("");
+    });
+    let me = app.me.clone();
+    entry.connect_activate(move |_| { if let Some(a) = me.upgrade() { profile_add(&a) } });
+    let me = app.me.clone();
+    go.connect_clicked(move |_| { if let Some(a) = me.upgrade() { profile_add(&a) } });
+}
+
+fn profiles() -> Option<Profiles> {
+    PROFILES.with(|p| p.borrow().clone())
+}
+
+/// A sentence under the list; "" takes it away.
+fn profile_say(text: &str) {
+    let Some(p) = profiles() else { return };
+    let mut c = text.chars();
+    let text: String = c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default();
+    p.say.set_visible(!text.is_empty());
+    p.say.set_text(&if text.is_empty() || text.ends_with('.') { text } else { text + "." });
+}
+
+fn profile_add(a: &App) {
+    let Some(p) = profiles() else { return };
+    let v = a.signin_open(&p.entry.text());
+    match v["error"].as_str() {
+        Some(e) => profile_say(e),
+        None => p.pop.popdown(),
+    }
+}
+
+fn profile_list(a: &App) {
+    let Some(p) = profiles() else { return };
+    while let Some(w) = p.list.first_child() {
+        p.list.remove(&w);
+    }
+    let sites = crate::signed::signed_sites();
+    if sites.is_empty() {
+        let l = gtk4::Label::new(Some("None yet"));
+        l.set_xalign(0.0);
+        l.add_css_class("dim-label");
+        p.list.append(&l);
+    }
+    for site in sites {
+        let row = gtk4::Box::new(gtk4::Orientation::Horizontal, 8);
+        let l = gtk4::Label::new(Some(&site));
+        l.set_xalign(0.0);
+        l.set_hexpand(true);
+        l.set_ellipsize(gtk4::pango::EllipsizeMode::Middle);
+        l.set_tooltip_text(Some(&site));
+        let b = gtk4::Button::with_label("Remove");
+        b.update_property(&[gtk4::accessible::Property::Label(&format!("Remove {site}: sign agents out"))]);
+        let me = a.me.clone();
+        // Asked once more on the button itself, like "Clear all" in the history window.
+        b.connect_clicked(move |b| {
+            let Some(a) = me.upgrade() else { return };
+            if b.label().as_deref() == Some("Remove") {
+                b.set_label("Sign agents out?");
+                let bw = b.downgrade();
+                glib::timeout_add_local_once(std::time::Duration::from_secs(4), crate::control::g0("ui.rs profile", move || {
+                    if let Some(b) = bw.upgrade().filter(|b| b.is_sensitive()) {
+                        b.set_label("Remove");
+                    }
+                }));
+                return;
+            }
+            b.set_sensitive(false);
+            b.set_label("Removing...");
+            let me = a.me.clone();
+            a.signin_remove(&site, move |v| {
+                if let Some(a) = me.upgrade() {
+                    profile_list(&a);
+                    profile_say(v["error"].as_str().or(v["did"].as_str()).unwrap_or(""));
+                }
+            });
+        });
+        row.append(&l);
+        row.append(&b);
+        p.list.append(&row);
+    }
+}
+
+/// Tests only: the button, its menu and the strip, as they stand.
+pub fn test_profile(a: &App) -> serde_json::Value {
+    let title = a.win.title().map(|t| t.to_string());
+    let Some(p) = profiles() else { return serde_json::json!({"ok":true,"button":false,"title":title}) };
+    let mut rows = vec![];
+    let mut c = p.list.first_child();
+    while let Some(w) = c {
+        c = w.next_sibling();
+        if let Some(l) = w.first_child().and_then(|l| l.downcast::<gtk4::Label>().ok()) { rows.push(l.text().to_string()) }
+    }
+    serde_json::json!({"ok":true,"button":p.button.is_visible(),"open":p.pop.is_visible(),"rows":rows,"say":p.say.text().to_string(),"typing":p.entry.is_mapped(),"title":title})
 }
 
 /// Tests only: click the toolbar's Back or Forward button.
