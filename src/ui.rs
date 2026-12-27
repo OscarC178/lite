@@ -188,6 +188,34 @@ pub fn to_url(s: &str) -> String {
 }
 
 /// Widgets for one tab: stack page (overlay with crash box) and strip button.
+/// A few plain words over a tab's page, until the person closes them.
+pub fn say_on_page(page: &gtk4::Overlay, text: &str) {
+    let mut c = page.first_child();
+    while let Some(w) = c {
+        c = w.next_sibling();
+        if w.widget_name() == "lite-said" {
+            page.remove_overlay(&w);
+        }
+    }
+    let b = gtk4::Box::new(gtk4::Orientation::Vertical, 12);
+    b.set_widget_name("lite-said");
+    b.add_css_class("crash");
+    b.set_halign(gtk4::Align::Center);
+    b.set_valign(gtk4::Align::Center);
+    let l = gtk4::Label::new(Some(text));
+    l.set_wrap(true);
+    b.append(&l);
+    let ok = gtk4::Button::with_label("Close");
+    let (p, w) = (page.downgrade(), b.downgrade());
+    ok.connect_clicked(move |_| {
+        if let (Some(p), Some(w)) = (p.upgrade(), w.upgrade()) {
+            p.remove_overlay(&w);
+        }
+    });
+    b.append(&ok);
+    page.add_overlay(&b);
+}
+
 pub fn tab_widgets(app: &App, id: u32) -> (gtk4::Overlay, gtk4::Box, gtk4::Box, gtk4::Label, gtk4::Box) {
     let page = gtk4::Overlay::new();
     let crash_box = gtk4::Box::new(gtk4::Orientation::Vertical, 12);
@@ -388,7 +416,9 @@ pub fn connect(app: &Rc<App>, ui_reload: &gtk4::Button, new_tab: &gtk4::Button) 
         suggest_setup(app);
         history_button(app);
     }
-    // Keys: Ctrl+T new tab, Ctrl+W close, Ctrl+L address, Ctrl+M mute, F5 reload, Alt+Left/Right.
+    click_selects_all(app);
+    // Keys: Ctrl+T new tab, Ctrl+W close, Ctrl+L address, Ctrl+Tab next tab, Ctrl+M mute,
+    // Ctrl+R and F5 reload, Alt+Left/Right. Taken before the page or the address bar sees them.
     let keys = gtk4::EventControllerKey::new();
     keys.set_propagation_phase(gtk4::PropagationPhase::Capture);
     let me = Rc::downgrade(app);
@@ -397,10 +427,20 @@ pub fn connect(app: &Rc<App>, ui_reload: &gtk4::Button, new_tab: &gtk4::Button) 
         // Mac: Command does what Ctrl does.
         let ctrl = mods.contains(gdk::ModifierType::CONTROL_MASK) || (cfg!(target_os = "macos") && mods.contains(gdk::ModifierType::META_MASK));
         let alt = mods.contains(gdk::ModifierType::ALT_MASK);
+        let shift = mods.contains(gdk::ModifierType::SHIFT_MASK);
+        // With Caps Lock on the key comes as a capital letter, and is meant all the same.
+        let key = if shift { key } else { key.to_lower() };
         match key {
-            gdk::Key::t if ctrl => {
-                a.open(&crate::home::new_tab_url());
-                a.addr.grab_focus();
+            gdk::Key::t if ctrl => new_tab_key(&a),
+            gdk::Key::Tab | gdk::Key::ISO_Left_Tab | gdk::Key::KP_Tab if ctrl => {
+                let next = {
+                    let tabs = a.tabs.borrow();
+                    let n = tabs.len();
+                    tabs.iter().position(|t| Some(t.id) == a.current.get()).filter(|_| n > 1).map(|i| tabs[(i + if shift { n - 1 } else { 1 }) % n].id)
+                };
+                if let Some(id) = next {
+                    a.show(id, None);
+                }
             }
             gdk::Key::w if ctrl => {
                 if let Some(id) = a.current.get() {
@@ -408,16 +448,8 @@ pub fn connect(app: &Rc<App>, ui_reload: &gtk4::Button, new_tab: &gtk4::Button) 
                 }
             }
             // prod9 (H2): Ctrl+L and Alt+D focus the bar with the whole address selected.
-            gdk::Key::l if ctrl => {
-                a.addr.grab_focus();
-                {
-                    a.addr.select_region(0, -1);
-                }
-            }
-            gdk::Key::d if alt => {
-                a.addr.grab_focus();
-                a.addr.select_region(0, -1);
-            }
+            gdk::Key::l if ctrl => select_bar(&a),
+            gdk::Key::d if alt => select_bar(&a),
             // Round 9 (LITE_MUTE): Ctrl+M mutes or unmutes the shown tab.
             gdk::Key::m if ctrl => {
                 if let (Some(id), Some(v)) = (a.current.get(), a.current_view()) {
@@ -425,7 +457,7 @@ pub fn connect(app: &Rc<App>, ui_reload: &gtk4::Button, new_tab: &gtk4::Button) 
                     a.refresh_label(id);
                 }
             }
-            gdk::Key::F5 => {
+            gdk::Key::F5 | gdk::Key::r if key == gdk::Key::F5 || ctrl => {
                 if let Some(id) = a.current.get() {
                     a.reload(id)
                 }
@@ -456,6 +488,51 @@ pub fn connect(app: &Rc<App>, ui_reload: &gtk4::Button, new_tab: &gtk4::Button) 
     });
 }
 
+fn new_tab_key(a: &App) {
+    a.open(&crate::home::new_tab_url());
+    a.addr.grab_focus();
+}
+
+fn select_bar(a: &App) {
+    a.addr.grab_focus();
+    a.addr.select_region(0, -1);
+}
+
+thread_local! {
+    /// A new address has come into the bar since the last click there. The bar may have kept the
+    /// focus (after Enter, or a change of tab): the next click is a first click all the same.
+    static NEW_ADDR: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Is a person's typing in the bar, not yet sent off?
+fn bar_typed() -> bool {
+    SUGGEST.with(|s| s.borrow().as_ref().map(|s| s.typed).unwrap_or(false))
+}
+
+/// Show tab `id`'s address `text` in the bar. What a person is typing there is not written
+/// over by a page that is still loading, and an address selected whole stays selected.
+pub fn show_in_bar(a: &App, id: u32, text: &str) {
+    thread_local! { static LAST: std::cell::Cell<u32> = const { std::cell::Cell::new(0) }; }
+    let other_tab = LAST.with(|l| l.replace(id)) != id;
+    if other_tab {
+        hide_suggestions();
+        NEW_ADDR.with(|n| n.set(true));
+    }
+    let focused = bar_focused(a);
+    if focused && bar_typed() {
+        return;
+    }
+    if a.addr.text() == text {
+        return;
+    }
+    let all = focused && a.addr.selection_bounds() == Some((0, a.addr.text().chars().count() as i32));
+    a.addr.set_text(text);
+    NEW_ADDR.with(|n| n.set(true));
+    if all {
+        a.addr.select_region(0, -1);
+    }
+}
+
 // ---------------------------------------------------------------- prod1: history
 
 /// The words of a search, if `typed` is a search rather than an address (the same rule
@@ -478,6 +555,7 @@ fn submit(a: &App, typed: &str) {
         crate::history::search(&w);
     }
     hide_suggestions();
+    NEW_ADDR.with(|n| n.set(true));
     let u = to_url(typed);
     // prod6: an agent session's tab loaded from the address bar: its session is told.
     if let Some(id) = a.current.get() {
@@ -579,42 +657,44 @@ fn suggest_setup(app: &Rc<App>) {
         }));
     });
     app.addr.add_controller(focus);
-    click_selects_all(app);
 }
 
-/// prod9 (owner H2, LITE_ADDR_CLICK_ALL; `off` = as before): one click on the address bar
-/// when it is not focused focuses it AND selects the whole address, so typing replaces it.
-/// Before it took two clicks: GTK selects all on focus, then the button release of the
-/// same click places the caret and drops the selection. Here, in the capture phase, the
-/// press notes whether the bar was focused; the release of a press that found it
-/// unfocused selects everything (just after GTK's own handling). A click while it is
-/// focused places the caret as normal; a double click still selects a word.
+/// prod9 (owner H2): one click on the address bar when it is not focused focuses it and
+/// selects the whole address, so typing replaces it. GTK selects all on focus, then the
+/// same click places the caret and drops the selection. A click while it is focused places
+/// the caret as normal; a double click selects a word; a drag selects what it covers.
+/// The raw button events are watched: a click gesture here was cancelled by the entry's own
+/// (which claims the click), so its `released` never came with a real mouse.
 fn click_selects_all(app: &Rc<App>) {
-    
-    let click = gtk4::GestureClick::new();
-    click.set_propagation_phase(gtk4::PropagationPhase::Capture);
-    click.set_button(gdk::BUTTON_PRIMARY);
-    let was = Rc::new(std::cell::Cell::new(true));
+    let ev = gtk4::EventControllerLegacy::new();
+    ev.set_propagation_phase(gtk4::PropagationPhase::Capture);
     let me = app.me.clone();
-    let w = was.clone();
-    click.connect_pressed(move |_, n, _, _| {
-        if let Some(a) = me.upgrade() {
-            w.set(bar_focused(&a) || n > 1);
+    // Where the first press was: the bar had no focus, or shows a new address.
+    let from = std::cell::Cell::new(None::<(f64, f64)>);
+    ev.connect_event(move |_, e| {
+        let kind = e.event_type();
+        if !matches!(kind, gdk::EventType::ButtonPress | gdk::EventType::ButtonRelease) {
+            return glib::Propagation::Proceed;
         }
-    });
-    let me = app.me.clone();
-    click.connect_released(move |_, n, _, _| {
-        if was.get() || n > 1 {
-            return;
-        }
-        let me = me.clone();
-        glib::idle_add_local_once(crate::control::g0("ui.rs click_selects_all", move || {
-            if let Some(a) = me.upgrade() {
-                a.addr.select_region(0, -1);
+        let Some(a) = me.upgrade() else { return glib::Propagation::Proceed };
+        let left = e.downcast_ref::<gdk::ButtonEvent>().map(|b| b.button() == gdk::BUTTON_PRIMARY).unwrap_or(false);
+        if kind == gdk::EventType::ButtonPress {
+            let new = NEW_ADDR.with(|n| n.replace(false)) && !bar_typed();
+            from.set(e.position().filter(|_| left && (new || !bar_focused(&a))));
+        } else if let (Some((x, y)), Some((x2, y2))) = (from.take(), e.position()) {
+            if (x - x2).abs() < 6.0 && (y - y2).abs() < 6.0 {
+                // After GTK's own handling of this release.
+                let me = me.clone();
+                glib::idle_add_local_once(crate::control::g0("ui.rs click_selects_all", move || {
+                    if let Some(a) = me.upgrade().filter(|a| bar_focused(a)) {
+                        a.addr.select_region(0, -1);
+                    }
+                }));
             }
-        }));
+        }
+        glib::Propagation::Proceed
     });
-    app.addr.add_controller(click);
+    app.addr.add_controller(ev);
 }
 
 /// prod9 (owner H1, LITE_ADDR_EMPTY; `off` = as before): the text the address bar shows
@@ -714,8 +794,9 @@ fn suggest_key(a: &App, key: gdk::Key, mods: gdk::ModifierType) -> bool {
             true
         }
         _ => {
-            // Plain typing (not shortcuts) means the text is the person's.
-            if !mods.intersects(gdk::ModifierType::CONTROL_MASK | gdk::ModifierType::ALT_MASK) {
+            // Plain typing (not shortcuts, nor Alt or Ctrl going down) means the text is the person's.
+            let types = key.to_unicode().is_some();
+            if types && !mods.intersects(gdk::ModifierType::CONTROL_MASK | gdk::ModifierType::ALT_MASK) {
                 SUGGEST.with(|s| {
                     if let Some(s) = s.borrow_mut().as_mut() {
                         s.typed = true;
@@ -819,6 +900,21 @@ pub fn history_window(a: &App) {
             refresh_history_window(&a);
         }
     });
+    // Ctrl+T and Ctrl+L work from here too: they go to the main window.
+    let keys = gtk4::EventControllerKey::new();
+    keys.set_propagation_phase(gtk4::PropagationPhase::Capture);
+    let me = a.me.clone();
+    keys.connect_key_pressed(move |_, key, _, mods| {
+        let Some(a) = me.upgrade().filter(|_| mods.contains(gdk::ModifierType::CONTROL_MASK) && !mods.contains(gdk::ModifierType::SHIFT_MASK)) else { return glib::Propagation::Proceed };
+        match key.to_lower() {
+            gdk::Key::t => new_tab_key(&a),
+            gdk::Key::l => select_bar(&a),
+            _ => return glib::Propagation::Proceed,
+        }
+        a.win.present();
+        glib::Propagation::Stop
+    });
+    w.add_controller(keys);
     w.connect_close_request(|_| {
         HISTORY_WIN.with(|h| *h.borrow_mut() = None);
         glib::Propagation::Proceed

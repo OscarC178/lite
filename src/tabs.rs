@@ -50,6 +50,20 @@ const FRAME_WATCH_JS: &str = r#"(() => { if (window.__liteFrameWatch) return; wi
   document.addEventListener('input', on, true);
   document.addEventListener('beforeinput', on, true);
 })();"#;
+/// A pressed link or a sent form that opens a window which may know its opener: a window with a
+/// name, or `rel=opener`. (`target=_blank` alone means no opener: the HTML standard.) WebKit's
+/// question about the new window does not say which kind it is.
+#[cfg(target_os = "linux")]
+const OPENER_JS: &str = r#"(() => { const say = (el, over) => {
+    const base = document.querySelector('base[target]');
+    const t = (over || el.getAttribute('target') || (base && base.getAttribute('target')) || '').toLowerCase();
+    const r = (el.getAttribute('rel') || '').toLowerCase().split(/\s+/);
+    if (!t || t === '_self' || t === '_top' || t === '_parent' || r.includes('noopener') || r.includes('noreferrer')) return;
+    if (t === '_blank' && !r.includes('opener')) return;
+    try { webkit.messageHandlers.lite.postMessage(JSON.stringify({ t: 'opener' })); } catch (_) {} };
+  addEventListener('click', (e) => { const a = e.composedPath().find((n) => n.localName === 'a' || n.localName === 'area'); if (a) say(a); }, true);
+  addEventListener('submit', (e) => { if (e.target && e.target.getAttribute) say(e.target, e.submitter && e.submitter.getAttribute('formtarget')); }, true);
+})();"#;
 /// Page-world console recorder, injected only with --debug (see spawn_view).
 const CONSOLE_SHIM: &str = r#"(() => { const h = window.webkit && webkit.messageHandlers && webkit.messageHandlers.liteconsole;
   if (!h) return;
@@ -358,6 +372,12 @@ fn sends(d: &webkit6::NavigationPolicyDecision) -> bool {
         || n.request().and_then(|r| r.http_method()).map(|m| !m.eq_ignore_ascii_case("GET") && !m.eq_ignore_ascii_case("HEAD")).unwrap_or(false)
 }
 
+/// Are a person's pop-ups real ones, tied to the page that opened them? (LITE_POPUP_OPENER.
+/// Not on the Mac yet: there every new window is a plain tab.)
+fn popup_opener() -> bool {
+    cfg!(target_os = "linux") && setting("LITE_POPUP_OPENER", true)
+}
+
 /// May a page at `opener` open `target` in a new tab? Web pages may open only http,
 /// https and about:blank; a file: page may also open file:. Everything else (data:,
 /// javascript:, blob:, other file: tricks) is refused. Scheme case does not matter.
@@ -493,6 +513,13 @@ pub struct Tab {
     pub session_keep: bool,
     /// The tab whose page opened this one (a pop-up or a link to a new tab).
     pub opener: Option<u32>,
+    /// A real pop-up (LITE_POPUP_OPENER): its page and its opener's know each other.
+    pub popup: bool,
+    /// The tabs tied together by real pop-ups (the first opener's number). They share one web
+    /// process, so none of them sleeps, freezes or has its process ended while another lives.
+    pub group: Option<u32>,
+    /// The page just asked, by a link or form, for a window that knows its opener.
+    pub opener_asked: Option<Instant>,
     /// prod6: who besides its owner navigated this tab since the owner's last command
     /// ("a person", "session X"); said once in the owner's next reply.
     pub foreign_nav: Option<String>,
@@ -1076,6 +1103,9 @@ impl App {
             way: crate::lean::Way { asked: self.next_pictures.take(), ..Default::default() },
             session_keep: false,
             opener: None,
+            popup: false,
+            group: None,
+            opener_asked: None,
             foreign_nav: None,
             owner_used: Instant::now(),
             wake_due: None,
@@ -1419,6 +1449,34 @@ impl App {
 
     /// Stop a removed tab's process and remove its cgroup.
     fn kill_tab(&self, t: Tab) {
+        // Its process is also that of a pop-up or an opener still open: only this page goes
+        // (WebKit closes it with its view). The process stays, outside the tab's group.
+        if self.tied(&t) {
+            self.note(format!("tab {}: closed; its web process stays for the tabs tied to it by a pop-up", t.id));
+            if let Some(cg) = &self.cg {
+                let d = cg.tab_dir(t.id);
+                if d.exists() {
+                    let me_pid = std::process::id() as i32;
+                    for p in cg.procs(&d).into_iter().filter(|p| *p != me_pid) {
+                        let _ = cg.move_pid(p, &cg.main());
+                    }
+                    let _ = cg.remove(&d);
+                }
+            }
+            let v = t.view.clone();
+            t.page.set_child(None::<&gtk4::Widget>);
+            drop(t);
+            // The page must go now: its process lives on, and would keep it (about 35 MB each).
+            // Dropping the view is not enough: WebKit's `create` signal keeps a reference to the
+            // view it was given, so it is told to let go of its page.
+            if let Some(v) = v.filter(|v| v.parent().is_none()) {
+                // SAFETY: GObject's own call, on the main thread, outside any call by WebKit; the
+                // tab is gone, and what may still hold the view only gets errors from it.
+                unsafe { v.run_dispose() };
+            }
+            self.sweep_soon(3000, 0);
+            return;
+        }
         if let Some(v) = &t.view {
             #[cfg(target_os = "macos")]
             self.check_ended(t.id, v.page_pid());
@@ -1880,6 +1938,9 @@ impl App {
 
     /// prod4 (fault 2): may tab `id`'s page be restarted without losing anything?
     fn may_restart(&self, id: u32) -> bool {
+        if self.tied_id(id) {
+            return false;
+        }
         let rule = self.set.mark_rule;
         self.with(id, |t| {
             t.state == State::Awake && t.connected && !t.playing && !t.post
@@ -2068,6 +2129,12 @@ impl App {
 
     /// Make a web view for tab `id`, wire its signals, and queue its placement.
     fn spawn_view(&self, id: u32, load: Load) {
+        self.spawn_view_in(id, load, None);
+    }
+
+    /// `related`: the view whose page opened this one. The new view then lives in that view's
+    /// web process and store, and WebKit itself loads the address.
+    fn spawn_view_in(&self, id: u32, load: Load, related: Option<&WebView>) {
         let ucm = UserContentManager::new();
         ucm.register_script_message_handler("lite", Some(WORLD));
         // r9t frames: sub-frames link to lite through this handler (src/frames.rs).
@@ -2084,6 +2151,10 @@ impl App {
                 &[],
                 &[],
             ));
+        }
+        #[cfg(target_os = "linux")]
+        if popup_opener() && !self.with(id, |t| t.owner.is_some()).unwrap_or(true) {
+            ucm.add_script(&UserScript::for_world(OPENER_JS, UserContentInjectedFrames::AllFrames, UserScriptInjectionTime::Start, WORLD, &[], &[]));
         }
         // 9: the home page's figures, on the home page only.
         if let Some(home) = crate::home::url().filter(|_| crate::home::enabled()) {
@@ -2141,6 +2212,10 @@ impl App {
             let s = v.to_str().to_string();
             let Some(a) = me.upgrade() else { return };
             let m: serde_json::Value = serde_json::from_str(&s).unwrap_or_default();
+            if m["t"] == "opener" {
+                a.with(id, |t| t.opener_asked = Some(Instant::now()));
+                return;
+            }
             // prod3 (fault D2): lite's own fill is the agent's edit, kept apart from the
             // owner's typing (see Tab::agent_edit).
             if m["t"] == "edited" && m["agent"] == true {
@@ -2211,12 +2286,20 @@ impl App {
         #[cfg(target_os = "macos")]
         let v = WebView::make(&ses, &ucm, &self.tab_settings());
         #[cfg(target_os = "linux")]
-        let v: WebView = glib::Object::builder()
-            .property("web-context", &self.ctx)
-            .property("network-session", &ses)
-            .property("user-content-manager", &ucm)
-            .property("settings", &self.tab_settings())
-            .build();
+        let v: WebView = match related {
+            // Context and store come from the opener's view.
+            Some(r) => glib::Object::builder()
+                .property("related-view", r)
+                .property("user-content-manager", &ucm)
+                .property("settings", &self.tab_settings())
+                .build(),
+            None => glib::Object::builder()
+                .property("web-context", &self.ctx)
+                .property("network-session", &ses)
+                .property("user-content-manager", &ucm)
+                .property("settings", &self.tab_settings())
+                .build(),
+        };
         v.set_vexpand(true);
         v.set_hexpand(true);
         self.wire(id, &v);
@@ -2246,6 +2329,16 @@ impl App {
         // Round 3: the site's mode is in place before the first request.
         let target = self.pending_uri(id);
         self.apply_mode(id, &target);
+        if related.is_some() {
+            // Its process is the opener's, which is running; WebKit loads the page.
+            self.with(id, |t| {
+                t.pending = None;
+                t.connected = true;
+                t.connected_at = Some(Instant::now());
+            });
+            self.refresh_label(id);
+            return;
+        }
         self.queue.borrow_mut().push_back(id);
         self.next_placement();
         self.refresh_label(id);
@@ -2535,7 +2628,7 @@ impl App {
             if let Some(a) = me.upgrade() {
                 // prod9 (H1): lite's own new-tab page and about:blank show an empty bar.
                 if a.current.get() == Some(id) {
-                    a.addr.set_text(&crate::ui::shown_addr(&v.uri().map(|s| s.to_string()).unwrap_or_default()));
+                    crate::ui::show_in_bar(&a, id, &crate::ui::shown_addr(&v.uri().map(|s| s.to_string()).unwrap_or_default()));
                 }
             }
         }) });
@@ -2606,17 +2699,24 @@ impl App {
             let s = v.session_state();
             a.with(id, |t| {
                 t.session = s;
+                // Loaded again it gets a process of its own, and no opener.
+                t.group = None;
                 t.state = State::Crashed;
                 t.counts[2] += 1;
                 t.crash_box.set_visible(true);
             });
             a.refresh_label(id);
         }) });
-        // Links that open a new window open as a new tab instead (no opener link).
+        // A page's new window is a new tab: for a person a real pop-up (its page knows its
+        // opener), for an agent's session a plain tab (no opener link).
         let me = self.me.clone();
         v.connect_create(move |v, nav| {
             let nav = nav.clone();
             let u = nav.request().and_then(|r| r.uri()).map(|s| s.to_string());
+            #[cfg(target_os = "linux")]
+            if let Some(a) = me.upgrade().filter(|a| a.real_popups(id)) {
+                return crate::control::catch("real_popup", || a.real_popup(id, v, u.as_deref().unwrap_or(""))).ok().flatten();
+            }
             if let (Some(a), Some(u)) = (me.upgrade(), u) {
                 let opener = v.uri().map(|s| s.to_string()).unwrap_or_default();
                 a.popup(id, &opener, u);
@@ -2653,6 +2753,16 @@ impl App {
                 if let Some(nd) = d.downcast_ref::<webkit6::NavigationPolicyDecision>() {
                     let u = nd.navigation_action().and_then(|n| n.request()).and_then(|r| r.uri()).map(|s| s.to_string());
                     if let (Some(a), Some(u)) = (me.upgrade(), u) {
+                        // A person's link or form that wants its opener known: `create` is
+                        // asked next. Not a middle or Ctrl click: those want a plain tab.
+                        #[cfg(target_os = "linux")]
+                        {
+                            let asked = a.with(id, |t| t.opener_asked.take()).flatten().map(|i| i.elapsed() < Duration::from_secs(1)).unwrap_or(false);
+                            let plain = nd.navigation_action().map(|n| n.mouse_button() == 2 || n.modifiers() & gtk4::gdk::ModifierType::CONTROL_MASK.bits() != 0).unwrap_or(false);
+                            if asked && !plain && a.real_popups(id) {
+                                return false;
+                            }
+                        }
                         d.ignore();
                         // Block list: a form for a new tab (its fields may be in the address).
                         if a.listed_stop(id, &u, sends(nd), true) {
@@ -2688,6 +2798,11 @@ impl App {
                     // redirect, before the request goes out.
                     if let (Some(u), Some(nd)) = (to.as_ref(), d.downcast_ref::<webkit6::NavigationPolicyDecision>()) {
                         let link = nd.navigation_action().map(|n| n.navigation_type() == webkit6::NavigationType::LinkClicked).unwrap_or(false);
+                        #[cfg(target_os = "linux")]
+                        if a.popup_listed(id, u, nd.navigation_action().map(|mut n| n.is_user_gesture() || n.is_redirect()).unwrap_or(false)) {
+                            d.ignore();
+                            return true;
+                        }
                         if a.listed_stop(id, u, sends(nd), link) {
                             d.ignore();
                             return true;
@@ -2932,6 +3047,9 @@ impl App {
     /// Start freezing tab `id`. The wait for "frozen 1" and the reclaim run on a worker
     /// thread; the answer comes back as Msg::Frozen.
     fn freeze(&self, id: u32) {
+        if self.tied_id(id) {
+            return;
+        }
         if self.with(id, |t| t.no_freeze).unwrap_or(true) {
             return self.sleep(id);
         }
@@ -3199,6 +3317,9 @@ impl App {
     }
 
     fn freeze_now(&self, id: u32) {
+        if self.tied_id(id) {
+            return; // a pop-up opened while the other tabs were being asked
+        }
         let Some(cg) = self.cg.clone() else { return };
         let dir = cg.tab_dir(id);
         if cg.procs(&dir).contains(&(std::process::id() as i32)) {
@@ -3293,6 +3414,10 @@ impl App {
 
     /// Save the session state and kill the tab's web process.
     pub fn sleep(&self, id: u32) {
+        // A pop-up and its opener share a process and wait on each other: both stay awake.
+        if self.tied_id(id) {
+            return;
+        }
         let Some((v, state, connected)) = self.with(id, |t| (t.view.clone(), t.state, t.connected)) else { return };
         // 1: a process that is still starting is never killed; the next pass tries again.
         if self.set.safe_close && v.is_some() && !connected {
@@ -3689,6 +3814,7 @@ impl App {
         self.load_hooks.borrow_mut().retain(|(t, _)| *t != id); // loop 3: a closed tab's hooks
         self.with(id, |t| t.killing = true);
         let t = self.tabs.borrow_mut().remove(pos);
+        let back = t.opener.filter(|_| t.popup);
         self.stack.remove(&t.page);
         self.strip.remove(&t.button);
         let gate_why = if t.view.is_some() { self.end_blocked_tab(&t) } else { None };
@@ -3721,7 +3847,7 @@ impl App {
             self.current.set(None);
             let next = {
                 let tabs = self.tabs.borrow();
-                tabs.get(pos.min(tabs.len().saturating_sub(1))).map(|t| t.id)
+                back.filter(|b| tabs.iter().any(|t| t.id == *b)).or_else(|| tabs.get(pos.min(tabs.len().saturating_sub(1))).map(|t| t.id))
             };
             if let Some(n) = next {
                 self.show(n, None);
@@ -3803,6 +3929,9 @@ impl App {
             self.push_console(from, format!("(lite refused to open {short} in a new tab)"));
             return;
         }
+        if self.popup_refused(from, &url) {
+            return;
+        }
         // Agent at work in that tab: open behind, so the agent's next read stays put.
         let behind = self.set.popup_guard && self.with(from, |t| t.agent).unwrap_or(false);
         // prod8 (tester 5 item 5, LITE_POPUP_OWNER): a popup belongs to the session of
@@ -3825,6 +3954,108 @@ impl App {
             a.with(id, |t| { t.plain_open = false; t.opener = Some(from); });
             a.opened.borrow_mut().push((from, id));
         }));
+    }
+
+    /// Do pages in tab `id` get real pop-ups? A person's tabs do, the sign-in window too. An
+    /// agent session's do not: a new tab must be able to go to the other store, or sleep, alone.
+    fn real_popups(&self, id: u32) -> bool {
+        popup_opener() && !crate::signed::agent_only() && self.with(id, |t| t.owner.is_none()).unwrap_or(false)
+    }
+
+    /// Does tab `t` share its web process with another living tab, as pop-up or opener?
+    fn tied(&self, t: &Tab) -> bool {
+        let other = |o: &Tab| o.id != t.id && o.group == t.group && o.view.is_some() && matches!(o.state, State::Awake | State::Frozen);
+        t.group.is_some() && (self.tabs.borrow().iter().any(other) || self.closing.borrow().iter().any(other))
+    }
+
+    fn tied_id(&self, id: u32) -> bool {
+        self.tabs.borrow().iter().find(|t| t.id == id).map(|t| self.tied(t)).unwrap_or(false)
+    }
+
+    /// LITE_POPUP_OPENER: the page in tab `from` opens a window (`window.open()`, or a link or
+    /// form that wants its opener known). The view made here, inside WebKit's own question, is
+    /// tied to the opener's, so `window.opener`, `postMessage` and `window.close()` work.
+    #[cfg(target_os = "linux")]
+    fn real_popup(&self, from: u32, opener: &WebView, url: &str) -> Option<gtk4::Widget> {
+        let at = opener.uri().map(|s| s.to_string()).unwrap_or_default();
+        if self.set.popup_guard && !popup_allowed(&at, url) {
+            self.popup(from, &at, url.to_string()); // refuses it, and says so
+            return None;
+        }
+        if self.popup_refused(from, url) {
+            return None;
+        }
+        let (signin, group) = self.with(from, |t| (t.signin, *t.group.get_or_insert(from)))?;
+        self.next_signin.set(signin);
+        let first = if url.trim().is_empty() { "about:blank" } else { url };
+        let id = self.tab_record(first);
+        self.with(id, |t| {
+            t.popup = true;
+            t.group = Some(group);
+            t.opener = Some(from);
+            t.plain_open = false;
+            t.hidden_since = Some(Instant::now());
+        });
+        self.spawn_view_in(id, Load::Uri(first.to_string()), Some(opener));
+        let v = self.view_of(id)?;
+        let me = self.me.clone();
+        v.connect_close(move |_| {
+            // Not inside WebKit's own call: the view goes with the tab.
+            let me = me.clone();
+            glib::idle_add_local_once(crate::control::g0("tabs.rs popup close", move || {
+                if let Some(a) = me.upgrade() {
+                    a.note(format!("tab {id}: the pop-up closed itself"));
+                    a.close(id);
+                }
+            }));
+        });
+        self.note(format!("tab {id}: pop-up of tab {from}, tied to it"));
+        self.opened.borrow_mut().push((from, id));
+        let me = self.me.clone();
+        glib::idle_add_local_once(crate::control::g0("tabs.rs popup show", move || {
+            if let Some(a) = me.upgrade().filter(|a| a.with(id, |_| ()).is_some()) {
+                a.show(id, None);
+            }
+        }));
+        Some(v.upcast())
+    }
+
+    /// The block list holds for pop-ups of the sign-in window: refused, and said in its tab.
+    fn popup_refused(&self, from: u32, url: &str) -> bool {
+        if !popup_opener() || !self.with(from, |t| t.signin).unwrap_or(false) {
+            return false;
+        }
+        let Some(e) = crate::signed::blocked(url) else { return false };
+        self.note(format!("tab {from}: refused a pop-up to {e}, which is on the block list"));
+        if let Some(page) = self.with(from, |t| t.page.clone()) {
+            crate::ui::say_on_page(&page, &format!("The pop-up was not opened: {e} is on the block list.\nSign in with your password for this site, not with {e}."));
+        }
+        true
+    }
+
+    /// The same for a page or frame in such a pop-up that goes to a listed address later (it
+    /// was opened blank, or is sent on). True: stop it; nothing has been sent. A pop-up with no
+    /// page yet closes, and its opener's tab says why; else the pop-up says it, if a person's
+    /// press or a redirect led there (a frame the page loads by itself is only noted).
+    #[cfg(target_os = "linux")]
+    fn popup_listed(&self, id: u32, uri: &str, say: bool) -> bool {
+        let Some((from, page)) = self.with(id, |t| t.opener.filter(|_| t.popup && t.signin).map(|o| (o, t.committed_uri.starts_with("http")))).flatten() else { return false };
+        let Some(e) = crate::signed::blocked(uri).filter(|_| popup_opener()) else { return false };
+        let empty = !page && self.with(from, |_| ()).is_some();
+        if empty || say {
+            self.popup_refused(if empty { from } else { id }, uri);
+        } else {
+            self.note(format!("tab {id}: a frame from {e}, which is on the block list, was left out"));
+        }
+        if empty {
+            let me = self.me.clone();
+            glib::idle_add_local_once(crate::control::g0("tabs.rs popup listed", move || {
+                if let Some(a) = me.upgrade() {
+                    a.close(id);
+                }
+            }));
+        }
+        true
     }
 
     // ------------------------------------------------------------------ form answers (2)
@@ -4271,7 +4502,7 @@ impl App {
             .borrow()
             .iter()
             .filter(|t| Some(t.id) != cur)
-            .filter(|t| matches!(t.state, State::Awake | State::Frozen))
+            .filter(|t| matches!(t.state, State::Awake | State::Frozen) && !self.tied(t))
             .filter(|t| !(t.playing || t.agent || in_use(t) || (t.edited && t.marks_count(self.set.mark_rule))))
             .filter(|t| t.hidden_since.map(|h| now - h >= self.grace).unwrap_or(true))
             // 1: never freeze or kill a process WebKit has not connected to yet.
@@ -4341,7 +4572,7 @@ impl App {
             .tabs
             .borrow()
             .iter()
-            .filter(|t| Some(t.id) != cur && matches!(t.state, State::Awake | State::Frozen) && t.view.is_some())
+            .filter(|t| Some(t.id) != cur && matches!(t.state, State::Awake | State::Frozen) && t.view.is_some() && !self.tied(t))
             .filter(|t| !self.set.safe_close || t.connected)
             .filter(|t| t.hidden_since.map(|h| now - h >= self.grace).unwrap_or(true))
             .map(|t| {
@@ -4397,7 +4628,7 @@ impl App {
                     // 2 s pass, after the grace, so a burst outran the rule).
                     if prod4("LITE_WAKE_THROTTLE") {
                         let woken: Vec<u32> = self.tabs.borrow().iter()
-                            .filter(|t| Some(t.id) != cur && t.switch_woken && !t.agent && t.state == State::Awake && t.view.is_some())
+                            .filter(|t| Some(t.id) != cur && t.switch_woken && !t.agent && t.state == State::Awake && t.view.is_some() && !self.tied(t))
                             .filter(|t| !t.playing && !(t.edited && t.marks_count(rule)) && !t.agent_edit && !(t.post && t.marks_count(rule)))
                             .map(|t| t.id).collect();
                         let mut n = 0;
@@ -4725,9 +4956,7 @@ impl App {
         let Some(id) = self.current.get() else { return };
         let uri = self.with(id, |t| t.uri.clone()).unwrap_or_default();
         let v = self.view_of(id);
-        if !self.addr.has_focus() {
-            self.addr.set_text(&crate::ui::shown_addr(&v.as_ref().and_then(|v| v.uri()).map(|s| s.to_string()).unwrap_or(uri)));
-        }
+        crate::ui::show_in_bar(self, id, &crate::ui::shown_addr(&v.as_ref().and_then(|v| v.uri()).map(|s| s.to_string()).unwrap_or(uri)));
         // prod9 (H5): the loading line follows the shown tab.
         if crate::ui::polish_on() {
             let p = v.as_ref().filter(|v| v.is_loading()).map(|v| v.estimated_load_progress().clamp(0.05, 0.99)).unwrap_or(0.0);

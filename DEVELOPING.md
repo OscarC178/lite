@@ -36,6 +36,7 @@ check `/proc/PID/environ` of a page process (`WebKitWebProcess`) to confirm one 
 | `LITE_SAFE_CLOSE` | on: close/sleep wait for a starting web process to connect | `off` |
 | `LITE_POST_GUARD` | on: form answers are not sent again | `off` |
 | `LITE_POPUP_GUARD` | on: pop-up address check, agent pop-ups open behind | `off` |
+| `LITE_POPUP_OPENER` | on (Linux): a page's new window in a person's tab is a real pop-up, a new tab in front whose page has `window.opener`, `postMessage` and `window.close()` (pop-up sign-in needs them). It shares its opener's web process, so neither sleeps nor freezes while both are open; if the opener is closed first, the pop-up lives on. `target=_blank` without `rel=opener`, middle and Ctrl clicks, and tabs of a `LITE_SESSION` get a plain tab. In the sign-in window a pop-up to a block-listed address is refused | `off`: every new window is a plain tab with no opener |
 | `LITE_FRAME_WATCH` | on: trusted typing in all frames keeps the tab | `off` |
 | `LITE_MEM` | full: Pss + compressed swap + shared memory charged to lite that no process maps | `pss`: leaves the last part out |
 | `LITE_FREEZE_MB` | 650 (450 with `LITE_MEM=pss`): above this total, hidden tabs freeze | a number |
@@ -215,9 +216,14 @@ Tests and results: runs/r9u/prod9/out (test_prod9_*.py, mem10.py, results/, diar
   it. (A diagnosis guard; the two UI deaths seen in prod9's first runs were not this.)
 - Address bar (owner H1, ui.rs `shown_addr`, LITE_ADDR_EMPTY): lite's home page and
   about:blank show an empty bar with the placeholder "Search or enter address".
-- One click selects the address (owner H2, ui.rs `click_selects_all`, LITE_ADDR_CLICK_ALL):
-  a click on the bar when it is not focused selects the whole address; a click while it
-  is focused places the caret; double click selects a word. Ctrl+L and Alt+D select all.
+- One click selects the address (owner H2, ui.rs `click_selects_all`): a click on the bar
+  when it is not focused, or the first one after a new address came into it, selects the
+  whole address; the next places the caret; double click selects a word. Ctrl+L and Alt+D
+  select all. A page that loads does not write over what is being typed (`show_in_bar`).
+- Keys, taken before the page or the bar sees them (ui.rs): Ctrl+T, Ctrl+W, Ctrl+L, Ctrl+Tab,
+  Ctrl+Shift+Tab, Ctrl+R and F5, Alt+Left and Alt+Right, with Caps Lock on too.
+  `checks/test_popup.py keys bar` presses real keys and clicks a real mouse, on a hidden
+  sway screen (`checks/realinput.py`); the `ui-*` test commands only call the handlers.
 - Mouse wheel (owner H3, ui.rs `wheel_setup`, LITE_WHEEL, LITE_WHEEL_STEP default 120 CSS
   px per notch): wheel notches scroll at once (no smooth animation) by the step; the page
   gets a `wheel` event first and keeps it if it calls preventDefault (maps); the nearest
