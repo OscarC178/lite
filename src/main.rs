@@ -146,6 +146,18 @@ fn main() {
     };
     #[cfg(target_os = "macos")]
     let ctx = WebContext::new();
+    // Site test 111 (Calcite): with the locale C or POSIX (LANG=C.UTF-8: a service with
+    // no language set, a container) WebKit tells pages a language that is no language
+    // tag, and a component that formats numbers with it threw: its sample "could not be
+    // loaded" (a slider, a pager). Pages are told en-US then.
+    #[cfg(not(target_os = "macos"))]
+    {
+        let loc = ["LC_ALL", "LC_MESSAGES", "LANG"].iter().find_map(|k| std::env::var(k).ok().filter(|v| !v.is_empty())).unwrap_or_default();
+        let base = loc.split('.').next().unwrap_or("").to_ascii_uppercase();
+        if !loc.is_empty() && (base == "C" || base == "POSIX") {
+            ctx.set_preferred_languages(&["en-US"]);
+        }
+    }
     // DocumentViewer: no back/forward page cache and no web-process cache, so a web
     // process is never handed from one tab to another (that would break freezing).
     // Round 4 (idea A, ledger #91): LITE_CACHE_MODEL=document-browser turns WebKit's disk

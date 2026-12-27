@@ -173,6 +173,8 @@ thread_local! {
     // prod3 (fault C3): the lines of frame controls that have the name of the `click NAME`
     // about to run (set just before it runs, taken by it).
     pub static FRAME_HITS: RefCell<Vec<String>> = RefCell::new(vec![]);
+    /// Site test 110: how many frames did not answer when asked for a name.
+    pub static FRAME_SILENT: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
 }
 
 /// Value of a `--flag N` argument.
@@ -784,8 +786,12 @@ impl App {
         // clicked and the frames were never asked). The request comes back here once,
         // marked --frames-asked.
         let mut r = r;
+        // Site test 110 (vaadin.com): the mark was taken off only while the page still had
+        // frames. A frame that went away between the two passes left it on, and the
+        // click was refused: "click has no option --frames-asked" (2 runs in 5 there).
+        let marked = r.args.iter().any(|a| a == "--frames-asked");
+        if marked { r.args.retain(|a| a != "--frames-asked"); }
         if r.cmd == "click" && crate::frames::has_frames(id) {
-            let marked = r.args.iter().any(|a| a == "--frames-asked");
             let by_name = r.args.first().map(|a| parse_ref(a).is_none() && !a.starts_with("--") && (!has_prefix(a) || a.starts_with("name:"))).unwrap_or(false);
             if by_name && !marked {
                 let name: String = r.args.iter().take_while(|a| !a.starts_with("--")).cloned().collect::<Vec<_>>().join(" ");
@@ -797,13 +803,12 @@ impl App {
                     let lines: Vec<String> = list.iter().filter_map(|(_, _, _, x)| x.as_ref())
                         .flat_map(|x| x["hits"].as_array().cloned().unwrap_or_default())
                         .filter_map(|h| h["line"].as_str().map(String::from)).collect();
+                    FRAME_SILENT.with(|c| c.set(list.iter().filter(|(_, _, _, x)| x.is_none()).count() as u32));
                     FRAME_HITS.with(|f| *f.borrow_mut() = lines);
                     a.drive(r2);
                 });
             }
-            if marked {
-                r.args.retain(|a| a != "--frames-asked");
-            } else {
+            if !marked {
                 FRAME_HITS.with(|f| f.borrow_mut().clear());
             }
         } else {
@@ -1478,11 +1483,12 @@ impl App {
                 // first; if the name is also in a frame, the top page refuses and lists both
                 // (before, the top page's control was clicked and the frame never asked).
                 let frame_hits = FRAME_HITS.with(|f| std::mem::take(&mut *f.borrow_mut()));
+                let frame_silent = FRAME_SILENT.with(|c| c.replace(0));
                 let typed_js = typed_ref.as_deref().map(js_str).unwrap_or_else(|| "null".into());
                 // Web test 17: kept for a click by name that turns out to be in a frame.
                 let frame_opts = serde_json::from_str::<Value>(&format!("{{\"at\":{at_js},\"hover\":{hover_js},\"dragTo\":{drag_js},\"right\":{right_js},\"dbl\":{dbl_js},\"hold\":{hold_js}}}")).ok();
                 let body = format!(
-                    "const l = window.__lite; if (!l) return null; if (l.hydWait) await l.hydWait(); l.typedRef = {typed_js}; l.at = {at_js}; l.hover = {hover_js}; l.dragTo = {drag_js}; l.right = {right_js}; l.dbl = {dbl_js}; l.hold = {hold_js}; let r; try {{ r = l.act({}, {n_js}, {}, {doc_js}, {w_js}, {}); }} finally {{ l.typedRef = null; l.at = null; l.hover = false; l.dragTo = null; l.right = false; l.dbl = false; l.hold = 0; }} r.doc = l.doc; return r;",
+                    "const l = window.__lite; if (!l) return null; if (l.hydWait) await l.hydWait(); l.fsilent = {frame_silent}; l.typedRef = {typed_js}; l.at = {at_js}; l.hover = {hover_js}; l.dragTo = {drag_js}; l.right = {right_js}; l.dbl = {dbl_js}; l.hold = {hold_js}; let r; try {{ r = l.act({}, {n_js}, {}, {doc_js}, {w_js}, {}); }} finally {{ l.typedRef = null; l.at = null; l.hover = false; l.dragTo = null; l.right = false; l.dbl = false; l.hold = 0; }} r.doc = l.doc; return r;",
                     js_str(&kind),
                     js_str(&arg),
                     json!(frame_hits)

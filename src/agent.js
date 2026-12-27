@@ -3292,6 +3292,32 @@
         }
         // Web test 4: a plain click takes it too (a suggestion in a type-ahead list is a
         // plain element the page listens on): exactly one shown element with exactly the words.
+        // Site test 110 (vaadin.com): `click Cancel` while the dialog (in a frame) was
+        // shut clicked the italic word "Cancel" in a paragraph of the documentation,
+        // three times, and said "clicked". A word inside running text (an inline tag in
+        // a longer block, no hand cursor, nothing to press) is not taken: refused, and
+        // its ref given for the case that it is meant.
+        let prose = false;
+        if (m.length === 1) {
+          try {
+            const e = m[0], pb = e.parentElement;
+            const inl = /^(EM|I|B|STRONG|CODE|SPAN|MARK|U|SMALL|KBD|VAR|CITE|Q|DFN|ABBR)$/.test(e.tagName) && getComputedStyle(e).display.startsWith('inline');
+            prose = !!(inl && pb && norm(pb.textContent).length > want.length + 30 && getComputedStyle(e).cursor !== 'pointer'
+              && !e.closest('[role],[tabindex],[onclick],button,a[href],label,summary,li[class],td'));
+          } catch (_) { prose = false; }
+        }
+        // ...and no plain words are pressed while a frame has not answered: the control
+        // may be in it (the first `click Cancel` after the page's frames reloaded).
+        if (m.length === 1 && lite.fsilent > 0) {
+          return { ok: false, holds: true, error: `no control of the page has that name, and ${lite.fsilent} frame(s) did not answer in time (still loading?), so it may be in one of them; nothing was done`,
+            next: `the same command again in a moment, or litectl ${lite.hover ? 'hover' : 'click'} ${refOf(m[0])} for the plain words on the page`,
+            candidates: [`[${refOf(m[0])}] ${safeRole(m[0])} "${clean(norm(m[0].textContent), 60)}"`] };
+        }
+        if (prose) {
+          return { ok: false, holds: true, error: `no control has that name; the one shown element with those words is a word in the page's running text, which is not something to press; nothing was done`,
+            next: `a control of that name may be in something closed or in a frame that has not loaded: litectl find "${pq(arg, 40)}" (hidden text too), or litectl ${lite.hover ? 'hover' : 'click'} ${refOf(m[0])} if the word itself is meant`,
+            candidates: [`[${refOf(m[0])}] ${safeRole(m[0])} "${clean(norm(m[0].textContent), 60)}" (in: "${clean(norm(m[0].parentElement.textContent), 70)}")`] };
+        }
         const ok = m.length === 1;
         if (ok) { n = refOf(m[0]); doc = null; byName = true; asked = '(no control has that name: the one shown element with those words)'; }
         // Web test 24: several shown elements with exactly the words (accordion titles):
@@ -4157,7 +4183,24 @@
           const r = L.act(q.kind, q.n, q.arg, null, q.w || null);
           if (!r || r.ok !== true) return r;
           if (q.w) r.waited = await L.waited();
-          else await L.calm(q.quiet || 150, 3000);
+          else {
+            await L.calm(q.quiet || 150, 3000);
+            // Site test 110 (vaadin.com): a click in an example's frame that opens a
+            // dialog was "no visible change" one time in three: the reply came 150 ms
+            // before the dialog showed. The frame replied as soon as it was quiet; the
+            // top page also waits for work that is plainly due. The same here: while a
+            // pop-up is due, a fade runs, or frames, requests or short timers the
+            // action started are still to come (1 s more at most).
+            const tF = performance.now();
+            for (let k = 0; k < 8; k++) {
+              let i = null;
+              try { i = L.idle(); } catch (_) { break; }
+              const el = performance.now() - tF;
+              const more = i && (i.start === true || i.fade === true || i.pf > 0 || i.pn > 0 || (i.pt > 0 && el < 500));
+              if (!more || el > 1000) break;
+              await L.calm(100, 250);
+            }
+          }
           return Object.assign(r, L.changes(false));
         }
         case 'names': return L.names(q.arg);
