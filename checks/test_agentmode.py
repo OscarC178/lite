@@ -5,7 +5,7 @@
 
 LITECTL=/path/to/litectl picks the build. Needs a screen (WAYLAND_DISPLAY). Each part
 starts its own lite with a throwaway profile under tmp/ and quits it."""
-import calendar, http.server, json, os, re, shlex, struct, sys, tempfile, threading, time, zlib
+import base64, calendar, hashlib, http.server, json, os, re, shlex, struct, sys, tempfile, threading, time, zlib
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import test_scorecard as T
 from test_scorecard import check, rows
@@ -124,6 +124,17 @@ class H(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         path, _, q = self.path.partition("?"); SEEN.append((self.headers.get("Host", ""), self.path))
         if path == "/slow": time.sleep(1.5)
+        if path in ("/ws", "/sse"):  # a line kept open: the new text comes 1 s after it is asked for (build 12)
+            try:
+                if path == "/ws":
+                    k = base64.b64encode(hashlib.sha1((self.headers["Sec-WebSocket-Key"] + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode()).digest()).decode()
+                    self.wfile.write(f"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {k}\r\n\r\n".encode())
+                    h = self.rfile.read(2); self.rfile.read((h[1] & 127) + 4); time.sleep(1); self.wfile.write(bytes([0x81, len(TIDE)]) + TIDE.encode())
+                else:
+                    self.wfile.write(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\n: hello\n\n"); time.sleep(1); self.wfile.write(f"data: {TIDE}\n\n".encode())
+                time.sleep(6)
+            except (OSError, IndexError): pass
+            self.close_connection = True; return
         if path in ("/to", "/later"):  # sends the browser on to the address after the ?
             if path == "/later": time.sleep(.3)
             self.send_response(302); self.send_header("Location", q); self.send_header("Content-Length", "0"); return self.end_headers()
@@ -853,12 +864,57 @@ def stale11():
             check(f"stale11: {k}: a new order is new text (click {ms:.0f}, read {l.ms:.0f} ms)", "stale" not in o + r and l.code == 0 and re.search(r"Boat A costs[^\n]*\n+Boat J costs", r) and ms < (3000 if k == "s-fetch" else 1000) and l.ms < 1000, o + r)
         for k in same:
             l("look", f"{A}/{k}"); o = l("click", "Go on"); ms = l.ms; r = l("read")
-            check(f"stale11: {k}: only the query or fragment is new, nothing on its way: no wait (click {ms:.0f}, read {l.ms:.0f} ms)", "stale" not in o + r and l.code == 0 and "Boat A" in r and ms < 1000 and l.ms < 1000, o + r)
+            # (build 12: said in one line; and '#/prices' is a page of its own, so it is waited for)
+            if k == "s-tab": check(f"stale11: {k}: '#/...' is another page: waited for, then stale (click {ms:.0f}, read {l.ms:.0f} ms)", o.startswith(STALE) and r.startswith(STALE) and l.code == 0 and "Boat A" in r and 2800 < ms < 4500 and l.ms < 1000, o + r)
+            else: check(f"stale11: {k}: only the query is new, nothing on its way: no wait, and said (click {ms:.0f}, read {l.ms:.0f} ms)", o.startswith(NOTE) and r.startswith(NOTE) and l.code == 0 and "Boat A" in r and ms < 1000 and l.ms < 1000, o + r)
         l("look", A + "/r-never2"); l("click", "Issues"); o = l("click", "Other"); check(f"stale11: a wait that ran out does not hang over the next press ({l.ms:.0f} ms)", l.code == 0 and "stale" not in o and "pressed" in o and l.ms < 1000, o)
         o = l("look", A + "/s-mixed"); n = len(set(re.findall(r"Copy (\d+) line", o)))
         check(f"stale11: a page that changed between two parts is one page, or said ({n} copies, {l.ms:.0f} ms)", l.code == 0 and "line 90" in o and (n == 1 or "kept changing while it was read" in o.split("--- page")[0]), o)
         o = l("look", A + "/s-title", "click Issues"); check(f"stale11: the old title is left out, and said ({l.ms:.0f} ms)", l.code == 0 and "Leaking tap" in o and "Code page" not in o and "title_left_out:" in o and l.ms < 1500, o)
         l("wait", "Nothing such", "--timeout", "2"); o = l("look", "--for", "tap"); check("stale11: ...and the new one is given when it comes", "title: Issues page" in o and "title_left_out" not in o, o)
+
+
+NOTE = "note: address changed, text did not; wait TEXT if you expected new text\n"
+TIDE = "Tide tables for the coming spring"
+
+
+def quiet12():
+    # Build 12: never the old text in silence when only the ? or # part changed.
+    old = "".join(f"<p>Winter boat number {i}</p>" for i in range(8))
+    page = lambda to, get, pre="": f"<title>Harbour</title><main id=m><h1>Notes</h1><button id=b>Tides</button>{old}</main><script>{pre};const put=x=>{{m.innerHTML='<h1>Tides</h1><p>'+x+'</p>'}};b.onclick=()=>{{history.pushState(0,'','{to}');{get}}}</script>"
+    late = lambda ms: f"setTimeout(()=>put('{TIDE}'),{ms})"
+    ws, sse = "W=new WebSocket('ws://'+location.host+'/ws');W.onmessage=e=>put(e.data)", "0"
+    came, warned, noted = {}, {}, {}
+    for u, to in (("?", "?view=tides"), ("#/", "#/tides")):
+        came[f"{u} timer 3 s (2.6)"] = page(to, late(2600))
+        came[f"{u} WebSocket 1 s"] = page(to, "W.send(1)", ws)
+        came[f"{u} EventSource 1 s"] = page(to, "E=new EventSource('/sse');E.onmessage=e=>put(e.data)")
+        warned[f"{u} timer 3 s"] = page(to, late(3400))
+        warned[f"{u} timer 5 s"] = page(to, late(5000))
+    came["? a timer the page set before the press"] = page("?view=tides", "go=1", f"go=0;setTimeout(()=>go&&put('{TIDE}'),2500)")
+    warned["#/ never"] = page("#/tides", ""); warned["#!/ never"] = page("#!/tides", "")
+    noted["? timer 7 s"] = page("?view=tides", late(7000)); noted["? never"] = page("?view=tides", ""); noted["# never"] = page("#tides", "")
+    noted["? a timer that was stopped, a socket that was closed"] = page("?view=tides", "", "clearTimeout(setTimeout(()=>{},4900));clearInterval(setTimeout(()=>{},4900));W=new WebSocket('ws://'+location.host+'/ws');W.close()")
+    with Lite("am-quiet12") as l:
+        l("look", A + "/count")
+        for want, group in (("came", came), ("stale", warned), ("note", noted)):
+            for k, html in group.items():
+                PAGES["/q12"] = html
+                o = l("look", A + "/q12", "click Tides"); t = l.ms
+                good = (TIDE in o and "Winter" not in o and "stale:" not in o and NOTE not in o) if want == "came" else "Winter boat" in o and TIDE not in o and o.startswith(STALE if want == "stale" else NOTE)
+                check(f"quiet12: {k}: look: {want} ({t:.0f} ms)", l.code == 0 and good and (t < 1300 if want == "note" else t < 4800), o)
+                l("open", A + "/q12"); l("click", "Tides"); o = l("read")
+                good = TIDE in o if want == "came" else "Winter boat" in o and o.startswith(STALE if want == "stale" else NOTE)
+                check(f"quiet12: {k}: click, then read: {want} (read {l.ms:.0f} ms)", l.code == 0 and good and l.ms < 1000, o)
+        o = l("--json", "read"); check("quiet12: --json says it too", json.loads(o).get("same_text", "").startswith("address changed"), o)
+        l("click", "Tides"); o = l("read"); check("quiet12: a press that leaves the address alone clears the line", NOTE not in o and l.code == 0, o)
+        # A page that changes once between two parts is read again; one that never stops is said.
+        long = "".join(f"<p>WORD line {i} of the harbour book, in full, for the long winter evenings</p>" for i in range(160))
+        for how, js in (("never stops", "setInterval(turn,1)"), ("still", "turn()")):
+            PAGES["/q12mix"] = f"<title>Mixed</title><article id=m></article><template id=t>{long}</template><script>k=0;x=t.innerHTML;turn=()=>{{k++;m.innerHTML='<p>'+'x'.repeat(k%9+1)+' and some words</p>'+x.replaceAll('WORD','Copy '+k)}};{js}</script>"
+            for flags in (["--all"], ["--article", "--all"]):
+                l("look", A + "/q12mix", "--limit", "500"); o = l("read", *flags); n = len(set(re.findall(r"Copy (\d+) line", o))); said = "kept changing while it was read" in o.split("--- page")[0]
+                check(f"quiet12: read {' '.join(flags)}: {how}: one page, or said ({n} copies, {l.ms:.0f} ms)", l.code == 0 and "line 159" in o and "mark:" not in o and (not said and n == 1 if how == "still" else n == 1 or said), o[:600])
 
 
 def small10():
@@ -880,7 +936,7 @@ def small10():
             l("look", A + "/shop"); o = l(*a); check(f"small10: a stray backslash: {a[-1]}", l.code == 0 and "Rope of many colours number 2" in o and "read_as: h3 a " in o, o)
 
 
-ALL = ["ready", "stale11", "small10", "slow15", "slow15u", "slow30", "slow30u", "notend", "elsewhere", "early", "ends", "fails", "formlist", "spellings", "stops", "moment", "inside", "sendsto", "words", "apply2", "agentonly", "crawl", "fetch", "quotes", "signed", "blocked", "confirm", "typed", "first", "names", "reveal", "hints", "short", "lean", "ads"]
+ALL = ["ready", "stale11", "quiet12", "small10", "slow15", "slow15u", "slow30", "slow30u", "notend", "elsewhere", "early", "ends", "fails", "formlist", "spellings", "stops", "moment", "inside", "sendsto", "words", "apply2", "agentonly", "crawl", "fetch", "quotes", "signed", "blocked", "confirm", "typed", "first", "names", "reveal", "hints", "short", "lean", "ads"]
 if __name__ == "__main__":
     for ip in ("127.0.0.1", "127.0.0.2", "127.0.0.3"):
         s = http.server.ThreadingHTTPServer((ip, PORT), H); s.daemon_threads = True
