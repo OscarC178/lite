@@ -191,6 +191,24 @@
           } catch (_) {}
           return r;
         };
+        // Site test 101 (mdui.org): element.animate() starts its animation without a
+        // call of play(), so the rule above missed it: a panel opened 0.6 s after the
+        // click, after the reply ("no visible change"). The same for it.
+        const EA = W.Element && W.Element.prototype, an = EA && EA.animate;
+        if (typeof an === 'function') {
+          EA.animate = function () {
+            const a = an.apply(this, arguments);
+            try {
+              if (a && document.visibilityState !== 'visible' && a.effect && isFinite(a.effect.getComputedTiming().endTime) && a.playbackRate > 0) {
+                const now = performance.now(), c = played.get(this) || [0, now];
+                if (now - c[1] > 1000) { c[0] = 0; c[1] = now; }
+                c[0]++; played.set(this, c);
+                if (c[0] <= 12) a.finish();
+              }
+            } catch (_) {}
+            return a;
+          };
+        }
       }
     } catch (_) {}
   })();

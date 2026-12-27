@@ -554,12 +554,25 @@
     const path = [];
     let ans = false;
     let child = el;
-    for (let e = el.parentElement, k = 0; e && e !== document.body && k < 6; child = e, e = e.parentElement, k++) {
+    // Site test 101 (mdui.org): ...and so the boxes that do hold it are the slot's own
+    // ancestors inside the shadow tree. They were never looked at (the walk went up the
+    // page's own tree), so a closed collapse panel's words read as shown and opening it
+    // was "no visible change". The walk follows the drawn tree: slot, its ancestors,
+    // then the component (whose own box is still skipped, as before).
+    let viaShadow = false;
+    const up = (x) => {
+      if (x.assignedSlot) { viaShadow = false; return x.assignedSlot; }
+      if (x.parentElement) { viaShadow = false; return x.parentElement; }
+      const h = x.parentNode && x.parentNode.host;
+      viaShadow = !!h;
+      return h || null;
+    };
+    for (let e = up(el), k = 0; e && e !== document.body && k < 12; child = e, e = up(e), k++) {
       if (clipMemo.has(e)) { ans = clipMemo.get(e); break; }
       // Site test 69 (webawesome.com): what a web component is given (slotted) is drawn
       // where its shadow tree puts the slot (a dialog in the top layer), not in the
       // component's own box, which had no height: an open dialog's words read as hidden.
-      if (e.shadowRoot && child.assignedSlot) continue;
+      if (viaShadow) continue;
       path.push(e);
       const r = e.getBoundingClientRect();
       // Site test 39 (materializeweb.com): a closed panel was max-height 0 with a 1 px
@@ -1323,6 +1336,16 @@
           let h = inHid.get(x);
           if (h === undefined) { h = !!(x.checkVisibility && !x.checkVisibility()); inHid.set(x, h); }
           if (h) { b = x; break; }
+        }
+        // Site test 101 (mdui.org): words given to a web component as bare text sit in
+        // the slot its shadow tree gives them, and there the slot itself is the box (a
+        // closed panel: height 0, overflow hidden). Such words are a block of the slot,
+        // so they read as hidden while it is shut.
+        if (n.parentElement && n.parentElement.shadowRoot && n.assignedSlot) {
+          const sl = n.assignedSlot;
+          let own = inHid.get(sl);
+          if (own === undefined) { try { own = getComputedStyle(sl).display !== 'contents' ? 1 : 0; } catch (_) { own = 0; } inHid.set(sl, own); }
+          if (own === 1) b = sl;
         }
         if (b !== cur) { flush(); cur = b; }
         buf += n.data;
@@ -2419,6 +2442,17 @@
         if (interactive(a)) { el = deep; break; }
       }
     }
+    // Site test 101 (mdui.org): a click on a web component went to its outer tag, and a
+    // component that listens inside its shadow tree (a collapse item's header, a select's
+    // field) did not react. A person's click lands on the innermost element at the
+    // point, inside the shadow trees too, and rises from there (the events are composed).
+    try {
+      for (let k = 0; el.shadowRoot && k < 5; k++) {
+        const d = el.shadowRoot.elementFromPoint(x, y);
+        if (!d || d === el || d.getRootNode() !== el.shadowRoot) break;
+        el = d;
+      }
+    } catch (_) {}
     const o = { bubbles: true, cancelable: true, composed: true, clientX: x, clientY: y, button: 0, view: window };
     const p = { ...o, pointerId: 1, pointerType: 'mouse', isPrimary: true };
     el.dispatchEvent(new PointerEvent('pointerover', p));
@@ -2704,6 +2738,7 @@
   // transparent (opacity or colour), not clipped to a dot and not pushed off the page.
   // innerText alone would count transparent text. Open shadow roots are included.
   const norm = (s) => String(s || '').replace(/\s+/g, ' ').trim();
+  const slotBox = new WeakMap();
   const visLines = () => {
     if (!document.body) return [];
     const vis = new Map();
@@ -2755,6 +2790,15 @@
         if (n.nodeType === 3) {
           if (!/\S/.test(n.data) && !cur) continue;
           if (!n.parentElement || !ok(n.parentElement)) continue;
+          // Site test 101 (mdui.org): bare text given to a web component is drawn in its
+          // slot, which is the box there (a closed panel: height 0). It was judged by the
+          // component's own box, so opening the panel was "no visible change".
+          if (n.parentElement.shadowRoot && n.assignedSlot) {
+            const sl = n.assignedSlot;
+            let bx = slotBox.get(sl);
+            if (bx === undefined) { try { bx = getComputedStyle(sl).display !== 'contents'; } catch (_) { bx = false; } slotBox.set(sl, bx); }
+            if (bx && !ok(sl)) continue;
+          }
           const b = blockOf(n.parentElement);
           if (b !== curBlock) { cut(); curBlock = b; }
           cur += n.data;
