@@ -528,7 +528,12 @@
         st.setAttribute('data-lite', 'notrans');
         // Web test 7: animations too (an overlay that bounces in under the pointer stood at
         // its first frame: the text read as shown, a picture showed nothing).
-        st.textContent = '*,*::before,*::after{transition-duration:0s!important;transition-delay:0s!important;animation-duration:0s!important;animation-delay:0s!important;scroll-behavior:auto!important}';
+        st.textContent = '*,*::before,*::after{transition-duration:0s!important;transition-delay:0s!important;animation-duration:0s!important;animation-delay:0s!important;scroll-behavior:auto!important}'
+          // Site test 102 (basecoatui.com): the box a <details> draws its content in is a
+          // pseudo-element the rule above does not reach; its opening transition never
+          // ran, so an opened item stayed empty. A rule of its own (an engine that does
+          // not know the selector drops only this rule).
+          + '::details-content{transition-duration:0s!important;transition-delay:0s!important;transition-property:none!important}';
         (document.head || document.documentElement).appendChild(st);
       } else if (!want && st) {
         // Taken away only once the tab has been shown for 2 s (a person looking): a
@@ -559,7 +564,7 @@
     // page's own tree), so a closed collapse panel's words read as shown and opening it
     // was "no visible change". The walk follows the drawn tree: slot, its ancestors,
     // then the component (whose own box is still skipped, as before).
-    let viaShadow = false;
+    let viaShadow = false, fixedSeen = false;
     const up = (x) => {
       if (x.assignedSlot) { viaShadow = false; return x.assignedSlot; }
       if (x.parentElement) { viaShadow = false; return x.parentElement; }
@@ -568,11 +573,23 @@
       return h || null;
     };
     for (let e = up(el), k = 0; e && e !== document.body && k < 12; child = e, e = up(e), k++) {
-      if (clipMemo.has(e)) { ans = clipMemo.get(e); break; }
       // Site test 69 (webawesome.com): what a web component is given (slotted) is drawn
       // where its shadow tree puts the slot (a dialog in the top layer), not in the
       // component's own box, which had no height: an open dialog's words read as hidden.
       if (viaShadow) continue;
+      // Site test 102 (basecoatui.com): an open <dialog> was a 0 x 0 box (overflow auto)
+      // and what it shows was a fixed panel inside it. A fixed box is placed and cut by
+      // the window, not by the boxes around it, so everything in the open dialog read
+      // as hidden and its buttons were refused. The walk ends at a fixed box (unless a
+      // box above it is one that holds fixed boxes: a transform, a filter, contain).
+      if (!fixedSeen) { try { if (getComputedStyle(child).position === 'fixed') fixedSeen = true; } catch (_) {} }
+      if (fixedSeen) {
+        let holds = false;
+        try { const c2 = getComputedStyle(e); holds = c2.transform !== 'none' || c2.filter !== 'none' || c2.perspective !== 'none' || /paint|layout|strict|content/.test(c2.contain) || /transform|filter|perspective/.test(c2.willChange) || (c2.containerType && c2.containerType !== 'normal'); } catch (_) {}
+        if (!holds) continue;
+        fixedSeen = false;
+      }
+      if (clipMemo.has(e)) { ans = clipMemo.get(e); break; }
       path.push(e);
       const r = e.getBoundingClientRect();
       // Site test 39 (materializeweb.com): a closed panel was max-height 0 with a 1 px
@@ -3438,7 +3455,7 @@
           for (const ps of ['::before', '::after']) {
             try {
               const c = getComputedStyle(e, ps);
-              const m = /^"((?:[^"\\]|\\.)*)"$/.exec(c.content || '');
+              const m = /^"((?:[^"\\]|\\.)*)"(?:\s*\/\s*(?:"(?:[^"\\]|\\.)*"|attr\([^)]*\)))?$/.exec(c.content || '');
               if (m && m[1].trim().length > 1 && c.display !== 'none' && c.visibility !== 'hidden' && +c.opacity > 0.05) out.push(m[1].replace(/\\(.)/g, '$1'));
             } catch (x) { /* not styled */ }
           }
@@ -3458,6 +3475,7 @@
       r.did = `pointer moved over ${safeRole(el)} "${pq(unhide(nameOf(el) || el.innerText || ''), 40)}" [${n}] (it stays there until the next hover or a click elsewhere)`;
       // Web test 19: a title= is the browser's own tooltip, which a tab that is not drawn never shows.
       if (lite._psNew && lite._psNew.length) r.did += `; a tip drawn by the page's style now shows: "${pq(lite._psNew.join(' | '), 120)}"`;
+      lite._psTip = !!(lite._psNew && lite._psNew.length);
       lite._psNew = null;
       { const tt = el.closest && el.closest('[title]'); const tv = tt && tt.getAttribute('title'); if (tv && tv.trim()) r.did += `; its title, which a browser shows as a tooltip: "${pq(tv, 80)}"`; }
     } else if (kind === 'click') {
@@ -3917,6 +3935,9 @@
     else if (out.nothing && wasClick && !fast && out.nothing === 'no visible change' && a.focus === b.focus) out.nothing += "; if a person's click would do something here, either the result comes late (litectl wait TEXT, or read in a moment) or the page takes only real (trusted) clicks, which lite cannot make";
     // Site test 46: a tooltip that its page shows 1.5 s after the pointer arrives (2.2 s
     // measured here) was "no visible change", and a runner took the hover for dead.
+    // Site test 102: the tip is in `did:` then; "no visible change" after it contradicted it.
+    if (out.nothing === 'no visible change' && b.kind === 'hover' && lite._psTip) delete out.nothing;
+    lite._psTip = false;
     if (out.nothing === 'no visible change' && b.kind === 'hover') out.nothing = 'no visible change yet. Many pages show a tooltip only 1 to 2 s after the pointer arrives: litectl hover TARGET --wait TEXT --timeout 4 waits for it (the pointer stays there meanwhile)';
     if (out.nothing && document.readyState !== 'complete') out.unloaded = UNLOADED_LATE;
     return out;
