@@ -734,6 +734,7 @@ pub fn connect(app: &Rc<App>, ui_reload: &gtk4::Button, new_tab: &gtk4::Button) 
     }
     menu_button(app);
     if !crate::signed::agent_only() && crate::tabs::setting("LITE_PROFILE_BUTTON", true) {
+        onepass_button(app);
         profile_button(app);
     }
     refresh_bookmarks_bar(app);
@@ -789,6 +790,7 @@ pub fn connect(app: &Rc<App>, ui_reload: &gtk4::Button, new_tab: &gtk4::Button) 
             gdk::Key::d if ctrl && !shift && !is_incognito() => toggle_current_bookmark(&a),
             gdk::Key::n | gdk::Key::N if ctrl && shift => launch_incognito(),
             gdk::Key::s | gdk::Key::S if ctrl && shift => toggle_split(&a, None),
+            gdk::Key::p | gdk::Key::P if ctrl && shift && !crate::signed::agent_only() => open_onepass_popover(),
             gdk::Key::Left if alt => {
                 if let Some(v) = a.current_view() {
                     v.go_back()
@@ -1525,6 +1527,64 @@ fn menu_button(app: &Rc<App>) {
             });
             col.append(&cb);
             col.append(&sub);
+
+            col.append(&gtk4::Separator::new(gtk4::Orientation::Horizontal));
+            let ph = gtk4::Label::new(Some("Plugins"));
+            ph.set_xalign(0.0);
+            ph.add_css_class("menu-section");
+            col.append(&ph);
+
+            let pcfg = crate::plugins::config();
+            let as_cb = gtk4::CheckButton::with_label("Anti-Slop (hide AI slop on X/LinkedIn/TikTok/IG)");
+            as_cb.set_active(pcfg.antislop.enabled);
+            let m = a.me.clone();
+            as_cb.connect_toggled(move |cb| {
+                let on = cb.is_active();
+                crate::plugins::set_antislop_enabled(on);
+                if let Some(a) = m.upgrade() {
+                    if let (Some(id), Some(v)) = (a.current.get(), a.current_view()) {
+                        let u = v.uri().map(|s| s.to_string()).unwrap_or_default();
+                        if crate::plugins::is_antislop_url(&u) {
+                            a.reload(id);
+                        }
+                    }
+                }
+            });
+            col.append(&as_cb);
+
+            let sens_row = gtk4::Box::new(gtk4::Orientation::Horizontal, 4);
+            for (lvl, name) in [(2u8, "Strict (2)"), (3u8, "Normal (3)"), (5u8, "Relaxed (5)")] {
+                let label = if pcfg.antislop.threshold == lvl { format!("● {name}") } else { name.to_string() };
+                let b = gtk4::Button::with_label(&label);
+                b.add_css_class("flat");
+                b.add_css_class("bmchip");
+                let m = a.me.clone();
+                let pw2 = pop.downgrade();
+                b.connect_clicked(move |_| {
+                    crate::plugins::set_antislop_threshold(lvl);
+                    if let Some(p) = pw2.upgrade() { p.popdown(); }
+                    if let Some(a) = m.upgrade() {
+                        if let (Some(id), Some(v)) = (a.current.get(), a.current_view()) {
+                            let u = v.uri().map(|s| s.to_string()).unwrap_or_default();
+                            if crate::plugins::is_antislop_url(&u) {
+                                a.reload(id);
+                            }
+                        }
+                    }
+                });
+                sens_row.append(&b);
+            }
+            col.append(&sens_row);
+
+            for plugin in crate::plugins::list_user_plugins() {
+                let pid = plugin.id.clone();
+                let ucb = gtk4::CheckButton::with_label(&plugin.name);
+                ucb.set_active(crate::plugins::is_user_plugin_enabled(&pid));
+                ucb.connect_toggled(move |cb| {
+                    crate::plugins::set_user_plugin_enabled(&pid, cb.is_active());
+                });
+                col.append(&ucb);
+            }
         }
 
         pop.set_child(Some(&col));
@@ -1573,6 +1633,7 @@ pub fn toggle_split(a: &App, url: Option<&str>) {
         return;
     }
     let start_url = url.map(to_url).unwrap_or_else(|| crate::bookmarks::split_preset()[1].clone());
+    let start_url = crate::localmedia::maybe_serve_file_uri(&start_url).unwrap_or(start_url);
     let right = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
     let sbar = gtk4::Box::new(gtk4::Orientation::Horizontal, 4);
     sbar.add_css_class("splitbar");
@@ -1584,23 +1645,61 @@ pub fn toggle_split(a: &App, url: Option<&str>) {
     sbar.append(&entry);
     sbar.append(&close);
 
+    let ucm = webkit6::UserContentManager::new();
+    crate::plugins::apply_to_ucm(&ucm, !crate::signed::agent_only());
     let wv = webkit6::WebView::builder()
         .web_context(&a.ctx)
         .network_session(&a.ses)
         .settings(&a.settings)
+        .user_content_manager(&ucm)
         .build();
     wv.set_vexpand(true);
     wv.set_hexpand(true);
+    wv.set_can_focus(true);
+    wheel_setup(&wv);
+    // Allow OAuth popups (e.g. "Continue with Google" on claude.ai or x.com) to open
+    // a real related popup tab so window.opener and postMessage work cleanly.
+    #[cfg(target_os = "linux")]
+    {
+        let me = a.me.clone();
+        wv.connect_create(move |opener_wv, nav| {
+            let a = me.upgrade()?;
+            let n = nav.clone();
+            let u = n.request().and_then(|r| r.uri()).map(|s| s.to_string()).unwrap_or_default();
+            a.popup_from_view(opener_wv, &u)
+        });
+    }
+    {
+        let me = a.me.clone();
+        wv.connect_decide_policy(move |_, d, t| {
+            if t == webkit6::PolicyDecisionType::NewWindowAction {
+                if let Some(nd) = d.downcast_ref::<webkit6::NavigationPolicyDecision>() {
+                    if let (Some(a), Some(u)) = (
+                        me.upgrade(),
+                        nd.navigation_action().and_then(|n| n.request()).and_then(|r| r.uri()).map(|s| s.to_string()),
+                    ) {
+                        d.ignore();
+                        a.open(&u);
+                        return true;
+                    }
+                }
+            }
+            false
+        });
+    }
     let e2 = entry.downgrade();
     wv.connect_uri_notify(move |w| {
         if let (Some(e), Some(u)) = (e2.upgrade(), w.uri()) {
-            e.set_text(&u);
+            let shown = crate::localmedia::display_uri(&u).unwrap_or_else(|| u.to_string());
+            e.set_text(&shown);
         }
     });
     let wv2 = wv.downgrade();
     entry.connect_activate(move |e| {
         if let Some(w) = wv2.upgrade() {
-            w.load_uri(&to_url(&e.text()));
+            let u = to_url(&e.text());
+            let u = crate::localmedia::maybe_serve_file_uri(&u).unwrap_or(u);
+            w.load_uri(&u);
         }
     });
     let me = a.me.clone();
@@ -1857,6 +1956,206 @@ struct Profiles {
 
 thread_local! {
     static PROFILES: std::cell::RefCell<Option<Profiles>> = const { std::cell::RefCell::new(None) };
+}
+
+thread_local! {
+    static ONEPASS_BTN: std::cell::RefCell<Option<(gtk4::MenuButton, gtk4::Popover)>> = const { std::cell::RefCell::new(None) };
+}
+
+fn open_onepass_popover() {
+    ONEPASS_BTN.with(|o| {
+        if let Some((_, pop)) = o.borrow().as_ref() {
+            pop.popup();
+        }
+    });
+}
+
+fn active_target_view(a: &App) -> Option<webkit6::WebView> {
+    if let Some((_, wv, _)) = SPLIT_VIEW.with(|s| s.borrow().clone()) {
+        if wv.has_focus() || gtk4::prelude::GtkWindowExt::focus(&a.win).map(|f| f == *wv.upcast_ref::<gtk4::Widget>() || f.is_ancestor(&wv)).unwrap_or(false) {
+            return Some(wv);
+        }
+    }
+    a.current_view()
+}
+
+fn onepass_button(app: &Rc<App>) {
+    let Some(bar) = app.addr.parent().and_then(|p| p.downcast::<gtk4::Box>().ok()) else { return };
+    let pop = gtk4::Popover::new();
+    pop.add_css_class("profiles");
+    let button = gtk4::MenuButton::builder()
+        .icon_name("dialog-password-symbolic")
+        .tooltip_text("1Password autofill (Ctrl+Shift+P)")
+        .popover(&pop)
+        .build();
+    button.add_css_class("flat");
+    button.update_property(&[gtk4::accessible::Property::Label("1Password autofill")]);
+    bar.append(&button);
+    ONEPASS_BTN.with(|o| *o.borrow_mut() = Some((button.clone(), pop.clone())));
+
+    let me = app.me.clone();
+    let pw = pop.downgrade();
+    pop.connect_show(move |_| {
+        let (Some(a), Some(pop)) = (me.upgrade(), pw.upgrade()) else { return };
+        let col = gtk4::Box::new(gtk4::Orientation::Vertical, 8);
+        col.set_width_request(340);
+        for set in [gtk4::Widget::set_margin_top, gtk4::Widget::set_margin_bottom, gtk4::Widget::set_margin_start, gtk4::Widget::set_margin_end] {
+            set(col.upcast_ref(), 8);
+        }
+        let head = gtk4::Label::new(Some("1Password"));
+        head.set_xalign(0.0);
+        head.add_css_class("heading");
+        col.append(&head);
+
+        let target_wv = active_target_view(&a);
+        let target_uri = target_wv.as_ref().and_then(|w| w.uri()).map(|s| s.to_string()).unwrap_or_default();
+        let host = crate::onepass::host_of(&target_uri);
+
+        let status = gtk4::Label::new(Some("Loading from 1Password…"));
+        status.set_xalign(0.0);
+        status.set_wrap(true);
+        status.set_max_width_chars(38);
+        status.add_css_class("dim-label");
+        col.append(&status);
+
+        let list = gtk4::Box::new(gtk4::Orientation::Vertical, 4);
+        let scroll = gtk4::ScrolledWindow::builder()
+            .child(&list)
+            .hscrollbar_policy(gtk4::PolicyType::Never)
+            .propagate_natural_height(true)
+            .max_content_height(220)
+            .build();
+        col.append(&scroll);
+
+        col.append(&gtk4::Separator::new(gtk4::Orientation::Horizontal));
+        let vh = gtk4::Label::new(Some("Agent vault (zero-exposure)"));
+        vh.set_xalign(0.0);
+        vh.add_css_class("menu-section");
+        col.append(&vh);
+        let vnote = gtk4::Label::new(Some("Agents can autofill logins only from the vault you pick here — they never see passwords."));
+        vnote.set_xalign(0.0);
+        vnote.set_wrap(true);
+        vnote.set_max_width_chars(38);
+        vnote.add_css_class("dim-label");
+        col.append(&vnote);
+        let vault_box = gtk4::Box::new(gtk4::Orientation::Vertical, 2);
+        col.append(&vault_box);
+
+        pop.set_child(Some(&col));
+
+        let (tx, rx) = std::sync::mpsc::channel::<(Result<Vec<crate::onepass::LoginItem>, String>, Result<Vec<crate::onepass::Vault>, String>)>();
+        let host_bg = host.clone();
+        std::thread::spawn(move || {
+            let logins = match host_bg.as_deref() {
+                Some(h) => crate::onepass::list_logins(None, Some(h)),
+                None => Ok(vec![]),
+            };
+            let vaults = crate::onepass::list_vaults();
+            let _ = tx.send((logins, vaults));
+        });
+
+        let st_w = status.downgrade();
+        let list_w = list.downgrade();
+        let vb_w = vault_box.downgrade();
+        let pop_w = pop.downgrade();
+        let wv_w = target_wv.as_ref().map(|w| w.downgrade());
+        let me2 = a.me.clone();
+        glib::timeout_add_local(std::time::Duration::from_millis(60), move || {
+            let Ok((logins_res, vaults_res)) = rx.try_recv() else {
+                return glib::ControlFlow::Continue;
+            };
+            let (Some(status), Some(list), Some(vb)) = (st_w.upgrade(), list_w.upgrade(), vb_w.upgrade()) else {
+                return glib::ControlFlow::Break;
+            };
+            match logins_res {
+                Err(e) => status.set_text(&e),
+                Ok(items) if items.is_empty() => {
+                    status.set_text(&match host.as_deref() {
+                        Some(h) => format!("No 1Password logins found for {h}."),
+                        None => "Open a website to match logins.".into(),
+                    });
+                }
+                Ok(items) => {
+                    status.set_visible(false);
+                    for it in items {
+                        let b = gtk4::Button::with_label(&format!("{}  ({})", it.title, it.vault));
+                        b.add_css_class("flat");
+                        b.add_css_class("menu-item");
+                        if let Some(l) = b.child().and_then(|c| c.downcast::<gtk4::Label>().ok()) {
+                            l.set_xalign(0.0);
+                        }
+                        let id = it.id.clone();
+                        let vname = it.vault.clone();
+                        let pop_w2 = pop_w.clone();
+                        let wv_w2 = wv_w.clone();
+                        let st_w2 = st_w.clone();
+                        b.connect_clicked(move |_| {
+                            let (tx2, rx2) = std::sync::mpsc::channel::<Result<crate::onepass::Credentials, String>>();
+                            let id_bg = id.clone();
+                            let v_bg = vname.clone();
+                            std::thread::spawn(move || {
+                                let _ = tx2.send(crate::onepass::get_credentials(&id_bg, Some(&v_bg)));
+                            });
+                            let pop_w3 = pop_w2.clone();
+                            let wv_w3 = wv_w2.clone();
+                            let st_w3 = st_w2.clone();
+                            glib::timeout_add_local(std::time::Duration::from_millis(50), move || {
+                                let Ok(res) = rx2.try_recv() else { return glib::ControlFlow::Continue };
+                                match res {
+                                    Ok(creds) => {
+                                        if let Some(wv) = wv_w3.as_ref().and_then(|w| w.upgrade()) {
+                                            let js = crate::onepass::build_fill_js(&creds);
+                                            drop(creds);
+                                            wv.evaluate_javascript(&js, Some(crate::tabs::WORLD), None, None::<&gtk4::gio::Cancellable>, |_| {});
+                                        }
+                                        if let Some(p) = pop_w3.upgrade() { p.popdown(); }
+                                    }
+                                    Err(e) => {
+                                        if let Some(st) = st_w3.upgrade() {
+                                            st.set_visible(true);
+                                            st.set_text(&e);
+                                        }
+                                    }
+                                }
+                                glib::ControlFlow::Break
+                            });
+                        });
+                        list.append(&b);
+                    }
+                }
+            }
+
+            let cur_agent = crate::onepass::load_config().agent_vault;
+            let add_vault_btn = |vb: &gtk4::Box, label_txt: &str, val: Option<String>, selected: bool| {
+                let tick = if selected { "● " } else { "○ " };
+                let btn = gtk4::Button::with_label(&format!("{tick}{label_txt}"));
+                btn.add_css_class("flat");
+                btn.add_css_class("menu-item");
+                if let Some(l) = btn.child().and_then(|c| c.downcast::<gtk4::Label>().ok()) {
+                    l.set_xalign(0.0);
+                }
+                let pw2 = pop_w.clone();
+                let me3 = me2.clone();
+                btn.connect_clicked(move |_| {
+                    let _ = crate::onepass::save_agent_vault(val.as_deref());
+                    if let Some(a) = me3.upgrade() {
+                        a.note(format!("1Password agent vault set to {}", val.as_deref().unwrap_or("off")));
+                    }
+                    if let Some(p) = pw2.upgrade() { p.popdown(); }
+                });
+                vb.append(&btn);
+            };
+            add_vault_btn(&vb, "Off (agents blocked)", None, cur_agent.is_none());
+            if let Ok(vaults) = vaults_res {
+                for v in vaults {
+                    let nm = v.name;
+                    let sel = cur_agent.as_deref() == Some(nm.as_str());
+                    add_vault_btn(&vb, &nm, Some(nm.clone()), sel);
+                }
+            }
+            glib::ControlFlow::Break
+        });
+    });
 }
 
 /// At the right of the toolbar: whose window this is, the sites agents are signed in to (each

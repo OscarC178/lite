@@ -2359,6 +2359,9 @@ impl App {
                 }
             }) });
         }
+        // Plugins (Anti-Slop + ~/.config/lite/plugins/): human tabs only, never agent sessions.
+        let is_human = self.with(id, |t| t.owner.is_none() && t.signin.is_none()).unwrap_or(false);
+        crate::plugins::apply_to_ucm(&ucm, is_human);
         // The tab's store is settled here, from its address, for the life of the view.
         let ses = self.store_for(id, &match &load { Load::Uri(u) => u.clone(), _ => self.pending_uri(id) });
         // Round 3: each view has its own Settings, so No scripts can be set per tab.
@@ -4145,6 +4148,47 @@ impl App {
         Some(v.upcast())
     }
 
+    /// Open a popup tab tied to a secondary WebView (e.g. the split-view pane) so OAuth
+    /// flows like "Continue with Google" keep `window.opener`, `postMessage`, and `window.close()`.
+    #[cfg(target_os = "linux")]
+    pub fn popup_from_view(&self, opener: &WebView, url: &str) -> Option<gtk4::Widget> {
+        let at = opener.uri().map(|s| s.to_string()).unwrap_or_default();
+        if self.set.popup_guard && !popup_allowed(&at, url) {
+            let from = self.current.get().unwrap_or(0);
+            if from != 0 {
+                self.popup(from, &at, url.to_string());
+            }
+            return None;
+        }
+        let first = if url.trim().is_empty() { "about:blank" } else { url };
+        let id = self.tab_record(first);
+        self.with(id, |t| {
+            t.popup = true;
+            t.plain_open = false;
+            t.hidden_since = Some(Instant::now());
+        });
+        self.spawn_view_in(id, Load::Uri(first.to_string()), Some(opener));
+        let v = self.view_of(id)?;
+        let me = self.me.clone();
+        v.connect_close(move |_| {
+            let me = me.clone();
+            glib::idle_add_local_once(crate::control::g0("tabs.rs split popup close", move || {
+                if let Some(a) = me.upgrade() {
+                    a.note(format!("tab {id}: split-pane pop-up closed itself"));
+                    a.close(id);
+                }
+            }));
+        });
+        self.note(format!("tab {id}: pop-up opened from split pane"));
+        let me = self.me.clone();
+        glib::idle_add_local_once(crate::control::g0("tabs.rs split popup show", move || {
+            if let Some(a) = me.upgrade().filter(|a| a.with(id, |_| ()).is_some()) {
+                a.show(id, None);
+            }
+        }));
+        Some(v.upcast())
+    }
+
     /// The block list holds for pop-ups of the sign-in window: refused, and said in its tab.
     /// An OAuth sign-in provider (accounts.google.com) is allowed and kept under a 30-day lease.
     fn popup_refused(&self, from: u32, url: &str) -> bool {
@@ -5485,6 +5529,9 @@ impl App {
         if r.cmd == "signin" {
             return self.signin(&r);
         }
+        if r.cmd == "op" {
+            return self.onepass_admin(&r);
+        }
         if r.cmd == "confirm" {
             let _ = r.reply.send(crate::signed::confirm_cmd(&r));
             return;
@@ -5694,6 +5741,12 @@ impl App {
                 }
                 reply(serde_json::json!({"ok":true,"untrusted":true,"downloads":crate::downloads::list(0),
                     "note":"names and addresses come from the page"}))
+            }
+            "autofill" => {
+                let id = self.target_of(&r);
+                let query = r.args.join(" ").trim().to_string();
+                self.onepass_autofill(id, query, r.reply);
+                return;
             }
             "tabs" => {
                 let counts = |s: State| self.tabs.borrow().iter().filter(|t| t.state == s).count();

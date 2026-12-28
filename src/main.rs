@@ -27,7 +27,9 @@ mod login;
 mod mem;
 mod netlog;
 mod modes;
+mod onepass;
 mod plat;
+mod plugins;
 mod scripts;
 mod session;
 mod sessions;
@@ -227,6 +229,7 @@ fn main() {
     // prod5 (fault 1): panics are recorded (message, place, backtrace) for the guard.
     control::install_panic_hook();
     bookmarks::init(profile_dir.as_deref());
+    plugins::init(if incognito { None } else { profile_dir.as_deref() });
     let ui = ui::build();
     let (reload_btn, new_tab_btn) = (ui.reload.clone(), ui.new_tab.clone());
     // prod3 (fault B2): what to reopen from the last session (read before tabs exist).
