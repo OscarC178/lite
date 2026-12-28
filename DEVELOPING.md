@@ -144,7 +144,7 @@ check `/proc/PID/environ` of a page process (`WebKitWebProcess`) to confirm one 
 | `LITE_CACHE_MODEL` | `viewer`: no disk cache, no page cache | `document-browser`: disk cache on; `browser`: also WebKit's page and process caches (experiments) |
 | `LITE_GPU` | unset: WebKit's default | `off`: no GPU compositing (tests) |
 | `LITE_GRACE_MS` | 1500: how long a hidden tab stays as it is before freezing or sleeping | a number |
-| `LITE_FAST_ACT` | off | `on`: click/fill/press reply without the 300 ms quiet |
+| `LITE_FAST_ACT` | off | `on`: click/fill/press reply without the 300 ms quiet (or pass `--fast` per action; `litectl` uses it automatically for intermediate text fills) |
 | `LITE_OPEN_WAIT` | on: a read straight after `open` waits for the new page to start loading | `off` |
 | `LITE_HOME` | off: new tabs are blank | `on`: new tabs show the home page |
 | `LITE_HOME_DATA` | unset: home page figures say "not measured yet" | path to a JSON file from `bench/scorecard.py` (keep it outside the app folder) |

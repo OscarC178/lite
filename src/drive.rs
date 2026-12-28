@@ -69,10 +69,19 @@ type DoneF = Box<dyn FnOnce(&App, u64, bool, String)>;
 const FMARK: &str = "\u{1}F\u{1}";
 
 /// Work item 8: LITE_FAST_ACT=on makes click/fill/press reply without the quiet wait
-/// (snapshot and read keep it). Off by default.
+/// (snapshot and read keep it). Off by default; `--fast` opts in per command.
 pub fn fast_act() -> bool {
     static F: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *F.get_or_init(|| crate::tabs::setting("LITE_FAST_ACT", false))
+}
+
+/// Remove `--fast` from action args without touching `--confirm` or control names.
+pub fn take_fast(args: &mut Vec<String>) -> bool {
+    let had = args.iter().any(|a| a == "--fast");
+    if had {
+        args.retain(|a| a != "--fast");
+    }
+    had
 }
 
 /// Work item 7: wait time limits. Default 5 s, never more than 30 s.
@@ -1625,6 +1634,8 @@ impl App {
                 // Build 9: the next step waits for what it names (litectl steps, look).
                 let soon = args.iter().any(|a| a == "--soon");
                 args.retain(|a| a != "--soon");
+                // Fast reply (skip settle_smart & ready_gate when no navigation started).
+                let fast = take_fast(&mut args) || fast_act();
                 // signed.rs: which controls an agent needs `--confirm` for. A command with no
                 // session is a person's own and is never judged.
                 let signed = self.with(id, |t| t.signed).unwrap_or(false);
@@ -1899,6 +1910,17 @@ impl App {
                                 out["note"] = "wait limit cut to 30 s".into();
                             }
                             a.action_reply(id, out, act_doc, n_opened, t0, false, send);
+                        }));
+                    } else if fast && out.get("nav").is_none() && !a.view_of(id).map(|v| v.is_loading()).unwrap_or(false) {
+                        // Skip settle_smart and ready_gate for non-navigating fast actions.
+                        a.action_reply(id, out, act_doc, n_opened, t0, true, send);
+                    } else if fast && (out.get("nav").is_some() || a.view_of(id).map(|v| v.is_loading()).unwrap_or(false)) {
+                        // A load started after all: wait for load completion, then reply fast.
+                        a.settle_loaded(id, t0, Box::new(move |a, _ms, capped| {
+                            if capped {
+                                out["busy"] = "page still changing after 5 s".into();
+                            }
+                            a.action_reply(id, out, act_doc, n_opened, t0, true, send);
                         }));
                     } else if out.get("nav").is_none() {
                         // Idea 1: follow what the action started instead of a fixed quiet time.
@@ -2324,5 +2346,15 @@ mod tests {
         let (rest, w) = take_wait(&a(&["100002", "--wait", "Frame", "hello", "Ada", "--timeout", "2"]), false);
         let w = w.unwrap();
         assert_eq!((rest, w.text.as_str(), w.ms), (a(&["100002"]), "Frame hello Ada", 2000));
+    }
+    #[test]
+    fn fast_flag() {
+        let a = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let mut args = a(&["4", "hello", "--fast", "--confirm"]);
+        assert!(take_fast(&mut args));
+        assert_eq!(args, a(&["4", "hello", "--confirm"]));
+        let mut plain = a(&["Save changes", "--confirm"]);
+        assert!(!take_fast(&mut plain));
+        assert_eq!(plain, a(&["Save changes", "--confirm"]));
     }
 }

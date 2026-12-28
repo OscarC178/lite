@@ -160,6 +160,10 @@ fn main() {
     if sure {
         args.retain(|a| a != "--confirm");
     }
+    let fast_arg = cmd == "fill" && args.iter().any(|a| a == "--fast");
+    if fast_arg {
+        args.retain(|a| a != "--fast");
+    }
     if cmd == "fill" && args.first().map(|a| !is_ref(a) && !a.starts_with("--")).unwrap_or(false) {
         let mut rest = args.clone();
         // Web test 21: a css: selector given as one word with a space in it
@@ -170,7 +174,7 @@ fn main() {
         } else if rest[0].contains(char::is_whitespace) {
             rest[0] = format!("\"{}\"", rest[0]);
         }
-        match fill_field(&sock, &if css_word { format!("{}{}", rest[0], rest[1..].join(" ")) } else { rest.join(" ") }, sure) {
+        match fill_field(&sock, &if css_word { format!("{}{}", rest[0], rest[1..].join(" ")) } else { rest.join(" ") }, sure, fast_arg) {
             Some((o, _)) => {
                 let ok = o.get("ok") == Some(&serde_json::Value::Bool(true));
                 if raw {
@@ -1927,7 +1931,8 @@ fn run_one(sock: &PathBuf, reads: bool, s: &Step, next_snap: bool, next_reads: b
     } else if scroll {
         query_scroll_reply(sock, &args)
     } else if let Some(rest) = &s.fill_name {
-        fill_field(sock, rest, args.iter().any(|a| a == "--confirm")).map(|(o, _)| o)
+        let auto_fast = matches!(next.as_ref().map(|n| n.0.as_str()), Some("fill" | "click" | "press")) && !args.iter().any(|a| a.starts_with("--wait"));
+        fill_field(sock, rest, args.iter().any(|a| a == "--confirm"), auto_fast).map(|(o, _)| o)
     } else {
         act_then(sock, wire, &args, &next.clone().filter(|_| !later_refs))
     };
@@ -2872,7 +2877,7 @@ fn sel_words(args: &[String]) -> String {
 /// `fill NAME TEXT` from start to end: find the field, bring it out if one control does that
 /// (see `reveal`), fill it. The reply and the words sent (the ref first). None: no answer.
 /// `sure`: `--confirm` was given; it goes with the fill as a flag, never with `rest`.
-fn fill_field(sock: &PathBuf, rest: &str, sure: bool) -> Option<(serde_json::Map<String, serde_json::Value>, Vec<String>)> {
+fn fill_field(sock: &PathBuf, rest: &str, sure: bool, fast: bool) -> Option<(serde_json::Map<String, serde_json::Value>, Vec<String>)> {
     let mut first = None;
     let mut got = fill_by_name(sock, rest);
     // Build 10: a field named by selector that is not there yet is waited for, as a click's
@@ -2906,7 +2911,14 @@ fn fill_field(sock: &PathBuf, rest: &str, sure: bool) -> Option<(serde_json::Map
         Ok(f) => f,
         Err(o) => return Some((o, vec![])),
     };
-    let flag = |a: &mut Vec<String>| if sure { a.push("--confirm".into()) };
+    let flag = |a: &mut Vec<String>| {
+        if sure {
+            a.push("--confirm".into());
+        }
+        if fast && !sure {
+            a.push("--fast".into());
+        }
+    };
     flag(&mut a);
     let mut o = ask_act(sock, "fill", &a)?;
     // Scorecard: a page that redraws its search field as it wakes (Wikipedia) made the ref a
@@ -3217,7 +3229,8 @@ Pages and reading: open URL, tabs [--long], tab N, close N, reload, back, snapsh
   signin SITE, signin --list, signin --remove SITE   (for a person: sign in by hand; agents then use that site signed in)
   confirm, confirm off SITE|all [--for 2h|30m|1d], confirm on SITE|all   (for a person: where agents need no --confirm)
 Acting: click REF|NAME (a bare number is a ref; name:3 or '\"3\"' is the control named 3),
-  fill REF|NAME TEXT, press KEY [REF], wait TEXT [--gone] [--timeout S] (30 s at most), sleep S, upload REF PATH
+  fill REF|NAME TEXT, press KEY [REF], --fast (skip settle wait on non-navigating actions),
+  wait TEXT [--gone] [--timeout S] (30 s at most), sleep S, upload REF PATH
 Page tools: dialog accept|dismiss, console, net [--failed|--hosts], scripts, mode full|light|noscripts, mute
 lite itself: mem, log, shot FILE.png, history, downloads, login, quit
 Limits: look --limit 500..40000 (default 6000); read --all and read --article --all give the
@@ -3649,7 +3662,7 @@ fn run_look(sock: &PathBuf, args: &[String], raw: bool) -> ! {
                 }
             }
             let got = if by_name {
-                fill_field(sock, &fill_rest, sure).map(|(o, a)| {
+                fill_field(sock, &fill_rest, sure, false).map(|(o, a)| {
                     w = a;
                     o
                 })
@@ -4416,6 +4429,8 @@ fn run_form(sock: &PathBuf, args: &[String]) -> ! {
                 let (r, l, role) = hits[0].clone();
                 let o = if radio || (role == "radio" && ["on", "yes", "true"].contains(&value.to_lowercase().as_str())) {
                     ask(sock, "click", &[r.clone()])
+                } else if matches!(role.as_str(), "textbox" | "email" | "url" | "searchbox" | "date" | "number" | "textarea" | "password" | "tel" | "time" | "textbox:email" | "textbox:date" | "textbox:number" | "textbox:search" | "textbox:tel" | "textbox:url" | "textbox:password") {
+                    ask(sock, "fill", &[r.clone(), value.clone(), "--fast".into()])
                 } else {
                     ask(sock, "fill", &[r.clone(), value.clone()])
                 };
