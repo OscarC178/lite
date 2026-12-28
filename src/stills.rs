@@ -17,7 +17,6 @@ use gtk4::glib;
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::rc::Rc;
-use webkit6::prelude::*;
 use webkit6::{javascriptcore, ScriptMessageReply, UserContentInjectedFrames, UserContentManager, UserScript, UserScriptInjectionTime, WebResource};
 
 /// Smaller files are never looked at.

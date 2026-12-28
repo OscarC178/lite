@@ -113,7 +113,7 @@ impl Robots {
                 continue;
             }
             in_rules = true;
-            let mut put = |r: &mut Robots| match k.as_str() {
+            let put = |r: &mut Robots| match k.as_str() {
                 "crawl-delay" => r.delay = v.parse::<f64>().unwrap_or(0.0).clamp(0.0, 60.0),
                 // "Disallow:" with nothing after it allows everything.
                 _ if v.is_empty() => {}

@@ -2010,17 +2010,47 @@ pub fn push_home_update(a: &App) {
     }
 }
 
-/// Spawn a fresh Incognito blank-canvas window in its own transient systemd cgroup unit
-/// so its startup sweep never kills the parent window's tabs. Falls back to LITE_CG_DISABLE=1.
-pub fn launch_incognito() {
-    let Ok(exe) = std::env::current_exe() else { return };
+/// Create a private (0700), non-symlink runtime directory for an Incognito window
+/// under the user's private runtime base (`$XDG_RUNTIME_DIR` on Linux, `$TMPDIR` on macOS).
+pub(crate) fn make_incognito_runtime_dir() -> std::io::Result<std::path::PathBuf> {
+    use std::os::unix::fs::{DirBuilderExt, MetadataExt};
     let stamp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis())
         .unwrap_or(0);
     let pid = std::process::id();
-    let rt = format!("/tmp/lite-incognito-{pid}-{stamp}");
-    let _ = std::fs::create_dir_all(&rt);
+    let base = crate::plat::runtime_base()
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| std::path::PathBuf::from(format!("/tmp/lite-uid-{}", unsafe { libc::getuid() })));
+    if let Ok(m) = std::fs::symlink_metadata(&base) {
+        if m.file_type().is_symlink() || !m.is_dir() || m.uid() != unsafe { libc::getuid() } {
+            return Err(std::io::Error::new(std::io::ErrorKind::PermissionDenied, "unsafe runtime base directory"));
+        }
+    } else {
+        std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&base)?;
+    }
+    for attempt in 0..8u32 {
+        let dir = base.join(format!("lite-incognito-{pid}-{stamp}-{attempt}"));
+        match std::fs::DirBuilder::new().mode(0o700).create(&dir) {
+            Ok(()) => return Ok(dir),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e),
+        }
+    }
+    Err(std::io::Error::new(std::io::ErrorKind::AlreadyExists, "could not allocate unique incognito runtime dir"))
+}
+
+/// Spawn a fresh Incognito blank-canvas window in its own transient systemd cgroup unit
+/// so its startup sweep never kills the parent window's tabs. Falls back to LITE_CG_DISABLE=1.
+pub fn launch_incognito() {
+    let Ok(exe) = std::env::current_exe() else { return };
+    let Ok(rt_path) = make_incognito_runtime_dir() else { return };
+    let rt = rt_path.to_string_lossy().to_string();
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
+    let pid = std::process::id();
 
     #[cfg(target_os = "linux")]
     {
@@ -3765,6 +3795,18 @@ mod prod6_addr {
         assert!(bad_address("~/file.mp4").is_none());
         assert!(search_words("/tmp/my video.mp4").is_none());
     }
+
+    #[test]
+    fn incognito_runtime_dir_is_private_and_safe() {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        let d = crate::ui::make_incognito_runtime_dir().expect("create incognito dir");
+        let meta = std::fs::symlink_metadata(&d).expect("stat incognito dir");
+        assert!(meta.is_dir());
+        assert!(!meta.file_type().is_symlink());
+        assert_eq!(meta.uid(), unsafe { libc::getuid() });
+        assert_eq!(meta.permissions().mode() & 0o777, 0o700);
+        let _ = std::fs::remove_dir_all(&d);
+    }
 }
 
 // ------------------------------------------------------------------ wheel (prod9, H3)
@@ -3829,13 +3871,25 @@ pub fn wheel_scroll(v: &webkit6::WebView, x: f64, y: f64, dx: f64, dy: f64) {
 }
 
 /// prod9 (H5, test hook `ui-shot PATH`): render the window as GTK draws it into a PNG.
-/// Only a path under the run's own LITE_RUNTIME_DIR or /tmp is accepted.
+/// Only a canonical non-symlink path under the run's own LITE_RUNTIME_DIR or /tmp is accepted.
 pub fn test_shot(a: &crate::tabs::App, path: &str) -> serde_json::Value {
     let rt = std::env::var("LITE_RUNTIME_DIR").unwrap_or_default();
-    let ok_path = path.ends_with(".png") && !path.contains("..")
-        && ((!rt.is_empty() && path.starts_with(&rt)) || path.starts_with("/tmp/"));
+    let p = std::path::Path::new(path);
+    let is_link = std::fs::symlink_metadata(p).map(|m| m.file_type().is_symlink()).unwrap_or(false);
+    let resolved = p.parent().and_then(|d| std::fs::canonicalize(d).ok()).zip(p.file_name())
+        .map(|(d, f)| d.join(f));
+    let in_allowed = |cand: &std::path::Path| {
+        let under_tmp = cand.starts_with("/tmp");
+        let under_rt = !rt.is_empty() && std::fs::canonicalize(&rt).map(|r| cand.starts_with(r)).unwrap_or(false);
+        under_tmp || under_rt
+    };
+    let ok_path = p.is_absolute()
+        && path.to_ascii_lowercase().ends_with(".png")
+        && !path.contains("..")
+        && !is_link
+        && resolved.as_deref().map(in_allowed).unwrap_or(false);
     if !ok_path {
-        return serde_json::json!({"ok": false, "error": "path must be a .png under LITE_RUNTIME_DIR or /tmp"});
+        return serde_json::json!({"ok": false, "error": "path must be a non-symlink .png under LITE_RUNTIME_DIR or /tmp"});
     }
     let win = a.addr.root().and_downcast::<gtk4::Window>();
     let Some(win) = win else { return serde_json::json!({"ok": false, "error": "no window"}) };

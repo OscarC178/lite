@@ -3849,7 +3849,13 @@
         // "filled".
         if (el.readOnly || el.getAttribute('aria-readonly') === 'true') {
           before = null;
-          return { ok: false, error: `[${n}] is read-only (it holds "${clean(el.value || '', 60)}"); nothing was typed` };
+          const isPw = el.tagName === 'INPUT' && (el.type || '').toLowerCase() === 'password';
+          return {
+            ok: false,
+            error: isPw
+              ? `[${n}] is read-only (password, not shown); nothing was typed`
+              : `[${n}] is read-only (it holds "${clean(el.value || '', 60)}"); nothing was typed`
+          };
         }
         typeInto(el, String(arg));
         // lite's own fill keeps the tab awake like a user's typing. prod3 (fault D2): it is

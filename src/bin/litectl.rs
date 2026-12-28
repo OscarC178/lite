@@ -165,27 +165,10 @@ fn main() {
                 println!("error: --file needs a path\nnext: litectl fill TARGET --file /path/to/post.txt");
                 std::process::exit(1);
             };
-            let pb = std::path::Path::new(&path);
-            if pb.components().any(|c| matches!(c, std::path::Component::Normal(s) if s.to_string_lossy().starts_with('.'))) {
-                println!("error: --file does not read hidden files or files in hidden folders");
-                std::process::exit(1);
-            }
-            let meta = match std::fs::metadata(pb) {
-                Ok(m) if m.is_file() && m.len() <= 100 * 1024 => m,
-                Ok(_) => {
-                    println!("error: --file takes a regular file of 100 KB or less");
-                    std::process::exit(1);
-                }
-                Err(e) => {
-                    println!("error: cannot read --file {path}: {e}");
-                    std::process::exit(1);
-                }
-            };
-            let _ = meta;
-            let text = match std::fs::read_to_string(pb) {
+            let text = match read_fill_file(&path) {
                 Ok(s) => s,
-                Err(e) => {
-                    println!("error: --file must be valid UTF-8: {e}");
+                Err(msg) => {
+                    println!("error: {msg}");
                     std::process::exit(1);
                 }
             };
@@ -461,8 +444,8 @@ fn no_controls(s: &str) -> String {
         .collect()
 }
 
-/// Turn a reply into short "key: value" text: lite's own fields first, then everything
-/// from the page between "--- page (untrusted) ..." and "--- end CODE".
+// Turn a reply into short "key: value" text: lite's own fields first, then everything
+// from the page between "--- page (untrusted) ..." and "--- end CODE".
 thread_local! {
     /// prod4 (minor): flags lite will adjust, said once in the first reply printed.
     static ADJUST: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
@@ -746,6 +729,23 @@ mod tests {
         v.as_object().unwrap().clone()
     }
     /// A `next:` line pasted into `steps` as it stands; text that is typed keeps its `#`.
+    #[test]
+    fn fill_file_rejects_hidden_symlink_target() {
+        let dir = std::env::temp_dir().join(format!("lite-fill-sec-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let hidden = dir.join(".secret.txt");
+        std::fs::write(&hidden, "top-secret-value").unwrap();
+        let link = dir.join("public-name.txt");
+        std::os::unix::fs::symlink(&hidden, &link).unwrap();
+        let err = super::read_fill_file(&link.to_string_lossy()).expect_err("symlink to hidden file must be refused");
+        assert!(err.contains("hidden"), "unexpected error: {err}");
+        let ok_file = dir.join("normal.txt");
+        std::fs::write(&ok_file, "hello post").unwrap();
+        assert_eq!(super::read_fill_file(&ok_file.to_string_lossy()).unwrap(), "hello post");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn a_next_line_is_a_step() {
         assert_eq!(as_step("litectl click \"Search\" # if that is the one"), "click \"Search\"");
@@ -3350,18 +3350,17 @@ fn look_parts(sock: &PathBuf, qs: &[String], limit: u64, cap: usize, stop: bool)
     let mut from = 0u64;
     let mut first: Option<serde_json::Map<String, serde_json::Value>> = None;
     let mut text = String::new();
-    let mut last_upto: Option<u64> = None;
     let mut mixed = false;
     loop {
         let mut a = base.clone();
         a.push("--from".into());
         a.push(from.to_string());
-        let mut o = ask(sock, "look", &a).ok_or("no answer from lite")?;
+        let o = ask(sock, "look", &a).ok_or("no answer from lite")?;
         if o.get("ok") != Some(&serde_json::Value::Bool(true)) {
             return Err(o.get("error").and_then(|e| e.as_str()).unwrap_or("look failed").to_string());
         }
         text.push_str(o.get("text").and_then(|t| t.as_str()).unwrap_or(""));
-        last_upto = o.get("given_upto").and_then(|g| g.as_u64());
+        let last_upto = o.get("given_upto").and_then(|g| g.as_u64());
         let next = o.get("next").and_then(|n| n.as_u64()).unwrap_or(0);
         let size = o.get("size").and_then(|n| n.as_u64()).unwrap_or(0);
         match &first {
@@ -4171,7 +4170,7 @@ fn parts_once(sock: &PathBuf, flag: &str, stop: bool) -> Option<(serde_json::Map
     let mut first: Option<serde_json::Map<String, serde_json::Value>> = None;
     let mut text = String::new();
     for _ in 0..60 {
-        let mut o = ask(sock, "read", &[flag.into(), "--from".into(), from.to_string()])?;
+        let o = ask(sock, "read", &[flag.into(), "--from".into(), from.to_string()])?;
         if o.get("ok") != Some(&serde_json::Value::Bool(true)) {
             return Some((o, false)); // refused: print lite's own reply
         }
@@ -4232,6 +4231,32 @@ fn parts_once(sock: &PathBuf, flag: &str, stop: bool) -> Option<(serde_json::Map
 /// or Continue) and goes on, up to 12 pages. When every item is done it presses
 /// `--submit NAME` if given (never by itself), then prints the page text as `look` does.
 /// r9u fix7: an action reply's `text_new` (a list of lines, or one string) as one line.
+/// Read UTF-8 text verbatim from a regular non-hidden file (max 100 KB).
+/// Resolves symlinks BEFORE checking for hidden path components and inspects metadata
+/// on the opened file handle to eliminate symlink bypass and TOCTOU races (CWE-61).
+fn read_fill_file(path: &str) -> Result<String, String> {
+    use std::io::Read;
+    let has_hidden = |p: &std::path::Path| {
+        p.components().any(|c| matches!(c, std::path::Component::Normal(s) if s.to_string_lossy().starts_with('.')))
+    };
+    let pb = std::path::Path::new(path);
+    if has_hidden(pb) {
+        return Err("--file does not read hidden files or files in hidden folders".into());
+    }
+    let real = std::fs::canonicalize(pb).map_err(|e| format!("cannot read --file {path}: {e}"))?;
+    if has_hidden(&real) {
+        return Err("--file does not follow links to hidden files or hidden folders".into());
+    }
+    let mut f = std::fs::File::open(&real).map_err(|e| format!("cannot read --file {path}: {e}"))?;
+    let meta = f.metadata().map_err(|e| format!("cannot inspect --file {path}: {e}"))?;
+    if !meta.is_file() || meta.len() > 100 * 1024 {
+        return Err("--file takes a regular file of 100 KB or less".into());
+    }
+    let mut text = String::new();
+    f.read_to_string(&mut text).map_err(|e| format!("--file must be valid UTF-8: {e}"))?;
+    Ok(text)
+}
+
 fn new_text(o: &serde_json::Map<String, serde_json::Value>) -> String {
     match o.get("text_new") {
         Some(serde_json::Value::String(t)) => t.clone(),

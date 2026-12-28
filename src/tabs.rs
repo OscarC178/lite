@@ -3066,7 +3066,7 @@ impl App {
                     if let (Some(u), Some(nd)) = (to.as_ref(), d.downcast_ref::<webkit6::NavigationPolicyDecision>()) {
                         let link = nd.navigation_action().map(|n| n.navigation_type() == webkit6::NavigationType::LinkClicked).unwrap_or(false);
                         #[cfg(target_os = "linux")]
-                        if a.popup_listed(id, u, nd.navigation_action().map(|mut n| n.is_user_gesture() || n.is_redirect()).unwrap_or(false)) {
+                        if a.popup_listed(id, u, nd.navigation_action().map(|n| n.is_user_gesture() || n.is_redirect()).unwrap_or(false)) {
                             d.ignore();
                             return true;
                         }
@@ -6168,16 +6168,21 @@ const SPLIT_PING_ID: u32 = u32::MAX - 1;
                 let Some(path) = r.args.first().cloned() else {
                     return reply(serde_json::json!({"ok":false,"error":"shot needs a file path ending in .png"}));
                 };
-                // Loop 1 (red team 6): only a full path ending in .png, not in a hidden
-                // folder, and never over a file that is not a picture (shot ~/.bashrc).
+                // Loop 1 (red team 6): only a full path ending in .png, not a symlink, not in a
+                // hidden folder, and never over a file that is not a picture (shot ~/.bashrc).
                 {
                     let p = std::path::Path::new(&path);
+                    let is_link = std::fs::symlink_metadata(p).map(|m| m.file_type().is_symlink()).unwrap_or(false);
+                    let parent_private = p.parent()
+                        .and_then(|d| std::fs::canonicalize(d).ok())
+                        .map(|d| private_path(&d))
+                        .unwrap_or(false);
                     let not_png = std::fs::File::open(p).ok().map(|mut f| {
                         let mut b = [0u8; 4];
                         std::io::Read::read(&mut f, &mut b).map(|n| n > 0 && &b != b"\x89PNG").unwrap_or(false)
                     }).unwrap_or(false);
-                    if !p.is_absolute() || !path.to_ascii_lowercase().ends_with(".png") || private_path(p) || not_png {
-                        return reply(serde_json::json!({"ok":false,"error":"shot takes a full path ending in .png, outside hidden folders, and does not replace a file that is not a PNG picture; nothing was written","next":"litectl shot /tmp/page.png"}));
+                    if !p.is_absolute() || !path.to_ascii_lowercase().ends_with(".png") || is_link || private_path(p) || parent_private || not_png {
+                        return reply(serde_json::json!({"ok":false,"error":"shot takes a full path ending in .png, not a symlink, outside hidden folders, and does not replace a file that is not a PNG picture; nothing was written","next":"litectl shot /tmp/page.png"}));
                     }
                 }
                 let Some(v) = self.target_of(&r).and_then(|i| self.view_of(i)) else {
@@ -6332,9 +6337,9 @@ const SPLIT_PING_ID: u32 = u32::MAX - 1;
             }
             // Tests only: what the profile button's menu shows. It opens nothing.
             "ui-profile" if r.session.is_none() || crate::signed::agent_only() => reply(crate::ui::test_profile(self)),
-            "ui-shot" => reply(crate::ui::test_shot(self, r.args.first().map(|s| s.as_str()).unwrap_or(""))),
-            "ui-addr-click" => reply(crate::ui::test_addr_click(self, r.args.first().map(|s| s == "blur").unwrap_or(false))),
-            "ui-wheel" => {
+            "ui-shot" if r.session.is_none() && !crate::signed::agent_only() => reply(crate::ui::test_shot(self, r.args.first().map(|s| s.as_str()).unwrap_or(""))),
+            "ui-addr-click" if r.session.is_none() && !crate::signed::agent_only() => reply(crate::ui::test_addr_click(self, r.args.first().map(|s| s == "blur").unwrap_or(false))),
+            "ui-wheel" if r.session.is_none() && !crate::signed::agent_only() => {
                 let dy: f64 = r.args.first().and_then(|s| s.parse().ok()).unwrap_or(1.0);
                 match self.current_view() {
                     Some(v) => {
@@ -6346,7 +6351,7 @@ const SPLIT_PING_ID: u32 = u32::MAX - 1;
                 }
             }
             // Tests only (round 7): what clicking tab N in the window's tab strip does.
-            "ui-tab" => match arg_id() {
+            "ui-tab" if r.session.is_none() && !crate::signed::agent_only() => match arg_id() {
                 Some(id) if self.tabs.borrow().iter().any(|t| t.id == id) => {
                     self.show(id, None);
                     reply(serde_json::json!({"ok":true}))

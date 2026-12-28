@@ -28,8 +28,31 @@ while [ $# -gt 0 ]; do
 done
 [ -n "$unit" ] || unit="run-$$"
 case "$unit" in *.service) ;; *) unit="$unit.service" ;; esac
+# Strictly reject traversal or unexpected characters in unit names (CWE-59).
+case "$unit" in
+  .*|*..*|*/*) echo "systemd-run shim: invalid unit name: $unit" >&2; exit 2 ;;
+esac
+if ! [[ "$unit" =~ ^[A-Za-z0-9_.@-]+$ ]]; then
+  echo "systemd-run shim: invalid unit name: $unit" >&2
+  exit 2
+fi
+# Ensure private, non-symlink state directory owned by the current user.
+if [ -L "$state" ]; then
+  echo "systemd-run shim: refusing symlinked state directory: $state" >&2
+  exit 1
+fi
+mkdir -m 700 -p "$state" || exit 1
+if [ ! -d "$state" ] || [ -L "$state" ] || [ ! -O "$state" ]; then
+  echo "systemd-run shim: unsafe state directory: $state" >&2
+  exit 1
+fi
+chmod 700 "$state"
+pidfile="$state/$unit.pid"
+if [ -L "$pidfile" ]; then
+  echo "systemd-run shim: refusing symlinked pid file: $pidfile" >&2
+  exit 1
+fi
 cg="$cgroot/$unit"
-mkdir -p "$state" || exit 1
 mkdir "$cg" || { echo "systemd-run shim: cannot make $cg" >&2; exit 1; }
 # cgroup v1 memory group for the cap, beside our own v1 memory group.
 memcg=""
@@ -53,7 +76,10 @@ done
     bash -c 'mount -t cgroup2 none /sys/fs/cgroup && exec "$@"' start "$@"
 ) &
 pid=$!
-echo "$pid" > "$state/$unit.pid"
+tmp_pid=$(mktemp "$state/.pid.XXXXXX") || exit 1
+chmod 600 "$tmp_pid"
+printf '%s\n' "$pid" > "$tmp_pid"
+mv -f "$tmp_pid" "$pidfile"
 trap 'kill -TERM "$pid" 2>/dev/null' TERM INT
 rc=0
 while :; do
@@ -61,12 +87,14 @@ while :; do
   kill -0 "$pid" 2>/dev/null || break
 done
 # KillMode=control-group: nothing of the unit outlives its main process.
-echo 1 > "$cg/cgroup.kill" 2>/dev/null
+if [ -e "$cg/cgroup.kill" ] && [ ! -L "$cg/cgroup.kill" ]; then
+  echo 1 > "$cg/cgroup.kill" 2>/dev/null
+fi
 for _ in $(seq 50); do
   find "$cg" -depth -type d -exec rmdir {} \; 2>/dev/null
   [ -d "$cg" ] || break
   sleep 0.1
 done
 [ -n "$memcg" ] && rmdir "$memcg" 2>/dev/null
-rm -f "$state/$unit.pid"
+rm -f "$pidfile"
 exit "$rc"

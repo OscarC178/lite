@@ -26,3 +26,16 @@ reviews:
         Tests live in a public repository. Flag any hardcoded personal home paths,
         real names, tokens, or calls that could affect a live user display instead
         of an isolated headless display.
+    - path: "cloud/**/*.sh"
+      instructions: |
+        Flag unvalidated unit or file names, path traversal, /tmp symlink races
+        (CWE-59), non-atomic PID writes, and unquoted shell expansions.
+    - path: "cloud/shim/*"
+      instructions: |
+        Flag unvalidated unit or file names, path traversal, /tmp symlink races
+        (CWE-59), non-atomic PID writes, and unquoted shell expansions.
+    - path: "src/**/*.js"
+      instructions: |
+        Flag any disclosure of <input type="password"> values in error messages or
+        logs (CWE-209), page-script leaks out of the isolated script world, or
+        unescaped DOM injection.

@@ -24,7 +24,31 @@ while [ $# -gt 0 ]; do
 done
 [ -n "$unit" ] || real
 case "$unit" in *.service) ;; *) unit="$unit.service" ;; esac
-pid=$(cat "$state/$unit.pid" 2>/dev/null || true)
+# Strictly reject traversal or unexpected characters in unit names (CWE-59).
+case "$unit" in
+  .*|*..*|*/*) echo "systemctl shim: invalid unit name: $unit" >&2; exit 2 ;;
+esac
+if ! [[ "$unit" =~ ^[A-Za-z0-9_.@-]+$ ]]; then
+  echo "systemctl shim: invalid unit name: $unit" >&2
+  exit 2
+fi
+# Refuse symlinked or foreign-owned state directory or PID file.
+if [ -L "$state" ] || { [ -e "$state" ] && [ ! -O "$state" ]; }; then
+  echo "systemctl shim: unsafe state directory: $state" >&2
+  exit 1
+fi
+pidfile="$state/$unit.pid"
+if [ -L "$pidfile" ]; then
+  echo "systemctl shim: refusing symlinked pid file: $pidfile" >&2
+  exit 1
+fi
+pid=""
+if [ -f "$pidfile" ] && [ -O "$pidfile" ]; then
+  raw_pid=$(cat "$pidfile" 2>/dev/null || true)
+  if [[ "$raw_pid" =~ ^[0-9]+$ ]]; then
+    pid="$raw_pid"
+  fi
+fi
 alive() { [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; }
 case "$verb" in
   show)
@@ -40,7 +64,9 @@ case "$verb" in
     alive || exit 0
     kill -TERM "$pid" 2>/dev/null
     for _ in $(seq 30); do alive || break; sleep 0.1; done
-    [ -e "$cgroot/$unit/cgroup.kill" ] && echo 1 > "$cgroot/$unit/cgroup.kill"
-    for _ in $(seq 50); do [ -e "$state/$unit.pid" ] || break; sleep 0.1; done ;;
+    if [ -e "$cgroot/$unit/cgroup.kill" ] && [ ! -L "$cgroot/$unit/cgroup.kill" ]; then
+      echo 1 > "$cgroot/$unit/cgroup.kill"
+    fi
+    for _ in $(seq 50); do [ -e "$pidfile" ] || break; sleep 0.1; done ;;
   *) real ;;
 esac
