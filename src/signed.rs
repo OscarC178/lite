@@ -606,6 +606,8 @@ impl App {
             let _ = std::fs::set_permissions(&base, std::fs::Permissions::from_mode(0o700));
         }
         let (d, c) = (data.to_string_lossy().to_string(), cache.to_string_lossy().to_string());
+        #[cfg(target_os = "linux")]
+        crate::diskcache::keep(&c);
         let s = NetworkSession::new(Some(&d), Some(&c));
         if let Some(cm) = s.cookie_manager() {
             cm.set_persistent_storage(&format!("{d}/cookies.sqlite"), webkit6::CookiePersistentStorage::Sqlite);

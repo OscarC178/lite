@@ -154,6 +154,41 @@ pub struct Seen {
     /// Its end was judged for one tab already: was it for memory? Tabs that share the process
     /// (a real pop-up and its opener) get the same answer.
     verdict: Option<bool>,
+    /// The kernel's own high-water mark of the tab's group, counted from when this process was
+    /// first seen: a page can rise and be killed between two readings.
+    top: Option<fs::File>,
+}
+
+/// `memory.peak` of the tab group `pid` is in, set to count from now. None outside a tab's
+/// group (the main one holds much else). A kernel that cannot set it counts the group's life.
+#[cfg(target_os = "linux")]
+fn high_water(pid: i32) -> Option<fs::File> {
+    use std::io::Write;
+    let own = fs::read_to_string(format!("/proc/{pid}/cgroup")).ok()?;
+    let dir = own.lines().find_map(|l| l.strip_prefix("0::"))?.trim().to_string();
+    let tab = dir.rsplit('/').next()?.strip_prefix('t')?;
+    tab.parse::<u32>().ok()?;
+    let p = format!("/sys/fs/cgroup{dir}/memory.peak");
+    match fs::OpenOptions::new().read(true).write(true).open(&p) {
+        Ok(mut f) => {
+            let _ = f.write_all(b"1");
+            Some(f)
+        }
+        Err(_) => fs::File::open(&p).ok(),
+    }
+}
+#[cfg(target_os = "macos")]
+fn high_water(_: i32) -> Option<fs::File> {
+    None
+}
+
+/// What a `high_water` file says now, in MB; 0 when it cannot be read.
+fn top_mb(f: &fs::File) -> u64 {
+    use std::io::{Read, Seek};
+    let (mut f, mut s) = (f, String::new());
+    let _ = f.rewind();
+    let _ = f.read_to_string(&mut s);
+    s.trim().parse::<u64>().unwrap_or(0) / 1_048_576
 }
 
 static WATCH: std::sync::Mutex<std::collections::BTreeMap<i32, Seen>> = std::sync::Mutex::new(std::collections::BTreeMap::new());
@@ -211,7 +246,7 @@ pub fn watch(pids: &[(i32, u64)], rise: Option<u64>) -> Vec<(i32, u64, u64)> {
         let s = w.entry(p).or_insert_with(|| Seen {
             // First seen while still young: all it holds is new.
             last: if age < RISE_SECS * 1000 { [(now, 0)].into() } else { Default::default() },
-            peak: 0, at: now, stopped: false, verdict: None,
+            peak: 0, at: now, stopped: false, verdict: None, top: high_water(p),
         });
         s.last.push_back((now, mb));
         while s.last.front().map(|f| now.duration_since(f.0).as_secs() >= RISE_SECS).unwrap_or(false) {
@@ -280,11 +315,30 @@ pub fn ended(own: &[i32], others: &[i32], limit: bool, kills: u64, seen: &std::c
     if let Some(s) = s.as_mut() {
         s.verdict = Some(memory);
     }
+    // Its process may not be the one lite had on record (a page loaded again gets a new one):
+    // the kernel takes the largest, so the largest that is no other tab's counts.
+    let peak = could_be(&gone, own, others).iter().filter_map(|p| w.get(p))
+        .map(|s| s.peak.max(s.top.as_ref().map(top_mb).unwrap_or(0))).fold(peak, u64::max);
     End { peak, stopped, memory }
+}
+
+/// The ended processes that may have been this tab's: its `own`, and any no other tab claims
+/// and no tab was told of.
+fn could_be(gone: &[(i32, u64, bool)], own: &[i32], others: &[i32]) -> Vec<i32> {
+    gone.iter().filter(|g| own.contains(&g.0) || (!g.2 && !others.contains(&g.0))).map(|g| g.0).collect()
 }
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn peak_of_a_process_not_on_record() {
+        // Loaded again by hand: the record still names the old process (234 MB), and the one
+        // the kernel ended reached 1917 MB.
+        let gone = [(10, 234, false), (11, 1917, false), (12, 1950, false), (13, 1999, true)];
+        assert_eq!(super::pick(&gone, &[10], &[12]), Some(10));
+        assert_eq!(super::could_be(&gone, &[10], &[12]), [10, 11]);
+    }
+
     #[test]
     fn rise_for_a_cap() {
         assert_eq!(super::runaway_rise(2048), Some(1000));

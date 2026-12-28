@@ -12,6 +12,8 @@
 mod cgroup;
 mod control;
 mod dialog;
+#[cfg(target_os = "linux")]
+mod diskcache;
 mod downloads;
 mod drive;
 mod fetch;
@@ -92,6 +94,8 @@ fn main() {
         let (data, cache) = (format!("{base}/data"), format!("{base}/cache"));
         let _ = std::fs::create_dir_all(&data);
         let _ = std::fs::create_dir_all(&cache);
+        #[cfg(target_os = "linux")]
+        diskcache::keep(&cache);
         let ses = NetworkSession::new(Some(&data), Some(&cache));
         // Cookies are kept on disk (LITE_COOKIES=memory: as before, forgotten when lite
         // closes). WebKitGTK keeps them in memory unless told where to store them, so

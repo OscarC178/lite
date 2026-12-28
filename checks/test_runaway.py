@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Checks for a tab that runs away with memory (27 December 2026).
 
-  test_runaway.py [person] [agent] [loop] [heal] [two] [calm]     (none named: all)
+  test_runaway.py [person] [agent] [loop] [heal] [two] [calm] [picture] [peak]     (none named: all)
   CAP=2048 test_runaway.py calm fast     the guard at the real cap (it does nothing under a
                                          small one); takes that much memory, so by name only
 
@@ -10,7 +10,7 @@ LITECTL=/path/to/litectl picks the build. Local stand-ins only, each in a lite c
 are real mouse events (realinput.py). SHOTS=FOLDER keeps pictures (needs grim).
 The runaway guard is on here, though off as lite comes; GUARD=off: without it.
 ROUNDS=N: how often `two` and each page of `calm` are tried (2 and 5)."""
-import http.server, json, os, re, signal, socket, subprocess as sp, sys, threading, time
+import functools, http.server, json, os, random, re, signal, socket, subprocess as sp, sys, threading, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from test_scorecard import check, rows
 import test_popup as P
@@ -40,6 +40,42 @@ PAGES = {
     "/heavy": "<title>Heavy</title><p id=o>filling</p><script>k=[];t=setInterval(()=>{k.push(new Uint8Array(6e6).fill(7));if(k.length>99){clearInterval(t);o.textContent='full and well'}},100)</script>",
 }
 
+# A post in a feed with a large animated picture: as it is; arriving slowly; decoded by the page's own script.
+WORDS = "<p>" + "Some words of a post, as people write them. " * 12 + "</p>"
+for n, src, js in (("/post", "/quick.gif", ""), ("/post-slow", "/slow.gif", ""), ("/post-decode", "/decode.gif", "<script>setInterval(()=>document.images[0].decode(),300)</script>"), ("/post-async", "/async.gif", "")):
+    PAGES[n] = f"<title>Post</title><body style='width:600px;margin:auto'>{WORDS}<img src={src} width=550{' decoding=async' if 'async' in n else ''}>{WORDS}{js}"
+
+
+@functools.cache
+def picture(side=1280, frames=300, patch=40):
+    """An animated GIF: a still ground with a patch of noise that moves, 20 frames a second."""
+    def lzw(px):     # 3-bit pixels
+        out, acc, nb, size, d, w = bytearray(), 0, 0, 4, {(i,): i for i in range(8)}, ()
+        def put(c):
+            nonlocal acc, nb
+            acc |= c << nb; nb += size
+            while nb >= 8: out.append(acc & 255); acc >>= 8; nb -= 8
+        put(8); nxt = 10; cur = None; d = {}
+        for p in px:
+            if cur is None: cur = p; continue
+            k = (cur, p)
+            if k in d: cur = d[k]; continue
+            put(cur); d[k] = nxt; nxt += 1; cur = p
+            if nxt - 1 == 1 << size and size < 12: size += 1
+            if nxt == 4096: put(8); d = {}; nxt = 10; size = 4
+        put(cur); nxt += 1
+        if nxt - 1 == 1 << size and size < 12: size += 1
+        put(9)
+        if nb: out.append(acc & 255)
+        return b"\3" + b"".join(bytes([len(out[i:i + 255])]) + out[i:i + 255] for i in range(0, len(out), 255)) + b"\0"
+    u, rnd = (lambda n: n.to_bytes(2, "little")), random.Random(1)
+    b = b"GIF89a" + u(side) * 2 + b"\xf2\0\0" + bytes(v for i in range(8) for v in (i * 36, 255 - i * 30, 90 + i * 20)) + b"!\xff\x0bNETSCAPE2.0\3\1\0\0\0"
+    for f in range(frames):
+        x, y, w = (0, 0, side) if not f else (f * 37 % (side - patch), f * 91 % (side - patch), patch)
+        b += b"!\xf9\4\4" + u(5) + b"\0\0" + b"," + u(x) + u(y) + u(w) * 2 + b"\0" + lzw([3] * (w * w) if not f else [rnd.randrange(8) for _ in range(w * w)])
+    return b + b";"
+
+
 PAGES["/once220"] = PAGES["/once500"].replace("i<50", "i<22"); PAGES["/churn130"] = PAGES["/churn300"].replace("3e8", "1.3e8")
 
 
@@ -47,6 +83,10 @@ class H(http.server.BaseHTTPRequestHandler):
     def log_message(self, *a): pass
     def do_GET(self):
         SEEN.append((time.time(), self.headers["Host"].split(":")[0], self.path))
+        if self.path.endswith(".gif"):
+            b = picture(); self.send_response(200); self.send_header("Content-Type", "image/gif"); self.send_header("Cache-Control", "max-age=3600"); self.send_header("Content-Length", str(len(b))); self.end_headers()
+            for i in range(0, len(b), 1 + len(b) // 60): self.wfile.write(b[i:i + 1 + len(b) // 60]); self.wfile.flush(); time.sleep(.05 if "slow" in self.path else 0)
+            return
         js = self.path.endswith(".js"); b = (("window.o&&(o.textContent='tag ran')" if js else "<!doctype html><meta charset=utf-8>" + PAGES.get(self.path, "")) if self.path != "/dot.png" else "").encode()
         self.send_response(200); self.send_header("Content-Type", "text/javascript" if js else "text/html; charset=utf-8"); self.send_header("Content-Length", str(len(b))); self.end_headers(); self.wfile.write(b)
 
@@ -67,6 +107,16 @@ class Lite(P.Lite):
     def kills(self):
         cg = sp.run(["systemctl", "--user", "show", "-P", "ControlGroup", self.unit], capture_output=True, text=True).stdout.strip()
         return int(re.search(r"oom_kill (\d+)", open("/sys/fs/cgroup" + cg + "/memory.events").read())[1])
+    def page_mb(self):
+        """What the largest page process holds, in memory and swap."""
+        cg = sp.run(["systemctl", "--user", "show", "-P", "ControlGroup", self.unit], capture_output=True, text=True).stdout.strip(); top = 0
+        for d, _, _ in os.walk("/sys/fs/cgroup" + cg):
+            for p in open(d + "/cgroup.procs").read().split():
+                try:
+                    st = open(f"/proc/{p}/status").read()
+                    if "WebKitWebP" in st: top = max(top, sum(int(x) for x in re.findall(r"^Vm(?:RSS|Swap):\s+(\d+)", st, re.M)) >> 10)
+                except OSError: pass
+        return top
     def lines(self, word): return [x.strip() for x in open(self.log) if word in x]
 
 
@@ -193,13 +243,39 @@ def fast():
         print(f"     kernel kills {l.kills()};", "; ".join(x[6:] for x in l.lines("runaway guard:")) or "the guard stopped none", *l.lines("out of memory"), sep="\n     ", flush=True)
 
 
-ALL = ["person", "agent", "loop", "heal", "two", "calm"]
+def picture_part():
+    """A large animated picture (300 frames of 6.5 MB) costs a few frames, plays, and is still
+    cached on disk. Build 16 kept every frame and was killed within 3 s of it arriving."""
+    size = len(picture()) >> 10
+    for page, gif in (("/post", "/quick.gif"), ("/post-slow", "/slow.gif"), ("/post-decode", "/decode.gif"), ("/post-async", "/async.gif")):
+        with Lite("pic") as l:
+            l("look", C + "/tag"); SEEN.clear(); l.ui("ui-type", A + page); l.ui("ui-key", "Return"); top, end = 0, time.time() + (10 if "slow" in page else 7)
+            while time.time() < end: top = max(top, l.page_mb()); time.sleep(.1)
+            see = lambda: sp.run(["grim", "-g", "360,200 500x400", "-"], capture_output=True).stdout
+            a = see(); time.sleep(.4); b = see()
+            check(f"picture: {page[1:]}, {size} KB, 300 frames: at most 600 MB, no kill", top < 600 and not l.kills() and loads(page) == 1, (top, l.kills(), loads(page))); print(f"     the page reached {top} MB", flush=True)
+            check(f"picture: {page[1:]}: and it plays", a and a != b)
+            l.ui("ui-type", A + "/tag"); l.ui("ui-key", "Return"); time.sleep(1); l("open", A + page); time.sleep(1); check(f"picture: {page[1:]}: a second visit takes it from the disk cache", loads(gif) == 1 and loads(page) == 2, SEEN)
+
+
+def peak():
+    """The peak in the message is what the page reached, also for a page loaded again by hand."""
+    with Lite("peak") as l:
+        l("look", C + "/tag"); SEEN.clear(); l("open", A + "/run"); wait(lambda: loads("/run") == 2 and l.crash().get("open"), 20); time.sleep(.5)
+        for r in range(4):
+            m = l.crash(); mb = int((re.search(r"reached (\d+) MB", m.get("text", "")) or [0, 0])[1])
+            check(f"peak: crash {r + 1}: says at least two thirds of the {CAP} MB cap", mb * 3 >= CAP * 2, m.get("text")); print(f"     it says {mb} MB", flush=True)
+            if r == 3 or not m.get("buttons"): break
+            n = loads("/run"); x, y = m["buttons"][0]["at"]; IN.click(x + 1, y + 26); wait(lambda: loads("/run") > n, 5); wait(lambda: l.crash().get("open"), 15); time.sleep(.5)
+
+
+ALL = ["person", "agent", "loop", "heal", "two", "calm", "picture", "peak"]
 if __name__ == "__main__":
     for n in (1, 2, 3):
         s = http.server.ThreadingHTTPServer((f"127.0.0.{n}", PORT), H); s.daemon_threads = True; threading.Thread(target=s.serve_forever, daemon=True).start()
     IN = Input()
     for n in sys.argv[1:] or ALL:
         SEEN.clear()
-        try: globals()[n]()
+        try: globals()["picture_part" if n == "picture" else n]()
         except Exception as e: check(f"{n}: ran to its end", False, repr(e))
     print(f"{sum(rows)} of {len(rows)} passed"); sys.exit(0 if all(rows) else 1)
