@@ -72,9 +72,16 @@ thread_local! {
     static FAILED: RefCell<HashMap<u32, String>> = RefCell::new(HashMap::new());
 }
 
-/// History is on unless LITE_HISTORY=off or LITE_PROD1=off.
+static FORCE_OFF: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Turn history off for this process (used by --incognito windows).
+pub fn force_off() {
+    FORCE_OFF.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// History is on unless LITE_HISTORY=off, LITE_PROD1=off, or --incognito is set.
 pub fn enabled() -> bool {
-    crate::tabs::setting("LITE_HISTORY", true)
+    !FORCE_OFF.load(std::sync::atomic::Ordering::Relaxed) && crate::tabs::setting("LITE_HISTORY", true)
 }
 
 fn now() -> u64 {

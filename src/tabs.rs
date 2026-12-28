@@ -2871,6 +2871,22 @@ impl App {
                         .and_then(|n| n.navigation_action())
                         .and_then(|n| n.request())
                         .and_then(|q| q.uri());
+                    // Local New Tab home page quick actions (never callable from web pages).
+                    if let Some(u) = to.as_ref() {
+                        let from = wv.uri().map(|s| s.to_ascii_lowercase()).unwrap_or_default();
+                        if u.starts_with("lite-action://") {
+                            d.ignore();
+                            if crate::home::is_home_url(&from) {
+                                match u.trim() {
+                                    "lite-action://split-preset" => crate::ui::open_split_preset(&a),
+                                    "lite-action://incognito" => crate::ui::launch_incognito(),
+                                    "lite-action://history" => if crate::history::enabled() { crate::ui::history_window(&a) },
+                                    _ => {}
+                                }
+                            }
+                            return true;
+                        }
+                    }
                     // prod5 (fault 6, LITE_FILE_GUARD): a web page may not take its tab to
                     // a local file (file:), whatever WebKit itself would allow.
                     if let Some(u) = to.as_ref() {

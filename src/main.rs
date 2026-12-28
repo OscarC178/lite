@@ -9,6 +9,7 @@
 //!     never frozen with a tab.
 //!  3. Only then open tabs; each tab's web process is born in its own cgroup.
 
+mod bookmarks;
 mod cgroup;
 mod control;
 mod dialog;
@@ -51,19 +52,28 @@ fn main() {
     let mut debug = false;
     let mut profile: Option<String> = std::env::var("LITE_PROFILE").ok();
     let mut ephemeral = false;
+    let mut incognito = false;
     let mut urls = vec![];
     let mut it = std::env::args().skip(1);
     while let Some(a) = it.next() {
         match a.as_str() {
             "--debug" => debug = true,
             "--ephemeral" => ephemeral = true,
+            "--incognito" => {
+                ephemeral = true;
+                incognito = true;
+            }
             "--profile" => profile = it.next(),
             "-h" | "--help" => {
-                println!("lite [--debug] [--profile DIR | --ephemeral] [URL...]\nStart it with ./run.sh so tabs can be frozen.");
+                println!("lite [--debug] [--profile DIR | --ephemeral | --incognito] [URL...]\nStart it with ./run.sh so tabs can be frozen.");
                 return;
             }
             u => urls.push(u.to_string()),
         }
+    }
+    if incognito {
+        history::force_off();
+        ui::set_incognito(true);
     }
 
     // 1. cgroup tree. Without one (not started by run.sh) tabs are awake or asleep only.
@@ -205,10 +215,11 @@ fn main() {
 
     // prod5 (fault 1): panics are recorded (message, place, backtrace) for the guard.
     control::install_panic_hook();
+    bookmarks::init(profile_dir.as_deref());
     let ui = ui::build();
     let (reload_btn, new_tab_btn) = (ui.reload.clone(), ui.new_tab.clone());
     // prod3 (fault B2): what to reopen from the last session (read before tabs exist).
-    let (restore, why, restore_posts) = session::init4(profile_dir.as_deref());
+    let (restore, why, restore_posts) = if incognito { (vec![], "", vec![]) } else { session::init4(profile_dir.as_deref()) };
     // prod8 (LITE_RESTORE_OWNER): the agent session each of those tabs belonged to.
     let restore_owners = session::owners(profile_dir.as_deref());
     let app = tabs::App::new(ui, ctx, ses, settings, cg, debug, profile_dir);

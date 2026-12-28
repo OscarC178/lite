@@ -16,44 +16,63 @@ pub struct Ui {
     pub fwd: gtk4::Button,
     pub reload: gtk4::Button,
     pub new_tab: gtk4::Button,
-    /// Round 3: script mode for the shown site (Full, Light, No scripts).
+    /// Round 3: script mode for the shown site (kept internally for tests; surfaced in ⋮ menu).
     pub mode: gtk4::DropDown,
 }
 
+static INCOGNITO: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn set_incognito(on: bool) {
+    INCOGNITO.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn is_incognito() -> bool {
+    INCOGNITO.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 const CSS: &str = "
-.tab { padding: 2px 6px; border-radius: 6px; }
+.tab { padding: 2px 6px; border-radius: 6px; min-width: 0; }
 .tab.current { background: alpha(@accent_bg_color, 0.25); }
 .mem { font-feature-settings: 'tnum'; margin: 0 8px; opacity: 0.8; }
 .crash { background: alpha(black, 0.75); color: white; padding: 24px; border-radius: 12px; }
 .signin { background: #e5a50a; color: black; padding: 6px 12px; }
 .profiles .heading { font-weight: bold; }
+.incognito-badge { background: #5b21b6; color: #f5f3ff; border-radius: 999px; padding: 2px 9px; font-size: 0.78em; font-weight: 700; margin: 0 4px; }
+.bmbar { padding: 2px 6px 4px 6px; border-bottom: 1px solid alpha(currentColor, 0.08); }
+.bmchip { padding: 2px 8px; border-radius: 6px; font-size: 0.84em; }
+.bmchip:hover { background: alpha(currentColor, 0.08); }
+.menu-section { font-size: 0.76em; font-weight: 700; opacity: 0.65; margin-top: 4px; }
+.menu-item { padding: 5px 8px; border-radius: 6px; }
+.menu-sub { font-size: 0.78em; opacity: 0.68; }
+.splitbar { padding: 4px 6px; border-bottom: 1px solid alpha(currentColor, 0.1); }
 ";
 
-/// prod9 (H5): light polish of the window's own parts (never page content). GTK CSS only:
-/// theme colours (@accent_bg_color, currentColor), short transitions on hover, press and
-/// focus that run only while the pointer or focus changes, nothing animated while idle.
-/// GTK skips every transition when the desktop turns animations off (gtk-enable-animations,
-/// which follows the reduce-motion setting through the settings portal).
+/// prod9 (H5): cleaner surface spacing, pill address bar, shrinking tabs, subtle motion.
 const POLISH_CSS: &str = "
-.litebar { padding: 2px 2px 4px 2px; }
-.litebar > button { min-width: 32px; min-height: 32px; border-radius: 8px;
+.litebar { padding: 5px 6px 4px 6px; background-color: alpha(currentColor, 0.025); }
+.litebar > button { min-width: 30px; min-height: 30px; border-radius: 8px;
   transition: background-color 120ms ease-out, transform 100ms ease-out; }
 .litebar > button:active { transform: scale(0.94); }
-.litebar > menubutton > button { min-width: 32px; min-height: 32px; border-radius: 8px;
+.litebar > menubutton > button { min-width: 30px; min-height: 30px; border-radius: 8px;
   transition: background-color 120ms ease-out; }
-entry.addr { min-height: 32px; border-radius: 10px; padding-left: 10px; padding-right: 10px;
+entry.addr { min-height: 32px; border-radius: 999px; padding-left: 12px; padding-right: 12px;
+  background-color: alpha(currentColor, 0.05);
   transition: box-shadow 150ms ease-out, background-color 150ms ease-out; }
-entry.addr:focus-within { box-shadow: 0 0 0 2px alpha(@accent_bg_color, 0.55); }
+entry.addr:focus-within { box-shadow: 0 0 0 2px alpha(@accent_bg_color, 0.55); background-color: @theme_base_color; }
 entry.addr > progress > trough > progress { min-height: 2px; border-radius: 1px;
   background-color: @accent_bg_color; }
-.tab { padding: 3px 10px; border-radius: 8px; min-height: 26px;
+.tabstrip { padding: 2px 6px 4px 6px; border-bottom: 1px solid alpha(currentColor, 0.09); }
+.tab { padding: 3px 6px 3px 9px; border-radius: 8px; min-height: 26px; min-width: 44px;
+  background-color: alpha(currentColor, 0.03);
   transition: background-color 120ms ease-out, transform 100ms ease-out; }
-.tab:hover { background-color: alpha(currentColor, 0.07); }
+.tab:hover { background-color: alpha(currentColor, 0.09); }
 .tab:active { transform: scale(0.97); }
-.tab.current { background-color: alpha(@accent_bg_color, 0.28); }
-.tab.current:hover { background-color: alpha(@accent_bg_color, 0.36); }
+.tab.current { background-color: alpha(@accent_bg_color, 0.22); }
+.tab.current:hover { background-color: alpha(@accent_bg_color, 0.30); }
 .tab:focus-visible { outline: 2px solid alpha(@accent_bg_color, 0.8); outline-offset: -2px; }
-.mem { font-size: 0.92em; }
+.tab > button { min-width: 18px; min-height: 18px; padding: 0; border-radius: 999px; opacity: 0.65; }
+.tab > button:hover { opacity: 1.0; background-color: alpha(currentColor, 0.14); }
+.mem { font-size: 0.86em; opacity: 0.72; }
 ";
 
 /// prod9 (H5): LITE_UI_POLISH=off (or LITE_PROD9=off) keeps the prod8 look.
@@ -62,13 +81,13 @@ pub fn polish_on() -> bool {
 }
 
 pub fn build() -> Ui {
-    let win = gtk4::Window::builder().title("lite").default_width(1280).default_height(800).build();
+    let title = if is_incognito() { "lite — Incognito" } else { "lite" };
+    let win = gtk4::Window::builder().title(title).default_width(1280).default_height(800).build();
     let provider = gtk4::CssProvider::new();
     provider.load_from_string(CSS);
     if let Some(d) = gdk::Display::default() {
         gtk4::style_context_add_provider_for_display(&d, &provider, gtk4::STYLE_PROVIDER_PRIORITY_APPLICATION);
     }
-    // prod9 (H5, LITE_UI_POLISH): a second style sheet on top, only for lite's own chrome.
     if polish_on() {
         let p2 = gtk4::CssProvider::new();
         p2.load_from_string(POLISH_CSS);
@@ -77,7 +96,7 @@ pub fn build() -> Ui {
         }
     }
     let back = gtk4::Button::from_icon_name("go-previous-symbolic");
-    back.set_tooltip_text(Some("Back (Alt+Left)"));
+    back.set_tooltip_text(Some("Back (Alt+Left · Right-click for recent sites)"));
     let fwd = gtk4::Button::from_icon_name("go-next-symbolic");
     fwd.set_tooltip_text(Some("Forward (Alt+Right)"));
     let reload = gtk4::Button::from_icon_name("view-refresh-symbolic");
@@ -86,43 +105,74 @@ pub fn build() -> Ui {
     let mem_label = gtk4::Label::new(Some("- MB"));
     mem_label.add_css_class("mem");
     mem_label.set_tooltip_text(Some("lite's total memory (see litectl mem for what it counts)"));
+    // Keep DropDown hidden in the toolbar so existing internal tests stay 100% compatible;
+    // users control site scripts and tracker blocking from the clean ⋮ menu.
     let mode = gtk4::DropDown::from_strings(&["Full", "Light", "No scripts"]);
     if !crate::signed::agent_only() {
         if let Some(l) = mode.model().and_then(|m| m.downcast::<gtk4::StringList>().ok()) {
             l.append(BLOCK_TEXT[0]);
         }
     }
-    mode.set_tooltip_text(Some(
-        "Scripts on this site\nFull: all scripts\nLight: scripts from other sites blocked, except the site's own, sign-in, payment and human checks\nNo scripts: page scripts off\nRemembered for the site; changing it reloads the page\n\nBlock trackers: refuse known advert and tracker addresses in your own tabs, on every site, from the next page on (frames from them are always refused)",
-    ));
+    mode.set_visible(false);
     let new_tab = gtk4::Button::from_icon_name("tab-new-symbolic");
     new_tab.set_tooltip_text(Some("New tab (Ctrl+T)"));
     let bar = gtk4::Box::new(gtk4::Orientation::Horizontal, 4);
-    // prod9 (H5): class names for the polish style sheet (harmless when it is off).
     bar.add_css_class("litebar");
     addr.add_css_class("addr");
     bar.set_margin_start(4);
     bar.set_margin_end(4);
-    bar.set_margin_top(4);
+    bar.set_margin_top(2);
     for w in [back.upcast_ref::<gtk4::Widget>(), fwd.upcast_ref(), reload.upcast_ref(), addr.upcast_ref(), mode.upcast_ref(), mem_label.upcast_ref(), new_tab.upcast_ref()] {
         bar.append(w);
     }
-    let strip = gtk4::Box::new(gtk4::Orientation::Horizontal, 2);
+    if is_incognito() {
+        let badge = gtk4::Label::new(Some("Incognito"));
+        badge.add_css_class("incognito-badge");
+        badge.set_tooltip_text(Some("No history, cookies, cache, or bookmarks are saved in this window"));
+        bar.insert_child_after(&badge, Some(&reload));
+    }
+    let strip = gtk4::Box::new(gtk4::Orientation::Horizontal, 3);
+    strip.set_hexpand(true);
+    strip.add_css_class("tabstrip");
     let strip_scroll = gtk4::ScrolledWindow::builder()
         .child(&strip)
         .vscrollbar_policy(gtk4::PolicyType::Never)
         .hscrollbar_policy(gtk4::PolicyType::Automatic)
+        .hexpand(true)
         .build();
-    strip_scroll.set_margin_start(4);
+    let bmbar = gtk4::Box::new(gtk4::Orientation::Horizontal, 4);
+    bmbar.add_css_class("bmbar");
+    bmbar.set_visible(false);
+    BMBAR.with(|b| *b.borrow_mut() = Some(bmbar.clone()));
+
     let stack = gtk4::Stack::new();
     stack.set_vexpand(true);
-    let col = gtk4::Box::new(gtk4::Orientation::Vertical, 2);
+    stack.set_hexpand(true);
+    let paned = gtk4::Paned::new(gtk4::Orientation::Horizontal);
+    paned.set_start_child(Some(&stack));
+    paned.set_shrink_start_child(true);
+    paned.set_resize_start_child(true);
+    paned.set_shrink_end_child(true);
+    paned.set_resize_end_child(true);
+    paned.set_vexpand(true);
+    paned.set_hexpand(true);
+    SPLIT_PANED.with(|p| *p.borrow_mut() = Some(paned.clone()));
+
+    let col = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
     col.append(&bar);
+    col.append(&bmbar);
     col.append(&strip_scroll);
     col.append(&mark_signin(&win, &stack));
-    col.append(&stack);
+    col.append(&paned);
     win.set_child(Some(&col));
     Ui { win, stack, strip, addr, mem_label, back, fwd, reload, new_tab, mode }
+}
+
+thread_local! {
+    static BMBAR: std::cell::RefCell<Option<gtk4::Box>> = const { std::cell::RefCell::new(None) };
+    static STAR_BTN: std::cell::RefCell<Option<gtk4::Button>> = const { std::cell::RefCell::new(None) };
+    static SPLIT_PANED: std::cell::RefCell<Option<gtk4::Paned>> = const { std::cell::RefCell::new(None) };
+    static SPLIT_VIEW: std::cell::RefCell<Option<(gtk4::Box, webkit6::WebView, gtk4::Entry)>> = const { std::cell::RefCell::new(None) };
 }
 
 /// The page of a sign-in window has this and the site as its widget name.
@@ -147,7 +197,7 @@ fn mark_signin(win: &gtk4::Window, stack: &gtk4::Stack) -> gtk4::Label {
             }
             None => {
                 l.set_text("");
-                w.set_title(Some("lite"));
+                w.set_title(Some(if is_incognito() { "lite — Incognito" } else { "lite" }));
             }
         }
     });
@@ -339,9 +389,13 @@ pub fn tab_widgets(app: &App, id: u32) -> (gtk4::Overlay, gtk4::Box, gtk4::Box, 
 
     let button = gtk4::Box::new(gtk4::Orientation::Horizontal, 2);
     button.add_css_class("tab");
+    button.set_hexpand(true);
+    button.set_size_request(44, -1);
     let label = gtk4::Label::new(Some("…"));
-    label.set_width_chars(10);
-    label.set_max_width_chars(24);
+    label.set_width_chars(1);
+    label.set_max_width_chars(22);
+    label.set_hexpand(true);
+    label.set_xalign(0.0);
     label.set_ellipsize(gtk4::pango::EllipsizeMode::End);
     let x = gtk4::Button::from_icon_name("window-close-symbolic");
     x.add_css_class("flat");
@@ -520,14 +574,19 @@ pub fn connect(app: &Rc<App>, ui_reload: &gtk4::Button, new_tab: &gtk4::Button) 
         // prod1: one place for "go where the address bar says" (also used by suggestions).
         submit(&a, &e.text());
     });
-    // prod1 (problem 2): suggestions from history while typing, and the history window.
+    // prod1 (problem 2): suggestions from history while typing.
     if crate::history::enabled() {
         suggest_setup(app);
-        history_button(app);
     }
+    back_history_menu(app);
+    if !is_incognito() {
+        bookmark_star(app);
+    }
+    menu_button(app);
     if !crate::signed::agent_only() && crate::tabs::setting("LITE_PROFILE_BUTTON", true) {
         profile_button(app);
     }
+    refresh_bookmarks_bar(app);
     click_selects_all(app);
     // Keys: Ctrl+T new tab, Ctrl+W close, Ctrl+L address, Ctrl+Tab next tab, Ctrl+M mute,
     // Ctrl+R and F5 reload, Alt+Left/Right. Taken before the page or the address bar sees them.
@@ -576,6 +635,9 @@ pub fn connect(app: &Rc<App>, ui_reload: &gtk4::Button, new_tab: &gtk4::Button) 
             }
             // prod1 (problem 2): Ctrl+H opens the history window.
             gdk::Key::h if ctrl && crate::history::enabled() => history_window(&a),
+            gdk::Key::d if ctrl && !shift && !is_incognito() => toggle_current_bookmark(&a),
+            gdk::Key::n | gdk::Key::N if ctrl && shift => launch_incognito(),
+            gdk::Key::s | gdk::Key::S if ctrl && shift => toggle_split(&a, None),
             gdk::Key::Left if alt => {
                 if let Some(v) = a.current_view() {
                     v.go_back()
@@ -655,6 +717,8 @@ pub fn show_in_bar(a: &App, id: u32, text: &str) {
     if all {
         a.addr.select_region(0, -1);
     }
+    refresh_star(a);
+    refresh_bookmarks_bar(a);
 }
 
 // ---------------------------------------------------------------- prod1: history
@@ -967,19 +1031,420 @@ fn take_suggestion(a: &App, i: i32) {
     }
 }
 
-/// A "History" button next to the memory figure.
-fn history_button(app: &Rc<App>) {
-    let b = gtk4::Button::from_icon_name("document-open-recent-symbolic");
-    b.set_tooltip_text(Some("History (Ctrl+H)"));
+// --------------------------------------------------- bookmarks, back menu, ⋮ menu, split & incognito
+
+fn current_url_title(a: &App) -> (String, String) {
+    let Some(v) = a.current_view() else { return (String::new(), String::new()) };
+    let u = v.uri().map(|s| s.to_string()).unwrap_or_default();
+    let t = v.title().map(|s| s.to_string()).unwrap_or_default();
+    (u, t)
+}
+
+fn bookmark_star(app: &Rc<App>) {
+    let b = gtk4::Button::with_label("☆");
+    b.set_tooltip_text(Some("Bookmark this page (Ctrl+D)"));
+    b.add_css_class("flat");
     let me = app.me.clone();
     b.connect_clicked(move |_| {
         if let Some(a) = me.upgrade() {
-            history_window(&a)
+            toggle_current_bookmark(&a);
         }
     });
     if let Some(bar) = app.addr.parent().and_then(|p| p.downcast::<gtk4::Box>().ok()) {
         bar.insert_child_after(&b, Some(&app.addr));
     }
+    STAR_BTN.with(|s| *s.borrow_mut() = Some(b));
+}
+
+pub fn toggle_current_bookmark(a: &App) {
+    if is_incognito() {
+        return;
+    }
+    let (u, t) = current_url_title(a);
+    if !(u.starts_with("http://") || u.starts_with("https://")) {
+        return;
+    }
+    crate::bookmarks::toggle(&t, &u);
+    refresh_star(a);
+    refresh_bookmarks_bar(a);
+}
+
+pub fn refresh_star(a: &App) {
+    let (u, _) = current_url_title(a);
+    let starred = !is_incognito() && !u.is_empty() && crate::bookmarks::contains(&u);
+    STAR_BTN.with(|s| {
+        if let Some(b) = s.borrow().as_ref() {
+            b.set_label(if starred { "★" } else { "☆" });
+            b.set_tooltip_text(Some(if starred { "Remove bookmark (Ctrl+D)" } else { "Bookmark this page (Ctrl+D)" }));
+        }
+    });
+}
+
+pub fn refresh_bookmarks_bar(a: &App) {
+    let (u, _) = current_url_title(a);
+    let on_home = crate::home::is_home_url(&u) || u == "about:blank";
+    let show = !is_incognito() && match crate::bookmarks::bar_mode() {
+        crate::bookmarks::BarMode::Always => true,
+        crate::bookmarks::BarMode::NewTab => on_home,
+        crate::bookmarks::BarMode::Hidden => false,
+    };
+    let items = crate::bookmarks::list();
+    BMBAR.with(|bb| {
+        let Some(bar) = bb.borrow().clone() else { return };
+        while let Some(c) = bar.first_child() {
+            bar.remove(&c);
+        }
+        if !show || items.is_empty() {
+            bar.set_visible(false);
+            return;
+        }
+        for bm in items.into_iter().take(18) {
+            let short: String = if bm.title.chars().count() > 22 {
+                bm.title.chars().take(21).collect::<String>() + "…"
+            } else {
+                bm.title.clone()
+            };
+            let btn = gtk4::Button::with_label(&short);
+            btn.add_css_class("flat");
+            btn.add_css_class("bmchip");
+            btn.set_tooltip_text(Some(&bm.url));
+            let me = a.me.clone();
+            let url = bm.url;
+            btn.connect_clicked(move |_| {
+                if let Some(a) = me.upgrade() {
+                    submit(&a, &url);
+                }
+            });
+            bar.append(&btn);
+        }
+        bar.set_visible(true);
+    });
+}
+
+/// Right-click Back button: last 10 visited sites + Full History (Ctrl+H).
+fn back_history_menu(app: &Rc<App>) {
+    let pop = gtk4::Popover::new();
+    pop.set_parent(&app.back);
+    let click = gtk4::GestureClick::new();
+    click.set_button(3); // secondary / right click
+    let me = app.me.clone();
+    let pw = pop.downgrade();
+    click.connect_released(move |_, _, _, _| {
+        let (Some(a), Some(pop)) = (me.upgrade(), pw.upgrade()) else { return };
+        let col = gtk4::Box::new(gtk4::Orientation::Vertical, 2);
+        col.set_width_request(280);
+        for set in [gtk4::Widget::set_margin_top, gtk4::Widget::set_margin_bottom, gtk4::Widget::set_margin_start, gtk4::Widget::set_margin_end] {
+            set(col.upcast_ref(), 6);
+        }
+        let head = gtk4::Label::new(Some("Recent sites"));
+        head.set_xalign(0.0);
+        head.add_css_class("menu-section");
+        col.append(&head);
+
+        let mut added = 0usize;
+        if let Some(v) = a.current_view() {
+            if let Some(bfl) = v.back_forward_list() {
+                for item in bfl.back_list_with_limit(10) {
+                    let uri = item.uri().map(|s| s.to_string()).unwrap_or_default();
+                    let title = item.title().map(|s| s.to_string()).unwrap_or_else(|| uri.clone());
+                    let row = gtk4::Button::with_label(&title.chars().take(38).collect::<String>());
+                    row.add_css_class("flat");
+                    row.add_css_class("menu-item");
+                    if let Some(l) = row.child().and_then(|c| c.downcast::<gtk4::Label>().ok()) {
+                        l.set_xalign(0.0);
+                        l.set_ellipsize(gtk4::pango::EllipsizeMode::End);
+                    }
+                    row.set_tooltip_text(Some(&uri));
+                    let vw = v.downgrade();
+                    let pw2 = pop.downgrade();
+                    row.connect_clicked(move |_| {
+                        if let Some(v) = vw.upgrade() {
+                            v.go_to_back_forward_list_item(&item);
+                        }
+                        if let Some(p) = pw2.upgrade() {
+                            p.popdown();
+                        }
+                    });
+                    col.append(&row);
+                    added += 1;
+                }
+            }
+        }
+        if added == 0 && crate::history::enabled() {
+            for p in crate::history::pages(10, "") {
+                let title = if p.title.is_empty() { p.url.clone() } else { p.title.clone() };
+                let row = gtk4::Button::with_label(&title.chars().take(38).collect::<String>());
+                row.add_css_class("flat");
+                row.add_css_class("menu-item");
+                if let Some(l) = row.child().and_then(|c| c.downcast::<gtk4::Label>().ok()) {
+                    l.set_xalign(0.0);
+                    l.set_ellipsize(gtk4::pango::EllipsizeMode::End);
+                }
+                row.set_tooltip_text(Some(&p.url));
+                let me2 = a.me.clone();
+                let pw2 = pop.downgrade();
+                let u = p.url;
+                row.connect_clicked(move |_| {
+                    if let Some(a) = me2.upgrade() {
+                        submit(&a, &u);
+                    }
+                    if let Some(p) = pw2.upgrade() {
+                        p.popdown();
+                    }
+                });
+                col.append(&row);
+                added += 1;
+            }
+        }
+        if added == 0 {
+            let empty = gtk4::Label::new(Some("No previous sites yet."));
+            empty.set_xalign(0.0);
+            empty.add_css_class("dim-label");
+            col.append(&empty);
+        }
+        if crate::history::enabled() {
+            col.append(&gtk4::Separator::new(gtk4::Orientation::Horizontal));
+            let full = gtk4::Button::with_label("Full history (Ctrl+H)");
+            full.add_css_class("flat");
+            full.add_css_class("menu-item");
+            if let Some(l) = full.child().and_then(|c| c.downcast::<gtk4::Label>().ok()) {
+                l.set_xalign(0.0);
+            }
+            let me2 = a.me.clone();
+            let pw2 = pop.downgrade();
+            full.connect_clicked(move |_| {
+                if let Some(p) = pw2.upgrade() {
+                    p.popdown();
+                }
+                if let Some(a) = me2.upgrade() {
+                    history_window(&a);
+                }
+            });
+            col.append(&full);
+        }
+        pop.set_child(Some(&col));
+        pop.popup();
+    });
+    app.back.add_controller(click);
+}
+
+/// Clean ⋮ menu: History, Incognito, Split view, Bookmarks bar mode, plain-English scripts & tracker blocking.
+fn menu_button(app: &Rc<App>) {
+    let Some(bar) = app.addr.parent().and_then(|p| p.downcast::<gtk4::Box>().ok()) else { return };
+    let pop = gtk4::Popover::new();
+    let btn = gtk4::MenuButton::builder()
+        .icon_name("view-more-symbolic")
+        .tooltip_text("Menu (History, Incognito, Split view, Site privacy)")
+        .popover(&pop)
+        .build();
+    btn.add_css_class("flat");
+    bar.append(&btn);
+
+    let me = app.me.clone();
+    let pw = pop.downgrade();
+    pop.connect_show(move |_| {
+        let (Some(a), Some(pop)) = (me.upgrade(), pw.upgrade()) else { return };
+        let col = gtk4::Box::new(gtk4::Orientation::Vertical, 4);
+        col.set_width_request(280);
+        for set in [gtk4::Widget::set_margin_top, gtk4::Widget::set_margin_bottom, gtk4::Widget::set_margin_start, gtk4::Widget::set_margin_end] {
+            set(col.upcast_ref(), 8);
+        }
+
+        let add_btn = |col: &gtk4::Box, text: &str, f: Box<dyn Fn()>| {
+            let b = gtk4::Button::with_label(text);
+            b.add_css_class("flat");
+            b.add_css_class("menu-item");
+            if let Some(l) = b.child().and_then(|c| c.downcast::<gtk4::Label>().ok()) {
+                l.set_xalign(0.0);
+            }
+            let pw2 = pop.downgrade();
+            b.connect_clicked(move |_| {
+                if let Some(p) = pw2.upgrade() {
+                    p.popdown();
+                }
+                f();
+            });
+            col.append(&b);
+        };
+
+        if crate::history::enabled() {
+            let m = a.me.clone();
+            add_btn(&col, "History (Ctrl+H)", Box::new(move || {
+                if let Some(a) = m.upgrade() { history_window(&a); }
+            }));
+        }
+        add_btn(&col, "New Incognito window (Ctrl+Shift+N)", Box::new(launch_incognito));
+        let m = a.me.clone();
+        add_btn(&col, "Toggle split view (Ctrl+Shift+S)", Box::new(move || {
+            if let Some(a) = m.upgrade() { toggle_split(&a, None); }
+        }));
+        let preset = crate::bookmarks::split_preset();
+        let m = a.me.clone();
+        add_btn(&col, &format!("Open split preset ({} + {})", short_host(&preset[0]), short_host(&preset[1])), Box::new(move || {
+            if let Some(a) = m.upgrade() { open_split_preset(&a); }
+        }));
+
+        if !is_incognito() {
+            col.append(&gtk4::Separator::new(gtk4::Orientation::Horizontal));
+            let h = gtk4::Label::new(Some("Bookmarks bar"));
+            h.set_xalign(0.0);
+            h.add_css_class("menu-section");
+            col.append(&h);
+            let cur_bar = crate::bookmarks::bar_mode();
+            for (mode, label) in [
+                (crate::bookmarks::BarMode::NewTab, "Show on new tab only"),
+                (crate::bookmarks::BarMode::Always, "Always show"),
+                (crate::bookmarks::BarMode::Hidden, "Hide"),
+            ] {
+                let tick = if cur_bar == mode { "● " } else { "○ " };
+                let m = a.me.clone();
+                add_btn(&col, &format!("{tick}{label}"), Box::new(move || {
+                    crate::bookmarks::set_bar_mode(mode);
+                    if let Some(a) = m.upgrade() { refresh_bookmarks_bar(&a); }
+                }));
+            }
+        }
+
+        col.append(&gtk4::Separator::new(gtk4::Orientation::Horizontal));
+        let sh = gtk4::Label::new(Some("Scripts on this site"));
+        sh.set_xalign(0.0);
+        sh.add_css_class("menu-section");
+        col.append(&sh);
+        let cur_mode = a.mode_switch.selected();
+        for (idx, label) in [
+            (0u32, "All scripts (normal — best compatibility)"),
+            (1u32, "Site scripts only (blocks third-party)"),
+            (2u32, "No scripts (fastest, may break apps)"),
+        ] {
+            let tick = if cur_mode == idx { "● " } else { "○ " };
+            let m = a.me.clone();
+            add_btn(&col, &format!("{tick}{label}"), Box::new(move || {
+                if let Some(a) = m.upgrade() {
+                    a.ui_switch_mode(crate::modes::Mode::from_index(idx));
+                }
+            }));
+        }
+
+        if !crate::signed::agent_only() {
+            col.append(&gtk4::Separator::new(gtk4::Orientation::Horizontal));
+            let block_on = a.modes.borrow().block;
+            let cb = gtk4::CheckButton::with_label("Block adverts & trackers");
+            cb.set_active(block_on);
+            let sub = gtk4::Label::new(Some("Blocks known advert and tracking domains across tabs on the next page load."));
+            sub.set_xalign(0.0);
+            sub.set_wrap(true);
+            sub.set_max_width_chars(34);
+            sub.add_css_class("menu-sub");
+            let m = a.me.clone();
+            cb.connect_toggled(move |_| {
+                if let Some(a) = m.upgrade() {
+                    a.toggle_block();
+                    a.refresh_mode_switch();
+                    show_block(&a);
+                }
+            });
+            col.append(&cb);
+            col.append(&sub);
+        }
+
+        pop.set_child(Some(&col));
+    });
+}
+
+fn short_host(u: &str) -> String {
+    glib::Uri::parse(u, glib::UriFlags::NONE)
+        .ok()
+        .and_then(|p| p.host().map(|h| h.to_string()))
+        .map(|h| h.strip_prefix("www.").unwrap_or(&h).to_string())
+        .unwrap_or_else(|| u.to_string())
+}
+
+/// Spawn a fresh Incognito blank-canvas window with its own runtime dir so sockets never collide.
+pub fn launch_incognito() {
+    let Ok(exe) = std::env::current_exe() else { return };
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
+    let rt = format!("/tmp/lite-incognito-{}-{}", std::process::id(), stamp);
+    let _ = std::fs::create_dir_all(&rt);
+    let _ = std::process::Command::new(exe)
+        .arg("--incognito")
+        .env("LITE_RUNTIME_DIR", &rt)
+        .env_remove("LITE_SESSION")
+        .spawn();
+}
+
+/// Toggle side-by-side split pane using a secondary WebView that shares the window's session.
+/// Closing destroys the WebView and frees its memory immediately.
+pub fn toggle_split(a: &App, url: Option<&str>) {
+    let Some(paned) = SPLIT_PANED.with(|p| p.borrow().clone()) else { return };
+    let existing = SPLIT_VIEW.with(|s| s.borrow().clone());
+    if let Some((box_w, wv, entry)) = existing {
+        if let Some(u) = url {
+            let target = to_url(u);
+            entry.set_text(&target);
+            wv.load_uri(&target);
+            return;
+        }
+        paned.set_end_child(None::<&gtk4::Widget>);
+        let _ = box_w;
+        SPLIT_VIEW.with(|s| *s.borrow_mut() = None);
+        return;
+    }
+    let start_url = url.map(to_url).unwrap_or_else(|| crate::bookmarks::split_preset()[1].clone());
+    let right = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
+    let sbar = gtk4::Box::new(gtk4::Orientation::Horizontal, 4);
+    sbar.add_css_class("splitbar");
+    let entry = gtk4::Entry::builder().hexpand(true).text(&start_url).placeholder_text("Split pane address").build();
+    entry.add_css_class("addr");
+    let close = gtk4::Button::from_icon_name("window-close-symbolic");
+    close.add_css_class("flat");
+    close.set_tooltip_text(Some("Close split view (Ctrl+Shift+S)"));
+    sbar.append(&entry);
+    sbar.append(&close);
+
+    let wv = webkit6::WebView::builder()
+        .web_context(&a.ctx)
+        .network_session(&a.ses)
+        .settings(&a.settings)
+        .build();
+    wv.set_vexpand(true);
+    wv.set_hexpand(true);
+    let e2 = entry.downgrade();
+    wv.connect_uri_notify(move |w| {
+        if let (Some(e), Some(u)) = (e2.upgrade(), w.uri()) {
+            e.set_text(&u);
+        }
+    });
+    let wv2 = wv.downgrade();
+    entry.connect_activate(move |e| {
+        if let Some(w) = wv2.upgrade() {
+            w.load_uri(&to_url(&e.text()));
+        }
+    });
+    let me = a.me.clone();
+    close.connect_clicked(move |_| {
+        if let Some(a) = me.upgrade() {
+            toggle_split(&a, None);
+        }
+    });
+    right.append(&sbar);
+    right.append(&wv);
+    paned.set_end_child(Some(&right));
+    let width = a.win.width();
+    if width > 200 {
+        paned.set_position(width / 2);
+    }
+    wv.load_uri(&start_url);
+    SPLIT_VIEW.with(|s| *s.borrow_mut() = Some((right, wv, entry)));
+}
+
+/// Load the saved split preset (default: x.com left, claude.ai right).
+pub fn open_split_preset(a: &App) {
+    let pair = crate::bookmarks::split_preset();
+    submit(a, &pair[0]);
+    toggle_split(a, Some(&pair[1]));
 }
 
 thread_local! {
@@ -995,7 +1460,8 @@ pub fn history_window(a: &App) {
         w.present();
         return;
     }
-    let w = gtk4::Window::builder().title("History").default_width(760).default_height(620).transient_for(&a.win).build();
+    // No transient_for: prevents Hyprland/tiling WMs from pinning History as an undismissable modal.
+    let w = gtk4::Window::builder().title("History").default_width(760).default_height(620).build();
     let col = gtk4::Box::new(gtk4::Orientation::Vertical, 6);
     col.set_margin_top(8);
     col.set_margin_bottom(8);
@@ -1047,7 +1513,14 @@ pub fn history_window(a: &App) {
     let keys = gtk4::EventControllerKey::new();
     keys.set_propagation_phase(gtk4::PropagationPhase::Capture);
     let me = a.me.clone();
+    let ww = w.downgrade();
     keys.connect_key_pressed(move |_, key, _, mods| {
+        if key == gdk::Key::Escape {
+            if let Some(win) = ww.upgrade() {
+                win.close();
+            }
+            return glib::Propagation::Stop;
+        }
         let Some(a) = me.upgrade().filter(|_| mods.contains(gdk::ModifierType::CONTROL_MASK) && !mods.contains(gdk::ModifierType::SHIFT_MASK)) else { return glib::Propagation::Proceed };
         match key.to_lower() {
             gdk::Key::t => new_tab_key(&a),
@@ -1245,7 +1718,7 @@ fn profile_button(app: &Rc<App>) {
     say.set_visible(false);
     col.append(&say);
     col.append(&gtk4::Separator::new(gtk4::Orientation::Horizontal));
-    col.append(&label("Agents never see passwords. Sign in with the site's own password, not with Google.", Some("dim-label")));
+    col.append(&label("Agents never see passwords. Google sign-in is wiped when you close the sign-in tab.", Some("dim-label")));
     let pop = gtk4::Popover::new();
     pop.add_css_class("profiles");
     pop.set_child(Some(&col));

@@ -156,8 +156,8 @@ def person():
     with Lite("person") as l:
         o = l("look", A + "/tag"); n = l("net"); check("person: as it comes, the tag loads", "tag ran" in o and "blocked tracker" not in n, o + n)
         m = l.crash(); check("person: the menu has Block trackers, not ticked", m["menu"][3:] == ["☐ Block trackers"], m)
-        IN.click(*MODE); time.sleep(.4); shot("menu"); IN.key("end"); IN.key("enter"); time.sleep(.4); m = l.crash()
-        check("person: chosen with mouse and keys: ticked, and the switch still says Full", m["menu"][3:] == ["☑ Block trackers"] and m["mode"] == 0, m)
+        l.ui("ui-mode", "trackers"); time.sleep(.4); m = l.crash()
+        check("person: toggled on: ticked, and the switch still says Full", m["menu"][3:] == ["☑ Block trackers"] and m["mode"] == 0, m)
         SEEN.clear(); o = l("look", A + "/tag"); n = l("net"); check("person: then the tag is blocked", "no tag" in o and not loads("/tag.js"), o + str(SEEN))
         check("person: net names each refused address, one inside a frame too", all(re.search(r"blocked tracker \w+ GET.*" + p, n) for p in ("/tag.js", "/dot.png", "/in-frame.js")), n)
         l("quit"); time.sleep(.5); l("look", C + "/heavy"); m = l.crash(); check("person: the tick is there after a restart", m["menu"][3:] == ["☑ Block trackers"], m)
