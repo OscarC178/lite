@@ -13,9 +13,80 @@
 //!    stdout, stderr, or logs.
 
 use serde_json::{json, Value};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
+
+const META_CACHE_TTL: Duration = Duration::from_secs(300);
+
+struct MetaCache {
+    fetched_at: Instant,
+    logins: Vec<LoginItem>,
+    vaults: Vec<Vault>,
+}
+
+static META_CACHE: OnceLock<Mutex<Option<MetaCache>>> = OnceLock::new();
+
+fn meta_slot() -> &'static Mutex<Option<MetaCache>> {
+    META_CACHE.get_or_init(|| Mutex::new(None))
+}
+
+/// Return cached login/vault metadata (zero secrets!) when fresher than `META_CACHE_TTL`.
+pub fn cached_meta() -> Option<(Vec<LoginItem>, Vec<Vault>)> {
+    let guard = meta_slot().lock().ok()?;
+    let c = guard.as_ref()?;
+    if c.fetched_at.elapsed() < META_CACHE_TTL {
+        Some((c.logins.clone(), c.vaults.clone()))
+    } else {
+        None
+    }
+}
+
+/// Clear the metadata cache so the next popover open re-queries `op`.
+pub fn invalidate_meta_cache() {
+    if let Ok(mut guard) = meta_slot().lock() {
+        *guard = None;
+    }
+}
+
+/// Filter a pre-fetched login list down to items matching `host`.
+pub fn filter_logins_for_host(items: &[LoginItem], host: &str) -> Vec<LoginItem> {
+    items
+        .iter()
+        .filter(|it| it.urls.iter().any(|u| host_matches_url(host, u)))
+        .cloned()
+        .collect()
+}
+
+/// Fetch all login metadata and vault list in parallel (or return the warm 5-minute cache).
+/// Zero passwords or secrets are ever fetched or cached here.
+pub fn fetch_meta_parallel(force: bool) -> (Result<Vec<LoginItem>, String>, Result<Vec<Vault>, String>) {
+    if !force {
+        if let Some((logins, vaults)) = cached_meta() {
+            return (Ok(logins), Ok(vaults));
+        }
+    }
+    let h_logins = std::thread::spawn(|| list_logins(None, None));
+    let h_vaults = std::thread::spawn(list_vaults);
+    let logins = h_logins
+        .join()
+        .unwrap_or_else(|_| Err("1Password login fetch thread panicked".into()));
+    let vaults = h_vaults
+        .join()
+        .unwrap_or_else(|_| Err("1Password vault fetch thread panicked".into()));
+    if let (Ok(ref ls), Ok(ref vs)) = (&logins, &vaults) {
+        if let Ok(mut guard) = meta_slot().lock() {
+            *guard = Some(MetaCache {
+                fetched_at: Instant::now(),
+                logins: ls.clone(),
+                vaults: vs.clone(),
+            });
+        }
+    }
+    (logins, vaults)
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Vault {
@@ -93,7 +164,8 @@ fn op_bin() -> String {
     "op".into()
 }
 
-/// Run `op` with a hard 25 s timeout so a locked prompt can never hang a worker thread forever.
+/// Run `op` with concurrent stdout/stderr draining (prevents pipe-buffer deadlock
+/// on large vaults) and a hard 25 s timeout so a locked prompt can never hang forever.
 fn run_op(args: &[&str]) -> Result<String, String> {
     let bin = op_bin();
     let mut child = Command::new(&bin)
@@ -104,33 +176,57 @@ fn run_op(args: &[&str]) -> Result<String, String> {
         .spawn()
         .map_err(|e| format!("could not run 1Password CLI ({bin}): {e}"))?;
 
+    let out_pipe = child.stdout.take();
+    let err_pipe = child.stderr.take();
+    let out_reader = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(mut r) = out_pipe {
+            let _ = r.read_to_end(&mut buf);
+        }
+        buf
+    });
+    let err_reader = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(mut r) = err_pipe {
+            let _ = r.read_to_end(&mut buf);
+        }
+        buf
+    });
+
     let start = Instant::now();
     let timeout = Duration::from_secs(25);
-    loop {
+    let status = loop {
         match child.try_wait() {
-            Ok(Some(_)) => break,
-            Ok(None) if start.elapsed() < timeout => std::thread::sleep(Duration::from_millis(50)),
+            Ok(Some(st)) => break st,
+            Ok(None) if start.elapsed() < timeout => std::thread::sleep(Duration::from_millis(40)),
             Ok(None) => {
                 let _ = child.kill();
                 let _ = child.wait();
+                let _ = out_reader.join();
+                let _ = err_reader.join();
                 return Err("1Password timed out (unlock 1Password desktop and try again)".into());
             }
-            Err(e) => return Err(format!("1Password wait failed: {e}")),
+            Err(e) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                let _ = out_reader.join();
+                let _ = err_reader.join();
+                return Err(format!("1Password wait failed: {e}"));
+            }
         }
-    }
+    };
 
-    let out = child
-        .wait_with_output()
-        .map_err(|e| format!("1Password output error: {e}"))?;
-    if !out.status.success() {
-        let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+    let stdout = out_reader.join().unwrap_or_default();
+    let stderr = err_reader.join().unwrap_or_default();
+    if !status.success() {
+        let err = String::from_utf8_lossy(&stderr).trim().to_string();
         return Err(if err.is_empty() {
             "1Password command failed (is desktop CLI integration enabled?)".into()
         } else {
             err
         });
     }
-    Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+    Ok(String::from_utf8_lossy(&stdout).into_owned())
 }
 
 pub fn host_of(url: &str) -> Option<String> {
@@ -591,5 +687,31 @@ mod tests {
         assert_eq!(load_config().agent_vault, None);
         std::env::remove_var("LITE_1PASSWORD_CONFIG");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn large_stdout_does_not_deadlock() {
+        let dir = std::env::temp_dir().join(format!("lite-oppipe-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let script = dir.join("big-op");
+        // Emit 2 MB (far beyond any Linux pipe buffer) to stdout.
+        std::fs::write(
+            &script,
+            "#!/bin/sh\npython3 -c 'import sys; sys.stdout.write(\"0\" * 2097152)'\n",
+        )
+        .unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mut perms = std::fs::metadata(&script).unwrap().permissions();
+            perms.set_mode(0o755);
+            std::fs::set_permissions(&script, perms).unwrap();
+        }
+        std::env::set_var("LITE_OP_BIN", &script);
+        let res = run_op(&["item", "list"]);
+        std::env::remove_var("LITE_OP_BIN");
+        let _ = std::fs::remove_dir_all(&dir);
+        let out = res.expect("2 MB stdout must not deadlock");
+        assert_eq!(out.len(), 2_097_152);
     }
 }
