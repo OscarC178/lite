@@ -240,29 +240,40 @@ def bar():
 
 BAR, WORD = (520, 53), (330, 53)
 def provider():
-    """OAuth sign-in provider on the block list works in a sign-in tab and is wiped on close."""
+    """OAuth sign-in provider on the block list keeps a 30-day lease across tab close until deleted."""
     with Lite("provider", LITE_SIGNIN_PROVIDERS="127.0.0.3") as l:
         open(l.dir + "/blocked.json", "w").write('["127.0.0.3", "127.0.0.4"]')
         # 1. Non-provider block-listed site is still refused.
         l("signin", A + "/toother"); time.sleep(1.2); n = len(l.tabs()); old = l("log").count("refused a pop-up"); IN.click(*PAGE); time.sleep(1.0)
         check("provider: non-provider block-listed site is still refused", len(l.tabs()) == n and l("log").count("refused a pop-up to 127.0.0.4") > old, l("log")[-300:])
         l("close", str(l.shown())); time.sleep(0.4)
-        # 2. Provider opens in sign-in tab, delivers token, closes pop-up, site keeps its cookie.
+        # 2. Provider opens in sign-in tab, delivers token, closes pop-up, records 30d lease.
         l("signin", A + "/prov-site"); time.sleep(1.2); site_tab = l.shown(); n = len(l.tabs()); IN.click(*PAGE)
         wait(lambda: len(l.tabs()) == n + 1, 5)
         wait(lambda: len(l.tabs()) == n, 6)
         time.sleep(0.4)
         check("provider: sign-in pop-up delivered token and closed itself", any(t == "got token-42" for _, t in l.tabs()), l.tabs())
-        check("provider: wipe marker written before close", os.path.exists(l.dir + "/signed/wipe-providers.json"))
-        # 3. Closing the sign-in tab wipes the provider's cookies & localStorage from the signed-in store.
+        check("provider: lease file written with provider entry", os.path.exists(l.dir + "/signed/leases.json"))
+        # 3. Closing the sign-in tab keeps the provider lease (does NOT wipe on close).
         l("close", str(site_tab))
-        check("provider: log says provider was wiped on close", wait(lambda: "wiped sign-in provider 127.0.0.3" in l("log"), 8), l("log")[-400:])
-        check("provider: wipe marker removed after wipe", not os.path.exists(l.dir + "/signed/wipe-providers.json"))
-        # 4. Inspect signed-in store via agent tabs: provider cookie & localStorage gone; site cookie kept.
+        time.sleep(0.8)
+        leases_txt = l("signin", "--leases")
+        check("provider: kept across tab close on a 30d lease", "127.0.0.3" in leases_txt and "30d left" in leases_txt, leases_txt)
+        ext_txt = l("signin", "--extend", "127.0.0.3")
+        check("provider: --extend adds 3 days", "33d left" in ext_txt, ext_txt)
+        auto_txt = l("signin", "--auto", "127.0.0.3", "off")
+        check("provider: --auto off disables auto-renew", "auto-renew off" in auto_txt, auto_txt)
+        # 4. Inspect signed-in store via agent tabs: provider cookie kept until deleted.
         open(l.dir + "/blocked.json", "w").write('["127.0.0.4"]')
         l("signin", "http://127.0.0.3:18881/prov-who"); time.sleep(0.5); l("close", str(l.shown())); time.sleep(0.3)
-        prov_who = l("look", "http://127.0.0.3:18881/prov-who", env=l.env | {"LITE_SESSION": "chk"}) if False else sp.run([T.CTL, "look", "http://127.0.0.3:18881/prov-who"], env=l.env | {"LITE_SESSION": "chk"}, capture_output=True, text=True).stdout
-        check("provider: provider cookie and localStorage wiped", "Cookie: none" in prov_who and "Kept: nothing" in prov_who, prov_who)
+        prov_kept = sp.run([T.CTL, "look", "http://127.0.0.3:18881/prov-who"], env=l.env | {"LITE_SESSION": "chk"}, capture_output=True, text=True).stdout
+        check("provider: provider cookie retained before delete", "prov=secret" in prov_kept and "Kept: pv" in prov_kept, prov_kept)
+        # 5. Deleting the provider lease wipes its cookies & localStorage while keeping target site cookie.
+        rm_txt = l("signin", "--remove", "127.0.0.3")
+        check("provider: signin --remove deletes provider lease", "signed out" in rm_txt, rm_txt)
+        time.sleep(0.5)
+        prov_gone = sp.run([T.CTL, "look", "http://127.0.0.3:18881/prov-who"], env=l.env | {"LITE_SESSION": "chk"}, capture_output=True, text=True).stdout
+        check("provider: provider cookie and localStorage wiped on delete", "Cookie: none" in prov_gone and "Kept: nothing" in prov_gone, prov_gone)
         site_who = sp.run([T.CTL, "look", A + "/site-who"], env=l.env | {"LITE_SESSION": "chk"}, capture_output=True, text=True).stdout
         check("provider: target site's own cookie is kept", "site=ok" in site_who, site_who)
 

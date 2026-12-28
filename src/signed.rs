@@ -343,10 +343,11 @@ pub fn signed_sites() -> Vec<String> {
 }
 
 /// Sites a sign-in tab may temporarily visit for OAuth sign-in even though they are on the
-/// block list (`accounts.google.com` -> wipe `google.com` cookies/data when the sign-in tab
-/// closes). Only these exact hosts are allowed — never `mail.google.com`, `myaccount.google.com`,
+/// block list (`accounts.google.com` -> retained in the signed-in store under a 30-day lease
+/// for `google.com`, extendable, auto-renewable, or deletable from Profiles / `litectl signin`).
+/// Only these exact hosts are allowed — never `mail.google.com`, `myaccount.google.com`,
 /// banks, or anything else. `LITE_SIGNIN_PROVIDERS` (person's window only, comma-separated
-/// `host` or `host=wipe_domain`) adds more for local checks.
+/// `host` or `host=lease_domain`) adds more for local checks.
 pub fn signin_provider(uri: &str) -> Option<String> {
     if !safe_scheme(uri) {
         return None;
@@ -362,10 +363,10 @@ pub fn signin_provider(uri: &str) -> Option<String> {
                 if item.is_empty() {
                     continue;
                 }
-                let (h, wipe) = item.split_once('=').unwrap_or((item, item));
-                let (h, wipe) = (h.trim().to_lowercase(), wipe.trim().to_lowercase());
-                if !h.is_empty() && !wipe.is_empty() && covers(&h, &host) {
-                    return Some(wipe);
+                let (h, dom) = item.split_once('=').unwrap_or((item, item));
+                let (h, dom) = (h.trim().to_lowercase(), dom.trim().to_lowercase());
+                if !h.is_empty() && !dom.is_empty() && covers(&h, &host) {
+                    return Some(dom);
                 }
             }
         }
@@ -373,25 +374,194 @@ pub fn signin_provider(uri: &str) -> Option<String> {
     None
 }
 
-fn wipe_file() -> PathBuf {
-    store_dir().join("wipe-providers.json")
+// ------------------------------------------------------------ timed sign-in leases
+
+pub const DEFAULT_LEASE_SECS: u64 = 30 * 86_400;
+pub const EXTEND_LEASE_SECS: u64 = 3 * 86_400;
+pub const AUTO_RENEW_WINDOW_SECS: u64 = 7 * 86_400;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Lease {
+    pub site: String,
+    pub expires_at: u64,
+    pub auto_renew: bool,
+    pub provider: bool,
 }
 
-fn wipe_list() -> Vec<String> {
-    std::fs::read_to_string(wipe_file()).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
+pub fn now_secs() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
 }
 
-fn wipe_write(l: &[String]) -> std::io::Result<()> {
-    let f = wipe_file();
-    if l.is_empty() {
+fn leases_file() -> PathBuf {
+    store_dir().join("leases.json")
+}
+
+fn read_leases_raw() -> Vec<Lease> {
+    let Ok(text) = std::fs::read_to_string(leases_file()) else { return vec![] };
+    let Ok(val) = serde_json::from_str::<Value>(&text) else { return vec![] };
+    let Some(arr) = val.as_array() else { return vec![] };
+    arr.iter()
+        .filter_map(|v| {
+            let site = v.get("site")?.as_str()?.trim().to_lowercase();
+            if site.is_empty() {
+                return None;
+            }
+            let expires_at = v.get("expires_at")?.as_u64()?;
+            let auto_renew = v.get("auto_renew").and_then(|x| x.as_bool()).unwrap_or(true);
+            let provider = v.get("provider").and_then(|x| x.as_bool()).unwrap_or(false);
+            Some(Lease { site, expires_at, auto_renew, provider })
+        })
+        .collect()
+}
+
+fn write_leases_raw(leases: &[Lease]) -> std::io::Result<()> {
+    let f = leases_file();
+    if leases.is_empty() {
         match std::fs::remove_file(&f) {
             Ok(()) => Ok(()),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
             Err(e) => Err(e),
         }
     } else {
-        crate::modes::write_private(&f, &json!(l).to_string())
+        let arr: Vec<Value> = leases
+            .iter()
+            .map(|l| json!({
+                "site": l.site,
+                "expires_at": l.expires_at,
+                "auto_renew": l.auto_renew,
+                "provider": l.provider,
+            }))
+            .collect();
+        crate::modes::write_private(&f, &Value::Array(arr).to_string())
     }
+}
+
+/// Merge any `sites.json` entries that lack a lease with a default 30-day lease.
+fn merge_leases(mut leases: Vec<Lease>, sites: &[String], now: u64) -> (Vec<Lease>, bool) {
+    let mut changed = false;
+    for s in sites {
+        let key = s.trim().to_lowercase();
+        if !key.is_empty() && !leases.iter().any(|l| l.site == key) {
+            leases.push(Lease {
+                site: key,
+                expires_at: now + DEFAULT_LEASE_SECS,
+                auto_renew: true,
+                provider: false,
+            });
+            changed = true;
+        }
+    }
+    (leases, changed)
+}
+
+/// All tracked sign-in leases (both regular sites and OAuth providers).
+pub fn list_leases() -> Vec<Lease> {
+    let sites = signed_sites();
+    let (leases, changed) = merge_leases(read_leases_raw(), &sites, now_secs());
+    if changed {
+        let _ = write_leases_raw(&leases);
+    }
+    leases
+}
+
+/// Create or refresh a 30-day lease for `site` (preserving the user's `auto_renew` choice if already present).
+pub fn ensure_lease(site: &str, provider: bool) -> Lease {
+    let key = site.trim().to_lowercase();
+    let now = now_secs();
+    let mut leases = read_leases_raw();
+    if let Some(existing) = leases.iter_mut().find(|l| l.site == key) {
+        existing.expires_at = now + DEFAULT_LEASE_SECS;
+        if provider {
+            existing.provider = true;
+        }
+        let out = existing.clone();
+        let _ = write_leases_raw(&leases);
+        return out;
+    }
+    let created = Lease {
+        site: key,
+        expires_at: now + DEFAULT_LEASE_SECS,
+        auto_renew: true,
+        provider,
+    };
+    leases.push(created.clone());
+    let _ = write_leases_raw(&leases);
+    created
+}
+
+/// Add `days` (default 3) to `site`'s lease starting from `max(now, expires_at)`.
+pub fn extend_lease(site: &str, days: u64) -> Option<Lease> {
+    let key = site.trim().to_lowercase();
+    let now = now_secs();
+    let add = days.saturating_mul(86_400);
+    let mut leases = list_leases();
+    let l = leases.iter_mut().find(|l| l.site == key)?;
+    l.expires_at = l.expires_at.max(now).saturating_add(add);
+    let out = l.clone();
+    write_leases_raw(&leases).ok()?;
+    Some(out)
+}
+
+/// Toggle `auto_renew` on `site`'s lease.
+pub fn set_auto_renew(site: &str, on: bool) -> Option<Lease> {
+    let key = site.trim().to_lowercase();
+    let mut leases = list_leases();
+    let l = leases.iter_mut().find(|l| l.site == key)?;
+    l.auto_renew = on;
+    let out = l.clone();
+    write_leases_raw(&leases).ok()?;
+    Some(out)
+}
+
+/// Remove `site`'s lease from `leases.json`.
+pub fn remove_lease(site: &str) {
+    let key = site.trim().to_lowercase();
+    let leases: Vec<Lease> = read_leases_raw().into_iter().filter(|l| l.site != key).collect();
+    let _ = write_leases_raw(&leases);
+}
+
+/// Human-friendly countdown label for a lease expiry timestamp.
+pub fn remaining_label(expires_at: u64, now: u64) -> String {
+    if expires_at <= now {
+        return "expired".into();
+    }
+    let left = expires_at - now;
+    if left >= 86_400 {
+        let days = (left + 86_399) / 86_400;
+        format!("{days}d left")
+    } else if left >= 3_600 {
+        let hrs = (left + 3_599) / 3_600;
+        format!("{hrs}h left")
+    } else {
+        let mins = ((left + 59) / 60).max(1);
+        format!("{mins}m left")
+    }
+}
+
+/// Pure expiry evaluator: rolls forward auto-renew leases within 7 days of expiry,
+/// and returns sites whose non-auto-renew leases have expired and must be wiped.
+fn evaluate_expiries(mut leases: Vec<Lease>, now: u64) -> (Vec<Lease>, Vec<String>, bool) {
+    let mut expired = vec![];
+    let mut changed = false;
+    let mut kept = vec![];
+    for mut l in leases.drain(..) {
+        if l.auto_renew {
+            if l.expires_at <= now.saturating_add(AUTO_RENEW_WINDOW_SECS) {
+                l.expires_at = now + DEFAULT_LEASE_SECS;
+                changed = true;
+            }
+            kept.push(l);
+        } else if l.expires_at <= now {
+            expired.push(l.site);
+            changed = true;
+        } else {
+            kept.push(l);
+        }
+    }
+    (kept, expired, changed)
 }
 
 fn sites_write(l: &[String]) -> std::io::Result<()> {
@@ -667,52 +837,68 @@ impl App {
         crate::downloads::watch(&s);
         *self.signed_ses.borrow_mut() = Some(s.clone());
         *self.signed_known.borrow_mut() = signed_sites();
-        // Crash recovery: if a sign-in tab opened a provider and lite exited before wiping it,
-        // clear the leftover provider cookies now before agents reuse this store.
-        if !self.tabs.borrow().iter().any(|t| t.signin.is_some()) && !wipe_list().is_empty() {
-            let me = self.me.clone();
-            glib::idle_add_local_once(crate::control::g0("signed.rs crash wipe", move || {
-                if let Some(a) = me.upgrade() {
-                    a.wipe_pending_providers();
-                }
-            }));
-        }
+        // Check timed sign-in leases (auto-renew or wipe expired ones).
+        let me = self.me.clone();
+        glib::idle_add_local_once(crate::control::g0("signed.rs lease check", move || {
+            if let Some(a) = me.upgrade() {
+                a.process_expiries(now_secs());
+            }
+        }));
         s
     }
 
-    /// Remember that a sign-in tab visited an OAuth provider whose cookies must be wiped
-    /// from the signed-in store once the sign-in tab closes (and on next start if lite crashes).
-    pub fn mark_provider_wipe(&self, domain: &str) {
-        let mut l = wipe_list();
-        let d = domain.to_lowercase();
-        if !l.contains(&d) {
-            l.push(d.clone());
-            if let Err(e) = wipe_write(&l) {
-                self.note(format!("signed-in store: could not note provider wipe for {d}: {e}"));
-            }
-        }
-    }
-
-    /// Clear all pending OAuth provider cookies and site data from the signed-in store only.
-    pub fn wipe_pending_providers(&self) {
-        let todo = wipe_list();
-        if todo.is_empty() {
+    /// Record a 30-day lease for an OAuth sign-in provider (e.g. `google.com`) so it stays
+    /// signed in across tab closes for automation, until it expires or is deleted.
+    pub fn record_provider_signin(&self, domain: &str) {
+        let d = domain.trim().to_lowercase();
+        if d.is_empty() {
             return;
         }
-        let s = self.signed_store();
-        for domain in todo {
+        let lease = ensure_lease(&d, true);
+        self.note(format!(
+            "signed-in store: kept sign-in provider {d} ({}, auto-renew {})",
+            remaining_label(lease.expires_at, now_secs()),
+            if lease.auto_renew { "on" } else { "off" }
+        ));
+    }
+
+    /// Auto-renew leases within 7 days of expiry, and wipe cookies/site data for expired
+    /// non-auto-renew leases.
+    pub fn process_expiries(&self, now: u64) {
+        let sites = signed_sites();
+        let (merged, merged_changed) = merge_leases(read_leases_raw(), &sites, now);
+        let (kept, expired, eval_changed) = evaluate_expiries(merged, now);
+        if merged_changed || eval_changed {
+            let _ = write_leases_raw(&kept);
+        }
+        if expired.is_empty() {
+            return;
+        }
+        let mut live_sites = sites;
+        let mut sites_changed = false;
+        for domain in expired {
+            if live_sites.contains(&domain) {
+                live_sites.retain(|s| s != &domain);
+                sites_changed = true;
+            }
             let me = self.me.clone();
             let d = domain.clone();
-            clear_site(s.clone(), domain, 3, Box::new(move |v| {
-                let Some(a) = me.upgrade() else { return };
-                if v["ok"] == true {
-                    let left: Vec<String> = wipe_list().into_iter().filter(|x| x != &d).collect();
-                    let _ = wipe_write(&left);
-                    a.note(format!("signed-in store: wiped sign-in provider {d}"));
-                } else {
-                    a.note(format!("signed-in store: could not wipe sign-in provider {d}: {}", v["error"].as_str().unwrap_or("")));
+            self.forget_site(domain, move |v| {
+                if let Some(a) = me.upgrade() {
+                    if v["ok"] == true {
+                        a.note(format!("signed-in store: expired lease for {d}; wiped"));
+                    } else {
+                        a.note(format!(
+                            "signed-in store: could not wipe expired lease for {d}: {}",
+                            v["error"].as_str().unwrap_or("")
+                        ));
+                    }
                 }
-            }));
+            });
+        }
+        if sites_changed {
+            let _ = sites_write(&live_sites);
+            *self.signed_known.borrow_mut() = live_sites;
         }
     }
 
@@ -747,13 +933,52 @@ impl App {
             [] => say(json!({"ok":false,"error":"signin needs a site","next":"litectl signin example.org"})),
             ["--list"] => {
                 let l = signed_sites();
-                say(json!({"ok":true,"sites":if l.is_empty() { "none".to_string() } else { l.join(", ") }}))
+                say(json!({
+                    "ok": true,
+                    "sites": if l.is_empty() { "none".to_string() } else { l.join(", ") },
+                }))
             }
+            ["--leases"] => {
+                let now = now_secs();
+                let lease_info: Vec<Value> = list_leases()
+                    .into_iter()
+                    .map(|x| json!({
+                        "site": x.site,
+                        "provider": x.provider,
+                        "auto_renew": x.auto_renew,
+                        "expires_at": x.expires_at,
+                        "remaining": remaining_label(x.expires_at, now),
+                    }))
+                    .collect();
+                say(json!({"ok": true, "leases": lease_info}))
+            }
+            ["--extend", s] => match extend_lease(s, EXTEND_LEASE_SECS / 86_400) {
+                Some(l) => say(json!({"ok":true,"did":format!("extended {} to {}", l.site, remaining_label(l.expires_at, now_secs()))})),
+                None => say(json!({"ok":false,"error":format!("no sign-in lease for \"{}\"", s.trim()),"next":"litectl signin --list"})),
+            },
+            ["--extend", s, days] => match days.parse::<u64>().ok().filter(|&d| d > 0 && d <= 365) {
+                Some(d) => match extend_lease(s, d) {
+                    Some(l) => say(json!({"ok":true,"did":format!("extended {} by {d}d ({})", l.site, remaining_label(l.expires_at, now_secs()))})),
+                    None => say(json!({"ok":false,"error":format!("no sign-in lease for \"{}\"", s.trim()),"next":"litectl signin --list"})),
+                },
+                None => say(json!({"ok":false,"error":"days must be 1..365"})),
+            },
+            ["--auto", s, state] => match state {
+                "on" | "true" | "1" => match set_auto_renew(s, true) {
+                    Some(l) => say(json!({"ok":true,"did":format!("auto-renew on for {}", l.site)})),
+                    None => say(json!({"ok":false,"error":format!("no sign-in lease for \"{}\"", s.trim())})),
+                },
+                "off" | "false" | "0" => match set_auto_renew(s, false) {
+                    Some(l) => say(json!({"ok":true,"did":format!("auto-renew off for {}", l.site)})),
+                    None => say(json!({"ok":false,"error":format!("no sign-in lease for \"{}\"", s.trim())})),
+                },
+                _ => say(json!({"ok":false,"error":"usage: litectl signin --auto SITE on|off"})),
+            },
             ["--remove", s] => {
                 let out = r.reply.clone();
                 self.signin_remove(s, move |v| { let _ = out.send(v); })
             }
-            [s, ..] if s.starts_with("--") => say(json!({"ok":false,"error":"signin: that is not how it is written; nothing was changed","next":"litectl signin --list # or: signin example.org, signin --remove example.org"})),
+            [s, ..] if s.starts_with("--") => say(json!({"ok":false,"error":"signin: that is not how it is written; nothing was changed","next":"litectl signin --list # or: signin example.org, --extend SITE [DAYS], --auto SITE on|off, --remove SITE"})),
             [s, ..] => say(self.signin_open(s)),
         }
     }
@@ -784,25 +1009,39 @@ impl App {
                 return json!({"ok":false,"error":format!("could not note the site in the signed-in store ({e}); nothing was opened"),"next":"litectl help"});
             }
         }
+        ensure_lease(&site, false);
         *self.next_signin.borrow_mut() = Some(site.clone());
         let id = self.open_tab(&u, true);
         json!({"ok":true,"tab":id,"did":format!("opened a sign-in window on the signed-in store: a person signs in there by hand, then closes the tab. No command can read or use it. From now on agents use {site} signed in")})
     }
 
-    /// Sign agents out of a site: off the list first, so no tab goes there signed in again, then
-    /// its open tabs, cookies and site data, in the signed-in store only.
+    /// Sign agents out of a site or OAuth provider: remove its list entry and lease first,
+    /// then close its open tabs and clear cookies and site data in the signed-in store only.
     pub fn signin_remove(&self, a: &str, done: impl FnOnce(Value) + 'static) {
         let l = signed_sites();
+        let leases = read_leases_raw();
         let typed = a.trim().to_lowercase();
-        let Some(site) = l.iter().find(|s| **s == typed).cloned().or_else(|| owner_site(&crate::ui::to_url(&typed)).filter(|s| l.contains(s))) else {
+        let match_name = |name: &str| {
+            let n = name.to_lowercase();
+            n == typed || owner_site(&crate::ui::to_url(&typed)).map(|s| s == n).unwrap_or(false)
+        };
+        let site = l
+            .iter()
+            .find(|s| match_name(s))
+            .cloned()
+            .or_else(|| leases.iter().find(|x| match_name(&x.site)).map(|x| x.site.clone()));
+        let Some(site) = site else {
             return done(json!({"ok":false,"error":format!("agents are not signed in to \"{}\"; nothing was changed", a.trim()),"next":"litectl signin --list"}));
         };
-        let l: Vec<String> = l.into_iter().filter(|s| *s != site).collect();
-        if let Err(e) = sites_write(&l) {
-            return done(json!({"ok":false,"error":format!("the list of sites could not be written ({e}); nothing was changed"),"next":"litectl signin --list"}));
+        if l.contains(&site) {
+            let next: Vec<String> = l.into_iter().filter(|s| *s != site).collect();
+            if let Err(e) = sites_write(&next) {
+                return done(json!({"ok":false,"error":format!("the list of sites could not be written ({e}); nothing was changed"),"next":"litectl signin --list"}));
+            }
+            *self.signed_known.borrow_mut() = next;
         }
+        remove_lease(&site);
         self.signed_store();
-        *self.signed_known.borrow_mut() = l;
         self.forget_site(site, done);
     }
 
@@ -826,6 +1065,7 @@ impl App {
         if self.signed_ses.borrow().is_none() {
             return;
         }
+        self.process_expiries(now_secs());
         // Not there, or not readable: nothing is known to have changed.
         let Some(now) = std::fs::read_to_string(store_dir().join("sites.json")).ok().and_then(|s| serde_json::from_str::<Vec<String>>(&s).ok()) else { return };
         let was = self.signed_known.replace(now.clone());
@@ -1095,5 +1335,42 @@ mod tests {
         ] {
             assert_eq!(signin_provider(no), None, "{no}");
         }
+    }
+
+    #[test]
+    fn lease_lifecycle() {
+        let now: u64 = 1_800_000_000;
+        // Merge legacy site without lease -> 30d default, auto-renew on.
+        let (merged, changed) = merge_leases(vec![], &["example.org".into()], now);
+        assert!(changed);
+        assert_eq!(merged.len(), 1);
+        assert_eq!(merged[0].expires_at, now + DEFAULT_LEASE_SECS);
+        assert!(merged[0].auto_renew);
+        assert_eq!(remaining_label(merged[0].expires_at, now), "30d left");
+
+        // Auto-renew within 7-day window rolls forward to now + 30d.
+        let soon = vec![Lease {
+            site: "google.com".into(),
+            expires_at: now + 3 * 86_400,
+            auto_renew: true,
+            provider: true,
+        }];
+        let (kept, expired, changed) = evaluate_expiries(soon, now);
+        assert!(changed && expired.is_empty());
+        assert_eq!(kept[0].expires_at, now + DEFAULT_LEASE_SECS);
+
+        // Non-auto-renew past expiry is marked for wipe.
+        let stale = vec![
+            Lease { site: "old.org".into(), expires_at: now - 10, auto_renew: false, provider: false },
+            Lease { site: "keep.org".into(), expires_at: now + 5 * 86_400, auto_renew: false, provider: false },
+        ];
+        let (kept, expired, changed) = evaluate_expiries(stale, now);
+        assert!(changed);
+        assert_eq!(expired, vec!["old.org"]);
+        assert_eq!(kept.len(), 1);
+        assert_eq!(kept[0].site, "keep.org");
+        assert_eq!(remaining_label(now - 10, now), "expired");
+        assert_eq!(remaining_label(now + 5 * 3_600, now), "5h left");
+        assert_eq!(EXTEND_LEASE_SECS, 3 * 86_400);
     }
 }

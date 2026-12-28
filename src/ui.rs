@@ -1872,7 +1872,7 @@ fn profile_button(app: &Rc<App>) {
         l
     };
     let col = gtk4::Box::new(gtk4::Orientation::Vertical, 8);
-    col.set_width_request(300);
+    col.set_width_request(360);
     for set in [gtk4::Widget::set_margin_top, gtk4::Widget::set_margin_bottom, gtk4::Widget::set_margin_start, gtk4::Widget::set_margin_end] {
         set(col.upcast_ref(), 8);
     }
@@ -1898,7 +1898,7 @@ fn profile_button(app: &Rc<App>) {
     say.set_visible(false);
     col.append(&say);
     col.append(&gtk4::Separator::new(gtk4::Orientation::Horizontal));
-    col.append(&label("Agents never see passwords. Google sign-in is wiped when you close the sign-in tab.", Some("dim-label")));
+    col.append(&label("Agents never see passwords. Accounts keep a 30-day timer — auto-renew, extend (+3d), or delete here.", Some("dim-label")));
     let pop = gtk4::Popover::new();
     pop.add_css_class("profiles");
     pop.set_child(Some(&col));
@@ -1958,49 +1958,96 @@ fn profile_list(a: &App) {
     while let Some(w) = p.list.first_child() {
         p.list.remove(&w);
     }
-    let sites = crate::signed::signed_sites();
-    if sites.is_empty() {
+    let leases = crate::signed::list_leases();
+    let now = crate::signed::now_secs();
+    if leases.is_empty() {
         let l = gtk4::Label::new(Some("None yet"));
         l.set_xalign(0.0);
         l.add_css_class("dim-label");
         p.list.append(&l);
     }
-    for site in sites {
-        let row = gtk4::Box::new(gtk4::Orientation::Horizontal, 8);
+    for lease in leases {
+        let site = lease.site.clone();
+        let card = gtk4::Box::new(gtk4::Orientation::Vertical, 4);
+        card.set_margin_bottom(4);
+
+        let top = gtk4::Box::new(gtk4::Orientation::Horizontal, 6);
         let l = gtk4::Label::new(Some(&site));
         l.set_xalign(0.0);
         l.set_hexpand(true);
         l.set_ellipsize(gtk4::pango::EllipsizeMode::Middle);
         l.set_tooltip_text(Some(&site));
-        let b = gtk4::Button::with_label("Remove");
-        b.update_property(&[gtk4::accessible::Property::Label(&format!("Remove {site}: sign agents out"))]);
+        top.append(&l);
+        if lease.provider {
+            let tag = gtk4::Label::new(Some("OAuth"));
+            tag.add_css_class("dim-label");
+            top.append(&tag);
+        }
+        let timer = gtk4::Label::new(Some(&crate::signed::remaining_label(lease.expires_at, now)));
+        timer.add_css_class("dim-label");
+        top.append(&timer);
+
+        let ctrls = gtk4::Box::new(gtk4::Orientation::Horizontal, 6);
+        let auto = gtk4::CheckButton::with_label("Auto-renew");
+        auto.set_active(lease.auto_renew);
+        auto.set_hexpand(true);
+        let site_auto = site.clone();
+        let me_auto = a.me.clone();
+        auto.connect_toggled(move |cb| {
+            let on = cb.is_active();
+            crate::signed::set_auto_renew(&site_auto, on);
+            if let Some(a) = me_auto.upgrade() {
+                a.note(format!("signed-in store: auto-renew {} for {site_auto}", if on { "on" } else { "off" }));
+            }
+        });
+
+        let ext = gtk4::Button::with_label("+3d");
+        ext.set_tooltip_text(Some("Extend sign-in lease by 3 days"));
+        let site_ext = site.clone();
+        let me_ext = a.me.clone();
+        ext.connect_clicked(move |_| {
+            if let Some(updated) = crate::signed::extend_lease(&site_ext, crate::signed::EXTEND_LEASE_SECS / 86_400) {
+                if let Some(a) = me_ext.upgrade() {
+                    profile_list(&a);
+                    profile_say(&format!("Extended {} ({})", updated.site, crate::signed::remaining_label(updated.expires_at, crate::signed::now_secs())));
+                }
+            }
+        });
+
+        let del = gtk4::Button::with_label("Delete");
+        del.update_property(&[gtk4::accessible::Property::Label(&format!("Delete {site}: sign agents out"))]);
         let me = a.me.clone();
+        let site_del = site.clone();
         // Asked once more on the button itself, like "Clear all" in the history window.
-        b.connect_clicked(move |b| {
+        del.connect_clicked(move |b| {
             let Some(a) = me.upgrade() else { return };
-            if b.label().as_deref() == Some("Remove") {
-                b.set_label("Sign agents out?");
+            if b.label().as_deref() == Some("Delete") {
+                b.set_label("Delete?");
                 let bw = b.downgrade();
                 glib::timeout_add_local_once(std::time::Duration::from_secs(4), crate::control::g0("ui.rs profile", move || {
                     if let Some(b) = bw.upgrade().filter(|b| b.is_sensitive()) {
-                        b.set_label("Remove");
+                        b.set_label("Delete");
                     }
                 }));
                 return;
             }
             b.set_sensitive(false);
-            b.set_label("Removing...");
+            b.set_label("Deleting...");
             let me = a.me.clone();
-            a.signin_remove(&site, move |v| {
+            a.signin_remove(&site_del, move |v| {
                 if let Some(a) = me.upgrade() {
                     profile_list(&a);
                     profile_say(v["error"].as_str().or(v["did"].as_str()).unwrap_or(""));
                 }
             });
         });
-        row.append(&l);
-        row.append(&b);
-        p.list.append(&row);
+
+        ctrls.append(&auto);
+        ctrls.append(&ext);
+        ctrls.append(&del);
+        card.append(&top);
+        card.append(&ctrls);
+        p.list.append(&card);
     }
 }
 
@@ -2012,9 +2059,26 @@ pub fn test_profile(a: &App) -> serde_json::Value {
     let mut c = p.list.first_child();
     while let Some(w) = c {
         c = w.next_sibling();
-        if let Some(l) = w.first_child().and_then(|l| l.downcast::<gtk4::Label>().ok()) { rows.push(l.text().to_string()) }
+        let lbl = w.first_child().and_then(|fc| {
+            fc.clone()
+                .downcast::<gtk4::Label>()
+                .ok()
+                .or_else(|| fc.first_child().and_then(|n| n.downcast::<gtk4::Label>().ok()))
+        });
+        if let Some(l) = lbl {
+            rows.push(l.text().to_string());
+        }
     }
-    serde_json::json!({"ok":true,"button":p.button.is_visible(),"open":p.pop.is_visible(),"rows":rows,"say":p.say.text().to_string(),"typing":p.entry.is_mapped(),"title":title})
+    let leases: Vec<serde_json::Value> = crate::signed::list_leases()
+        .into_iter()
+        .map(|x| serde_json::json!({
+            "site": x.site,
+            "provider": x.provider,
+            "auto_renew": x.auto_renew,
+            "expires_at": x.expires_at,
+        }))
+        .collect();
+    serde_json::json!({"ok":true,"button":p.button.is_visible(),"open":p.pop.is_visible(),"rows":rows,"leases":leases,"say":p.say.text().to_string(),"typing":p.entry.is_mapped(),"title":title})
 }
 
 /// Tests only: click the toolbar's Back or Forward button.
