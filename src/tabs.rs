@@ -1557,9 +1557,19 @@ impl App {
         }
     }
 
+    /// Re-arm quiet leftover sweep and idle file-cache reclaim on human browsing events.
+    /// Previously only litectl socket commands reset these latches, so human sessions
+    /// stopped reaping orphaned WebKitWebProcesses in main/ after the first 10 s.
+    pub fn mark_human_activity(&self) {
+        self.last_cmd.set(Instant::now());
+        self.idle_done.set(false);
+        self.quiet_done.set(false);
+    }
+
     /// Bring tab `id` to the front, waking it if needed. `reply` (from litectl) gets
     /// the switch time once the page has drawn a frame.
     pub fn show(&self, id: u32, reply: Option<Sender<serde_json::Value>>) {
+        self.mark_human_activity();
         let Some(state) = self.with(id, |t| t.state) else {
             if let Some(r) = reply {
                 let _ = r.send(serde_json::json!({"ok":false,"error":format!("no tab {id}"),"next":"litectl tabs"}));
@@ -2664,6 +2674,10 @@ impl App {
                     a.run_load_hooks(id);
                 }
                 LoadEvent::Finished => {
+                    // Re-arm quiet leftover cleanup & idle reclaim for human browsing sessions,
+                    // and sweep orphaned cross-site WebKitWebProcesses shortly after load finishes.
+                    a.mark_human_activity();
+                    a.sweep_soon(1500, 0);
                     // prod4 (fault 1a): the wake has finished loading.
                     // prod5 (fault 6): remember whether this load was lite's own wake.
                     let was_wake = a.with(id, |t| {
@@ -4079,6 +4093,7 @@ const SPLIT_PING_ID: u32 = u32::MAX - 1;
     }
 
     pub fn close(&self, id: u32) -> bool {
+        self.mark_human_activity();
         glib::timeout_add_local_once(Duration::from_secs(2), crate::control::g0("tabs.rs:3494", || {
             std::thread::spawn(|| tidy_sandbox(std::process::id(), false));
         }));

@@ -112,6 +112,25 @@ fn main() {
     #[cfg(target_os = "macos")]
     wk::stay_awake();
 
+    // Set memory-pressure thresholds for WebKit's network process so idle caches
+    // and buffers are trimmed before hitting the cgroup cap (including Incognito).
+    // kill_threshold = 0 ensures GC runs aggressively without killing processes.
+    #[cfg(target_os = "linux")]
+    let wp_limit_mb: u32 = std::env::var("LITE_WP_MEM_LIMIT_MB")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(380);
+    #[cfg(target_os = "linux")]
+    if wp_limit_mb > 0 {
+        let mut net_mps = webkit6::MemoryPressureSettings::new();
+        net_mps.set_memory_limit(180);
+        net_mps.set_conservative_threshold(0.55);
+        net_mps.set_strict_threshold(0.80);
+        net_mps.set_kill_threshold(0.0);
+        net_mps.set_poll_interval(5.0);
+        NetworkSession::set_memory_pressure_settings(&mut net_mps);
+    }
+
     // Profile: persistent by default, under ~/.local/share/lite unless told otherwise.
     let mut profile_dir: Option<std::path::PathBuf> = None;
     let ses = if ephemeral {
@@ -154,6 +173,27 @@ fn main() {
             Err(e) => eprintln!("lite: test certificate not loaded: {e}"),
         }
     }
+    // Configure WebKit's per-web-process memory-pressure handler so heavy JS/image/shmem
+    // buffers are reclaimed early (conservative at 50%, strict GC at 75%, never kill).
+    #[cfg(target_os = "linux")]
+    let ctx = {
+        let wp_limit_mb: u32 = std::env::var("LITE_WP_MEM_LIMIT_MB")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(380);
+        if wp_limit_mb > 0 {
+            let mut mps = webkit6::MemoryPressureSettings::new();
+            mps.set_memory_limit(wp_limit_mb);
+            mps.set_conservative_threshold(0.50);
+            mps.set_strict_threshold(0.75);
+            mps.set_kill_threshold(0.0);
+            mps.set_poll_interval(2.0);
+            WebContext::builder().memory_pressure_settings(&mps).build()
+        } else {
+            WebContext::new()
+        }
+    };
+    #[cfg(not(target_os = "linux"))]
     let ctx = WebContext::new();
     #[cfg(target_os = "linux")]
     stills::preload(&ctx, profile_dir.as_deref());
