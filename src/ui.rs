@@ -47,32 +47,82 @@ const CSS: &str = "
 .splitbar { padding: 4px 6px; border-bottom: 1px solid alpha(currentColor, 0.1); }
 ";
 
-/// prod9 (H5): cleaner surface spacing, pill address bar, shrinking tabs, subtle motion.
+/// Apple-inspired obsidian toolbar & tab chrome (LITE_UI_POLISH=off keeps the older flat look).
 const POLISH_CSS: &str = "
-.litebar { padding: 5px 6px 4px 6px; background-color: alpha(currentColor, 0.025); }
-.litebar > button { min-width: 30px; min-height: 30px; border-radius: 8px;
-  transition: background-color 120ms ease-out, transform 100ms ease-out; }
-.litebar > button:active { transform: scale(0.94); }
-.litebar > menubutton > button { min-width: 30px; min-height: 30px; border-radius: 8px;
-  transition: background-color 120ms ease-out; }
-entry.addr { min-height: 32px; border-radius: 999px; padding-left: 12px; padding-right: 12px;
-  background-color: alpha(currentColor, 0.05);
-  transition: box-shadow 150ms ease-out, background-color 150ms ease-out; }
-entry.addr:focus-within { box-shadow: 0 0 0 2px alpha(@accent_bg_color, 0.55); background-color: @theme_base_color; }
-entry.addr > progress > trough > progress { min-height: 2px; border-radius: 1px;
-  background-color: @accent_bg_color; }
-.tabstrip { padding: 2px 6px 4px 6px; border-bottom: 1px solid alpha(currentColor, 0.09); }
-.tab { padding: 3px 6px 3px 9px; border-radius: 8px; min-height: 26px; min-width: 44px;
-  background-color: alpha(currentColor, 0.03);
-  transition: background-color 120ms ease-out, transform 100ms ease-out; }
-.tab:hover { background-color: alpha(currentColor, 0.09); }
+window.lite-win { background-color: #0d1016; color: #edf1f7; }
+.litebar { padding: 6px 10px 5px 10px; background-color: #0d1016; }
+.litebar > button, .litebar > menubutton > button {
+  min-width: 32px; min-height: 32px; padding: 0; border-radius: 9px;
+  background-color: transparent; background-image: none; border: none; box-shadow: none;
+  color: #9aa7b8;
+  transition: background-color 120ms ease-out, color 120ms ease-out, transform 100ms ease-out;
+}
+.litebar > button:hover, .litebar > menubutton > button:hover {
+  background-color: rgba(255, 255, 255, 0.08); color: #f4f7fb;
+}
+.litebar > button:active, .litebar > menubutton > button:active {
+  transform: scale(0.94); background-color: rgba(255, 255, 255, 0.13);
+}
+.litebar > button:disabled, .litebar > menubutton > button:disabled { opacity: 0.30; }
+.litebar > button:focus-visible, .litebar > menubutton > button:focus-visible {
+  outline: 2px solid rgba(45, 212, 191, 0.72); outline-offset: -1px;
+}
+.litebar > button.star-on { color: #fbbf24; }
+.litebar > button.star-on:hover { color: #fcd34d; background-color: rgba(251, 191, 36, 0.12); }
+entry.addr {
+  min-height: 32px; border-radius: 999px; padding-left: 14px; padding-right: 14px;
+  background-color: #161b24; background-image: none; color: #edf1f7; caret-color: #2dd4bf;
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  transition: box-shadow 150ms ease-out, background-color 150ms ease-out, border-color 150ms ease-out;
+}
+entry.addr:hover { background-color: #1b222d; border-color: rgba(255, 255, 255, 0.15); }
+entry.addr:focus-within {
+  background-color: #141922; border-color: #2dd4bf;
+  box-shadow: 0 0 0 3px rgba(45, 212, 191, 0.22);
+}
+entry.addr > text > placeholder { color: #748297; }
+entry.addr > progress > trough > progress { min-height: 2px; border-radius: 1px; background-color: #2dd4bf; }
+.tabstrip { padding: 2px 10px 6px 10px; background-color: #0d1016; border-bottom: 1px solid rgba(255, 255, 255, 0.07); }
+.tab {
+  padding: 4px 8px 4px 11px; border-radius: 9px; min-height: 26px; min-width: 44px;
+  background-color: transparent; border: 1px solid transparent; color: #8c98a9;
+  transition: background-color 120ms ease-out, color 120ms ease-out, transform 100ms ease-out;
+}
+.tab:hover { background-color: rgba(255, 255, 255, 0.06); color: #dce4ee; }
 .tab:active { transform: scale(0.97); }
-.tab.current { background-color: alpha(@accent_bg_color, 0.22); }
-.tab.current:hover { background-color: alpha(@accent_bg_color, 0.30); }
-.tab:focus-visible { outline: 2px solid alpha(@accent_bg_color, 0.8); outline-offset: -2px; }
-.tab > button { min-width: 18px; min-height: 18px; padding: 0; border-radius: 999px; opacity: 0.65; }
-.tab > button:hover { opacity: 1.0; background-color: alpha(currentColor, 0.14); }
-.mem { font-size: 0.86em; opacity: 0.72; }
+.tab.current {
+  background-color: #1a212d; color: #f5f8fc; font-weight: 500;
+  border: 1px solid rgba(255, 255, 255, 0.11);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 2px 6px rgba(0, 0, 0, 0.28);
+}
+.tab.current:hover { background-color: #202938; }
+.tab:focus-visible { outline: 2px solid rgba(45, 212, 191, 0.78); outline-offset: -2px; }
+.tab > button {
+  min-width: 18px; min-height: 18px; padding: 0; border-radius: 999px;
+  background-color: transparent; background-image: none; border: none; color: inherit; opacity: 0.58;
+}
+.tab > button:hover { opacity: 1.0; background-color: rgba(255, 255, 255, 0.14); }
+.mem {
+  font-feature-settings: 'tnum'; font-size: 0.82em; font-weight: 600; opacity: 1.0;
+  margin: 0 4px; padding: 3px 10px; border-radius: 999px;
+  background-color: rgba(45, 212, 191, 0.10); color: #5eead4;
+  border: 1px solid rgba(45, 212, 191, 0.22);
+}
+.bmbar { background-color: #0d1016; padding: 3px 10px 5px 10px; border-bottom: 1px solid rgba(255, 255, 255, 0.06); }
+.bmchip { color: #a7b4c6; border-radius: 7px; padding: 3px 9px; }
+.bmchip:hover { background-color: rgba(255, 255, 255, 0.08); color: #f4f7fb; }
+.splitbar { background-color: #0d1016; padding: 5px 10px; border-bottom: 1px solid rgba(255, 255, 255, 0.06); }
+.incognito-badge {
+  background-color: rgba(139, 92, 246, 0.20); color: #ddd6fe;
+  border: 1px solid rgba(167, 139, 250, 0.40);
+  border-radius: 999px; padding: 3px 10px; font-size: 0.78em; font-weight: 700; margin: 0 4px;
+}
+popover > contents {
+  background-color: #141923; color: #edf1f7;
+  border: 1px solid rgba(255, 255, 255, 0.10); border-radius: 14px;
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.55);
+}
 ";
 
 /// prod9 (H5): LITE_UI_POLISH=off (or LITE_PROD9=off) keeps the prod8 look.
@@ -83,6 +133,7 @@ pub fn polish_on() -> bool {
 pub fn build() -> Ui {
     let title = if is_incognito() { "lite — Incognito" } else { "lite" };
     let win = gtk4::Window::builder().title(title).default_width(1280).default_height(800).build();
+    win.add_css_class("lite-win");
     let provider = gtk4::CssProvider::new();
     provider.load_from_string(CSS);
     if let Some(d) = gdk::Display::default() {
@@ -119,9 +170,6 @@ pub fn build() -> Ui {
     let bar = gtk4::Box::new(gtk4::Orientation::Horizontal, 4);
     bar.add_css_class("litebar");
     addr.add_css_class("addr");
-    bar.set_margin_start(4);
-    bar.set_margin_end(4);
-    bar.set_margin_top(2);
     for w in [back.upcast_ref::<gtk4::Widget>(), fwd.upcast_ref(), reload.upcast_ref(), addr.upcast_ref(), mode.upcast_ref(), mem_label.upcast_ref(), new_tab.upcast_ref()] {
         bar.append(w);
     }
@@ -1075,6 +1123,11 @@ pub fn refresh_star(a: &App) {
     STAR_BTN.with(|s| {
         if let Some(b) = s.borrow().as_ref() {
             b.set_label(if starred { "★" } else { "☆" });
+            if starred {
+                b.add_css_class("star-on");
+            } else {
+                b.remove_css_class("star-on");
+            }
             b.set_tooltip_text(Some(if starred { "Remove bookmark (Ctrl+D)" } else { "Bookmark this page (Ctrl+D)" }));
         }
     });

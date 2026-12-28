@@ -23,12 +23,12 @@
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #111317;
-    --surface: #181b21;
-    --surface-2: #21252d;
-    --ink: #edf0f5;
-    --muted: #8f98a8;
-    --line: #2a2f3a;
+    --bg: #0d1016;
+    --surface: #141923;
+    --surface-2: #1c2330;
+    --ink: #edf1f7;
+    --muted: #8e9bad;
+    --line: rgba(255, 255, 255, 0.08);
     --accent: #2dd4bf;
     --accent-soft: rgba(45, 212, 191, 0.14);
     --good: #4ade80;
@@ -37,18 +37,20 @@
 * { box-sizing: border-box; }
 html, body {
   margin: 0; padding: 0; min-height: 100vh;
-  background: var(--bg); color: var(--ink);
+  background: var(--bg);
+  background-image: radial-gradient(ellipse 75% 42% at 50% -12%, rgba(45, 212, 191, 0.09), transparent 70%);
+  color: var(--ink);
   font-family: var(--font); line-height: 1.45;
 }
 .shell {
-  max-width: 780px; margin: 0 auto; padding: 10vh 20px 48px;
+  max-width: 780px; margin: 0 auto; padding: 6.5vh 20px 36px;
 }
 .brand {
   display: flex; align-items: baseline; justify-content: space-between;
   margin-bottom: 18px;
 }
 .brand h1 {
-  margin: 0; font-size: 1.5rem; font-weight: 700; letter-spacing: -0.025em;
+  margin: 0; font-size: 1.55rem; font-weight: 700; letter-spacing: -0.03em; line-height: 1.1;
 }
 .brand .clock {
   font-family: var(--mono); font-size: 0.85rem; color: var(--muted);
@@ -59,7 +61,7 @@ html, body {
   background: var(--surface);
   border: 1px solid var(--line);
   border-radius: 14px;
-  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.08);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05), 0 10px 30px rgba(0, 0, 0, 0.22);
   overflow: hidden;
   transition: border-color 140ms ease, box-shadow 140ms ease;
 }
@@ -92,9 +94,10 @@ html, body {
   width: 100%; text-align: left; border: 0; background: transparent;
   color: var(--ink); padding: 9px 10px; border-radius: 9px;
   cursor: pointer; font: inherit; font-size: 0.9rem;
-  transition: background-color 100ms ease;
+  transition: background-color 100ms ease, transform 90ms ease-out;
 }
 .act:hover, .act.sel { background: var(--surface-2); }
+.act:active { transform: scale(0.985); }
 .act-left { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .act-ico {
   width: 24px; height: 24px; border-radius: 6px;
@@ -116,6 +119,7 @@ html, body {
 .stat {
   background: var(--surface); border: 1px solid var(--line);
   border-radius: var(--radius); padding: 12px 14px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
 }
 .stat-v { font-family: var(--mono); font-size: 1.2rem; font-weight: 700; }
 .stat-v.good { color: var(--good); }
@@ -138,6 +142,7 @@ html, body {
   transition: border-color 120ms ease, transform 100ms ease;
 }
 .bm:hover { border-color: var(--accent); transform: translateY(-1px); }
+.bm:active { transform: scale(0.98); }
 .bm-dot {
   width: 28px; height: 28px; border-radius: 7px;
   background: var(--surface-2); color: var(--accent);
@@ -149,6 +154,9 @@ html, body {
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .empty { color: var(--muted); font-size: 0.86rem; padding: 10px 0; }
+@media (prefers-reduced-motion: reduce) {
+  .palette, .act, .bm { transition: opacity 150ms ease; transform: none !important; }
+}
 </style>
 </head>
 <body>
