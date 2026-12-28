@@ -22,6 +22,7 @@ mod frames;
 mod history;
 mod home;
 mod lean;
+mod localmedia;
 mod login;
 mod mem;
 mod netlog;
@@ -49,6 +50,16 @@ use gtk4::prelude::*;
 use webkit6::{CacheModel, HardwareAccelerationPolicy, NetworkSession, WebContext};
 
 fn main() {
+    // Work around a WebKitGTK/GStreamer crash on Linux aarch64 (e.g. Asahi Apple Silicon)
+    // where v4l2slh264dec SIGSEGVs WebKitWebProcess with an undersized buffer pool.
+    // Falls back to avdec_h264 unless the caller overrides GST_PLUGIN_FEATURE_RANK or LITE_HW_VIDEO=on.
+    #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
+    if std::env::var_os("GST_PLUGIN_FEATURE_RANK").is_none()
+        && std::env::var("LITE_HW_VIDEO").as_deref() != Ok("on")
+    {
+        std::env::set_var("GST_PLUGIN_FEATURE_RANK", "v4l2slh264dec:NONE");
+    }
+
     let mut debug = false;
     let mut profile: Option<String> = std::env::var("LITE_PROFILE").ok();
     let mut ephemeral = false;
@@ -287,7 +298,9 @@ fn main() {
         }
     }
     for u in &urls {
-        app.open(&ui::cli_to_url(u));
+        let resolved = ui::cli_to_url(u);
+        let target = localmedia::maybe_serve_file_uri(&resolved).unwrap_or(resolved);
+        app.open(&target);
     }
     // prod3 (fault B2): last session's tabs, asleep behind the first tab.
     if !restore.is_empty() {

@@ -178,16 +178,27 @@ def main():
             (malformed, t3, u3),
         )
 
-        # 4. Address bar local .mp4 file with space in name.
+        # 4. Address bar local .mp4 file with space in name (must actually decode frames!).
         sock_call(sock, "ui-type", mp4)
         sock_call(sock, "ui-key", "Return")
-        t4, u4 = wait_tab(sock, lambda t, u: "demo%20clip.mp4" in u)
-        rc_r, out_r = run_litectl(env, "read")
-        bad_dns = "Error resolving" in out_r or "Name or service not known" in out_r
+        t4, u4 = wait_tab(sock, lambda t, u: t.get("title") == "demo clip.mp4" and "demo%20clip.mp4" in u)
+        # Wait for the video element to decode at least one frame.
+        media_status = ""
+        end = time.time() + 10
+        while time.time() < end:
+            res = sock_call(sock, "query", "#lite-media-status", "--attrs")
+            txt = json.dumps(res)
+            if res.get("ok") and "ready " in txt:
+                media_status = txt
+                break
+            time.sleep(0.25)
         check(
-            f"4: address bar local .mp4 ({'real' if real_mp4 else 'stub'}) has file:/// URI and no DNS error",
-            u4.startswith("file:///") and "demo%20clip.mp4" in u4 and not bad_dns,
-            (t4, u4, rc_r, out_r[:200]),
+            f"4: address bar local .mp4 ({'real' if real_mp4 else 'stub'}) plays with file:/// URI and decoded video",
+            t4.get("title") == "demo clip.mp4"
+            and u4.startswith("file:///")
+            and "demo%20clip.mp4" in u4
+            and (not real_mp4 or "ready 160x90" in media_status),
+            (t4, u4, media_status),
         )
 
         # 5. Security boundary: agent litectl open/look of /etc/hostname is still refused.

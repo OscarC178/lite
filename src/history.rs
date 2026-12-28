@@ -150,6 +150,9 @@ pub fn prune(pages: &mut Vec<Page>, searches: &mut Vec<Search>, now: u64) {
 
 /// Is this an address that may go into the history? Only web pages (http/https).
 pub fn recordable(url: &str) -> bool {
+    if crate::localmedia::is_media_url(url) {
+        return false;
+    }
     let l = url.to_ascii_lowercase();
     (l.starts_with("http://") || l.starts_with("https://")) && url.len() < 8192
 }

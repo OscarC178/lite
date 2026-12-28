@@ -2887,6 +2887,16 @@ impl App {
                             }
                             return true;
                         }
+                        if crate::home::is_home_url(&from) {
+                            if let Some(player) = crate::localmedia::maybe_serve_file_uri(u) {
+                                d.ignore();
+                                let wv2 = wv.clone();
+                                glib::idle_add_local_once(crate::control::g0("tabs.rs:localmedia", move || {
+                                    wv2.load_uri(&player);
+                                }));
+                                return true;
+                            }
+                        }
                     }
                     // prod5 (fault 6, LITE_FILE_GUARD): a web page may not take its tab to
                     // a local file (file:), whatever WebKit itself would allow.
@@ -5046,7 +5056,10 @@ impl App {
         self.quiet_leftovers();
         // prod3 (fault B2): keep the session file up to date (written only on change).
         if crate::session::enabled() && !self.quitting.get() {
-            let list: Vec<(String, String)> = self.tabs.borrow().iter().filter(|t| t.signin.is_none()).map(|t| (t.uri.clone(), t.title.clone())).collect();
+            let list: Vec<(String, String)> = self.tabs.borrow().iter().filter(|t| t.signin.is_none()).map(|t| {
+                let u = crate::localmedia::display_uri(&t.uri).unwrap_or_else(|| t.uri.clone());
+                (u, t.title.clone())
+            }).collect();
             if prod4("LITE_PROD4_SESSION") {
                 crate::session::set_posts(self.tabs.borrow().iter().filter(|t| t.post || t.held_post).map(|t| t.uri.clone()).collect());
             }

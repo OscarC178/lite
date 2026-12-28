@@ -913,6 +913,7 @@ fn submit(a: &App, typed: &str) {
     hide_suggestions();
     NEW_ADDR.with(|n| n.set(true));
     let u = to_url(typed);
+    let u = crate::localmedia::maybe_serve_file_uri(&u).unwrap_or(u);
     // prod6: an agent session's tab loaded from the address bar: its session is told.
     if let Some(id) = a.current.get() {
         a.person_nav(id, "address bar");
@@ -1076,7 +1077,9 @@ fn click_selects_all(app: &Rc<App>) {
 /// for address `u`. lite's own new-tab page (a file: address of home.html) and
 /// about:blank show nothing, so the bar is empty with its placeholder and ready to type.
 pub fn shown_addr(u: &str) -> String {
-    
+    if let Some(orig) = crate::localmedia::display_uri(u) {
+        return orig;
+    }
     let home = crate::home::url().map(|h| crate::tabs::same_addr(h, u)).unwrap_or(false);
     if u.is_empty() || u == "about:blank" || home || (u.starts_with("file:") && u.ends_with("/home.html")) {
         return String::new();
@@ -1229,7 +1232,7 @@ pub fn toggle_current_bookmark(a: &App) {
         return;
     }
     let (u, t) = current_url_title(a);
-    if !(u.starts_with("http://") || u.starts_with("https://")) {
+    if !(u.starts_with("http://") || u.starts_with("https://")) || crate::localmedia::is_media_url(&u) {
         return;
     }
     crate::bookmarks::toggle(&t, &u);
