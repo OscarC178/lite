@@ -2450,6 +2450,9 @@ impl App {
             if e == LoadEvent::Committed {
                 a.mark_connected(id, v);
             }
+            if matches!(e, LoadEvent::Started | LoadEvent::Committed) && a.current.get() == Some(id) {
+                crate::ui::addr_fresh();
+            }
             match e {
                 // Round 3: set the new address's mode before anything of it loads
                 // (also after a redirect to another site).

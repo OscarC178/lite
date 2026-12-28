@@ -64,6 +64,13 @@ class Input:
     def move(self, x, y):
         self.send(self.p, 1, struct.pack("IIIII", self.ms(), int(x), int(y), self.w, self.h)); self.send(self.p, 4); self.sync(); time.sleep(.05)
 
+    def press(self, x, y, dx=0):
+        """One press that slips `dx` pixels before the button is let go."""
+        self.move(x - 3, y); self.move(x, y)
+        self.send(self.p, 2, struct.pack("III", self.ms(), 0x110, 1)); self.send(self.p, 4); self.sync(); time.sleep(.05)
+        for i in range(dx): self.move(x + i + 1, y)
+        self.send(self.p, 2, struct.pack("III", self.ms(), 0x110, 0)); self.send(self.p, 4); self.sync(); time.sleep(.3)
+
     def click(self, x, y, times=1, button=0x110):
         self.move(x - 3, y); self.move(x, y)
         for _ in range(times):

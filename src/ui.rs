@@ -607,13 +607,26 @@ fn new_tab_key(a: &App) {
 
 fn select_bar(a: &App) {
     a.addr.grab_focus();
+    addr_fresh();
     a.addr.select_region(0, -1);
 }
 
 thread_local! {
-    /// A new address has come into the bar since the last click there. The bar may have kept the
-    /// focus (after Enter, or a change of tab): the next click is a first click all the same.
+    /// The next click in the bar is a first click, though the bar may have the focus: a page
+    /// began or came, another tab was shown, the keys (Ctrl+L) or another window went before.
     static NEW_ADDR: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// A page began to load, or came, in the shown tab.
+pub fn addr_fresh() {
+    NEW_ADDR.with(|n| n.set(true));
+}
+
+/// The keys go to the shown page.
+fn focus_page(a: &App) {
+    if let Some(v) = a.current_view() {
+        v.grab_focus();
+    }
 }
 
 /// Is a person's typing in the bar, not yet sent off?
@@ -639,7 +652,6 @@ pub fn show_in_bar(a: &App, id: u32, text: &str) {
     }
     let all = focused && a.addr.selection_bounds() == Some((0, a.addr.text().chars().count() as i32));
     a.addr.set_text(text);
-    NEW_ADDR.with(|n| n.set(true));
     if all {
         a.addr.select_region(0, -1);
     }
@@ -685,6 +697,8 @@ fn submit(a: &App, typed: &str) {
             }
         }
     }
+    // As in other browsers, so that keys scroll the page and a click in the bar is a first one.
+    focus_page(a);
 }
 
 /// The suggestion list under the address bar.
@@ -794,7 +808,8 @@ fn click_selects_all(app: &Rc<App>) {
             let new = NEW_ADDR.with(|n| n.replace(false)) && !bar_typed();
             from.set(e.position().filter(|_| left && (new || !bar_focused(&a))));
         } else if let (Some((x, y)), Some((x2, y2))) = (from.take(), e.position()) {
-            if (x - x2).abs() < 6.0 && (y - y2).abs() < 6.0 {
+            // Less than GTK's own drag distance: a hand that slips a little still clicks.
+            if (x - x2).abs() < 8.0 && (y - y2).abs() < 8.0 {
                 // After GTK's own handling of this release.
                 let me = me.clone();
                 glib::idle_add_local_once(crate::control::g0("ui.rs click_selects_all", move || {
@@ -807,6 +822,22 @@ fn click_selects_all(app: &Rc<App>) {
         glib::Propagation::Proceed
     });
     app.addr.add_controller(ev);
+    // The cursor moved with the keys: the person is at work inside the address.
+    let keys = gtk4::EventControllerKey::new();
+    keys.set_propagation_phase(gtk4::PropagationPhase::Capture);
+    keys.connect_key_pressed(|_, key, _, _| {
+        if matches!(key, gdk::Key::Left | gdk::Key::Right | gdk::Key::Home | gdk::Key::End) {
+            NEW_ADDR.with(|n| n.set(false));
+        }
+        glib::Propagation::Proceed
+    });
+    app.addr.add_controller(keys);
+    // Another window had the keys meanwhile (the bar keeps its focus inside this one).
+    app.win.connect_is_active_notify(|w| {
+        if !w.is_active() {
+            addr_fresh();
+        }
+    });
 }
 
 /// prod9 (owner H1, LITE_ADDR_EMPTY; `off` = as before): the text the address bar shows
