@@ -98,13 +98,26 @@ elif args[:2] == ["item", "list"]:
     if vault == "Personal":
         print(json.dumps([{{"id": "p1", "title": "Private Login", "additional_information": "private@example.org", "vault": {{"name": "Personal"}}, "urls": [{{"href": "http://127.0.0.1:{port}/login"}}]}}]))
     else:
-        print(json.dumps([{{"id": "a1", "title": "Agent Standin", "additional_information": "agent@example.org", "vault": {{"name": "Lite Agents"}}, "urls": [{{"href": "http://127.0.0.1:{port}/login"}}]}}]))
+        print(json.dumps([
+            {{"id": "a1", "title": "Agent Standin", "additional_information": "agent@example.org", "vault": {{"name": "Lite Agents"}}, "urls": [{{"href": "http://127.0.0.1:{port}/login"}}]}},
+            {{"id": "c1", "title": "Concealed Custom", "additional_information": "custom@example.org", "vault": {{"name": "Lite Agents"}}, "urls": [{{"href": "http://127.0.0.1:{port}/login"}}]}},
+            {{"id": "s1", "title": "SSO Only", "additional_information": "sso@example.org", "vault": {{"name": "Lite Agents"}}, "urls": [{{"href": "http://127.0.0.1:{port}/login"}}]}}
+        ]))
 elif args[:2] == ["item", "get"]:
     item_id = args[2]
     if item_id == "p1":
         print(json.dumps({{"fields": [
             {{"purpose": "USERNAME", "label": "username", "value": "private@example.org"}},
             {{"purpose": "PASSWORD", "label": "password", "value": "{PERSONAL_SECRET}"}}
+        ]}}))
+    elif item_id == "c1":
+        print(json.dumps({{"fields": [
+            {{"type": "EMAIL", "label": "Account", "value": "custom@example.org"}},
+            {{"type": "CONCEALED", "label": "Site Password", "value": "{SECRET}"}}
+        ]}}))
+    elif item_id == "s1":
+        print(json.dumps({{"fields": [
+            {{"purpose": "USERNAME", "label": "username", "value": "sso@example.org"}}
         ]}}))
     else:
         print(json.dumps({{"fields": [
@@ -231,10 +244,10 @@ def main():
         rc, out = run_ctl(env, "op", "--agent-vault", "Lite Agents")
         check("3: person sets agent vault to Lite Agents", rc == 0 and "Lite Agents" in out, (rc, out))
 
-        # 4. Agent opens login page & calls autofill (zero exposure!).
+        # 4. Agent opens login page & calls autofill (pass title since 3 logins exist).
         run_ctl(env, "open", login_url, session="bot")
         time.sleep(1.2)
-        rc, out = run_ctl(env, "autofill", session="bot")
+        rc, out = run_ctl(env, "autofill", "Agent Standin", session="bot")
         check("4a: agent autofill succeeds", rc == 0 and "password never shown" in out, (rc, out))
         check("4b: secret password NEVER in autofill output", SECRET not in out and PERSONAL_SECRET not in out, out)
 
@@ -282,8 +295,8 @@ def main():
         q_pop = sock_call(sock, "query", "#lite-1p-host", "--attrs")
         pop_text = " ".join(q_pop.get("found") or [])
         check(
-            "7a: clicking login email input opens inline #lite-1p-host dropdown with matching item",
-            q_pop.get("count") == 1 and "data-state=open" in pop_text and "data-count=1" in pop_text,
+            "7a: clicking login email input opens inline #lite-1p-host dropdown with matching items",
+            q_pop.get("count") == 1 and "data-state=open" in pop_text and "data-count=3" in pop_text,
             q_pop,
         )
         if os.environ.get("LITE_1P_SHOT_DIR"):
@@ -341,6 +354,20 @@ def main():
             and not got2.get("note"),
             (g2_pop, got2),
         )
+        # 8c. Custom CONCEALED password item (no purpose: "PASSWORD") fills both username & password.
+        SUBMITTED.clear()
+        run_ctl(env, "open", login_url, session="bot")
+        time.sleep(1.0)
+        rc_c, out_c = run_ctl(env, "autofill", "Concealed Custom", session="bot")
+        run_ctl(env, "click", "Sign in", session="bot")
+        time.sleep(0.8)
+        got_c = SUBMITTED[-1] if SUBMITTED else {}
+        check(
+            "8c: custom CONCEALED password item fills both username & password",
+            rc_c == 0 and got_c.get("username") == ["custom@example.org"] and got_c.get("password") == [SECRET],
+            (rc_c, out_c, got_c),
+        )
+
         # 9. Confirm zero passwords written to disk in 1password.json.
         cfg_disk = open(cfg).read() if os.path.exists(cfg) else ""
         check(

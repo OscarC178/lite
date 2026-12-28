@@ -431,15 +431,29 @@
     }
   }
 
-  function openForInput(el, forceQuery) {
+  function openForInput(el, forceQuery, passiveWarmOnly) {
     activeEl = el;
     window.__lite1pActiveInput = el;
-    open = true;
     selIdx = 0;
     fillPending = false;
     statusText = '';
     errorText = '';
     const now = Date.now();
+    // Avoid stacking duplicate op calls while one is already in flight.
+    if (!forceQuery && loading && now - lastQueryAt < 5000) {
+      open = !passiveWarmOnly;
+      renderDropdown();
+      return;
+    }
+    if (passiveWarmOnly) {
+      // Passive page autofocus: show the subtle key badge, and open ONLY if cache is already warm.
+      open = false;
+      currentReqId = ++reqCounter;
+      positionUI();
+      postLite({ t: 'op_query', reqId: currentReqId, host, warmOnly: true });
+      return;
+    }
+    open = true;
     if (forceQuery || !items.length || now - lastQueryAt > 15000) {
       loading = true;
       currentReqId = ++reqCounter;
@@ -456,7 +470,18 @@
   // Never exposed in the page's main JavaScript world.
   window.__lite1p = {
     show(reqId, payload) {
-      if (reqId !== currentReqId || !open) return;
+      if (reqId !== currentReqId) return;
+      if (payload && payload.warmMiss) {
+        loading = false;
+        open = false;
+        positionUI();
+        return;
+      }
+      if (!open && payload && Array.isArray(payload.items) && payload.items.length && activeEl) {
+        // Warm cache hit from passive autofocus: open smoothly without prompting 1Password!
+        open = true;
+      }
+      if (!open) return;
       loading = false;
       fillPending = false;
       statusText = '';
@@ -548,8 +573,9 @@
   window.addEventListener('scroll', positionUI, true);
   window.addEventListener('resize', positionUI, true);
 
-  // If the page auto-focused a login input before our script ran, attach immediately.
+  // If the page auto-focused a login input before our script ran, attach the subtle key badge
+  // and open ONLY if 1Password metadata cache is already warm (never ambush with a prompt).
   if (document.activeElement && isLoginInput(document.activeElement)) {
-    openForInput(document.activeElement, false);
+    openForInput(document.activeElement, false, true);
   }
 })();

@@ -82,9 +82,12 @@ fn vaults_from_logins(items: &[LoginItem]) -> Vec<Vault> {
 }
 
 /// Fetch login metadata in ONE `op item list` call (or return the warm 15-minute cache).
-/// Only runs `op vault list` when `include_all_vaults` is explicitly requested (e.g. to
-/// show an empty vault with zero logins). Zero passwords are ever fetched or cached here.
+/// Deduplicates concurrent calls via `FETCH_LOCK` so simultaneous focuses never stack
+/// duplicate `op` prompts. Only runs `op vault list` when `include_all_vaults` is explicitly
+/// requested (e.g. to show an empty vault with zero logins). Zero passwords are ever cached.
 pub fn fetch_meta(force: bool, include_all_vaults: bool) -> (Result<Vec<LoginItem>, String>, Result<Vec<Vault>, String>) {
+    static FETCH_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+    let _fetch_guard = FETCH_LOCK.get_or_init(|| Mutex::new(())).lock();
     if !force && !include_all_vaults {
         if let Some((logins, vaults)) = cached_meta() {
             return (Ok(logins), Ok(vaults));
@@ -275,9 +278,25 @@ mod pty {
             set_non_echo(slave_fd);
 
             // Private 0700 directory for named pipes (kernel buffers only — zero data stored on disk).
+            // Prune stale op-pty-* dirs left behind by exited lite processes.
+            let base_dir = crate::control::socket_dir();
+            if let Ok(entries) = std::fs::read_dir(&base_dir) {
+                for ent in entries.flatten() {
+                    let name = ent.file_name().to_string_lossy().to_string();
+                    if let Some(rest) = name.strip_prefix("op-pty-") {
+                        if let Some(pid_s) = rest.split('-').next() {
+                            if let Ok(pid) = pid_s.parse::<i32>() {
+                                if pid > 0 && pid != std::process::id() as i32 && unsafe { libc::kill(pid, 0) } != 0 {
+                                    let _ = std::fs::remove_dir_all(ent.path());
+                                }
+                            }
+                        }
+                    }
+                }
+            }
             static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
             let n = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            let fifo_dir = crate::control::socket_dir().join(format!("op-pty-{}-{}", std::process::id(), n));
+            let fifo_dir = base_dir.join(format!("op-pty-{}-{}", std::process::id(), n));
             let _ = std::fs::remove_dir_all(&fifo_dir);
             std::fs::create_dir_all(&fifo_dir).map_err(|e| format!("create fifo dir: {e}"))?;
             unsafe {
@@ -301,14 +320,24 @@ mod pty {
             let cmd_w = unsafe { File::from_raw_fd(pipe_fds[1]) };
 
             // Spawn one persistent session leader with /dev/pts/N as its controlling TTY.
-            let loop_script = format!(
-                "while IFS= read -r cmd <&3; do eval \"$cmd\" >{} 2>{}; printf '%d\\n' \"$?\" >{}; done",
-                shell_quote(&out_fifo.to_string_lossy())?,
-                shell_quote(&err_fifo.to_string_lossy())?,
-                shell_quote(&rc_fifo.to_string_lossy())?,
-            );
+            // Keep the command line short (`./lite-1password`) so 1Password's approval dialog
+            // never wraps a long shell one-liner and clips its Allow button.
+            let helper = fifo_dir.join("lite-1password");
+            std::fs::write(
+                &helper,
+                "#!/bin/sh\nwhile IFS= read -r cmd <&3; do\n  eval \"$cmd\" >\"$LITE_OP_OUT\" 2>\"$LITE_OP_ERR\"\n  printf '%d\\n' \"$?\" >\"$LITE_OP_RC\"\ndone\n",
+            )
+            .map_err(|e| format!("write op helper script: {e}"))?;
+            unsafe {
+                let ch = CString::new(helper.to_string_lossy().as_bytes()).map_err(|e| e.to_string())?;
+                let _ = libc::chmod(ch.as_ptr(), 0o700);
+            }
             let mut cmd = Command::new("/bin/sh");
-            cmd.args(["-c", &loop_script])
+            cmd.arg("./lite-1password")
+                .current_dir(&fifo_dir)
+                .env("LITE_OP_OUT", &out_fifo)
+                .env("LITE_OP_ERR", &err_fifo)
+                .env("LITE_OP_RC", &rc_fifo)
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
                 .stderr(Stdio::null());
@@ -530,7 +559,7 @@ fn run_op_direct(bin: &str, args: &[&str], timeout: Duration) -> Result<String, 
 }
 
 pub(crate) fn run_op_with_bin(bin: &str, args: &[&str]) -> Result<String, String> {
-    let timeout = Duration::from_secs(25);
+    let timeout = Duration::from_secs(60);
     #[cfg(target_os = "linux")]
     {
         let use_pty = std::env::var_os("OP_SERVICE_ACCOUNT_TOKEN").is_none()
@@ -660,29 +689,84 @@ pub fn parse_credentials(json_text: &str) -> Result<Credentials, String> {
     let mut username = None;
     let mut password = None;
     let mut otp = None;
+
+    // Pass 1: exact 1Password field purposes and OTP type.
     for f in fields {
         let purpose = f.get("purpose").and_then(|x| x.as_str()).unwrap_or("");
+        let ftype = f.get("type").and_then(|x| x.as_str()).unwrap_or("");
+        let val = f.get("value").and_then(|x| x.as_str()).filter(|s| !s.is_empty());
+        if purpose == "USERNAME" && username.is_none() {
+            if let Some(s) = val {
+                username = Some(s.to_string());
+            }
+        } else if purpose == "PASSWORD" && password.is_none() {
+            if let Some(s) = val {
+                password = Some(s.to_string());
+            }
+        } else if ftype == "OTP" && otp.is_none() {
+            if let Some(t) = f.get("totp").and_then(|x| x.as_str()).filter(|s| !s.is_empty()) {
+                otp = Some(t.to_string());
+            } else if let Some(s) = val {
+                otp = Some(s.to_string());
+            }
+        }
+    }
+
+    // Pass 2: label/type fallback for imported or custom 1Password login items.
+    for f in fields {
         let ftype = f.get("type").and_then(|x| x.as_str()).unwrap_or("");
         let label = f
             .get("label")
             .and_then(|x| x.as_str())
             .unwrap_or("")
+            .trim()
             .to_ascii_lowercase();
         let val = f.get("value").and_then(|x| x.as_str()).filter(|s| !s.is_empty());
-        if purpose == "USERNAME" || (username.is_none() && (label == "username" || label == "email")) {
-            if let Some(s) = val {
-                username = Some(s.to_string());
+        let Some(s) = val else { continue };
+        let is_bad_meta = label.contains("recovery")
+            || label.contains("backup")
+            || label.contains("old")
+            || label.contains("previous");
+        if username.is_none()
+            && !is_bad_meta
+            && (ftype == "EMAIL"
+                || matches!(label.as_str(), "username" | "email" | "e-mail" | "login" | "user id" | "account"))
+        {
+            username = Some(s.to_string());
+        } else if password.is_none()
+            && !is_bad_meta
+            && (label.contains("password") || label == "pass" || label == "passphrase")
+        {
+            password = Some(s.to_string());
+        }
+    }
+
+    // Pass 3: last-resort CONCEALED field fallback (excluding tokens, keys, PINs, OTPs, secrets).
+    if password.is_none() {
+        for f in fields {
+            let ftype = f.get("type").and_then(|x| x.as_str()).unwrap_or("");
+            if ftype != "CONCEALED" {
+                continue;
             }
-        } else if purpose == "PASSWORD" || (password.is_none() && label == "password") {
-            if let Some(s) = val {
+            let label = f
+                .get("label")
+                .and_then(|x| x.as_str())
+                .unwrap_or("")
+                .trim()
+                .to_ascii_lowercase();
+            let skip = ["recovery", "backup", "pin", "token", "key", "api", "secret", "answer", "otp", "totp"]
+                .iter()
+                .any(|w| label.contains(w));
+            if skip {
+                continue;
+            }
+            if let Some(s) = f.get("value").and_then(|x| x.as_str()).filter(|s| !s.is_empty()) {
                 password = Some(s.to_string());
-            }
-        } else if ftype == "OTP" {
-            if let Some(t) = f.get("totp").and_then(|x| x.as_str()).filter(|s| !s.is_empty()) {
-                otp = Some(t.to_string());
+                break;
             }
         }
     }
+
     Ok(Credentials {
         username,
         password,
@@ -757,20 +841,42 @@ pub fn build_fill_js(creds: &Credentials) -> String {
     const nm = ((i.name || '') + ' ' + (i.id || '') + ' ' + (i.placeholder || '') + ' ' + (i.getAttribute('aria-label') || '')).toLowerCase();
     return ac === 'one-time-code' || /(otp|totp|2fa|verification|auth.?code)/.test(nm);
   }}
+  function collectInputs(root) {{
+    const out = [];
+    const seen = new Set();
+    function walk(node) {{
+      if (!node || !node.querySelectorAll) return;
+      for (const el of node.querySelectorAll('input')) {{
+        if (!seen.has(el)) {{
+          seen.add(el);
+          if (visible(el)) out.push(el);
+        }}
+      }}
+      for (const el of node.querySelectorAll('*')) {{
+        if (el.shadowRoot) walk(el.shadowRoot);
+      }}
+    }}
+    walk(root);
+    return out;
+  }}
+  function isPasswordField(i) {{
+    const t = (i.type || '').toLowerCase();
+    const ac = (i.autocomplete || '').toLowerCase();
+    return t === 'password' || /(current|new)-password/.test(ac);
+  }}
   const active = (window.__lite1pActiveInput && window.__lite1pActiveInput.isConnected && visible(window.__lite1pActiveInput))
     ? window.__lite1pActiveInput
     : null;
   const scope = (active && active.form) ? active.form : document;
-  const scopedInputs = Array.from(scope.querySelectorAll('input')).filter(visible);
-  const allInputs = (scope === document) ? scopedInputs : Array.from(document.querySelectorAll('input')).filter(visible);
+  const scopedInputs = collectInputs(scope);
+  const allInputs = (scope === document) ? scopedInputs : collectInputs(document);
 
   let user = null;
   let pw = null;
   let otp = scopedInputs.find(isOtpField) || allInputs.find(isOtpField) || null;
 
   if (active) {{
-    const at = (active.type || 'text').toLowerCase();
-    if (at === 'password') {{
+    if (isPasswordField(active)) {{
       pw = active;
       // Only fill a sibling username if it is explicitly a login field in the same form and still empty.
       const sib = scopedInputs.find(i => i !== active && isUserField(i) && !i.value);
@@ -779,12 +885,11 @@ pub fn build_fill_js(creds: &Credentials) -> String {
       otp = active;
     }} else {{
       user = active;
-      pw = scopedInputs.find(i => (i.type || '').toLowerCase() === 'password') || null;
+      // Prefer password field in the same form; fall back across the page for split/shadow layouts.
+      pw = scopedInputs.find(isPasswordField) || allInputs.find(isPasswordField) || null;
     }}
   }} else {{
-    pw = scopedInputs.find(i => (i.type || '').toLowerCase() === 'password')
-      || allInputs.find(i => (i.type || '').toLowerCase() === 'password')
-      || null;
+    pw = scopedInputs.find(isPasswordField) || allInputs.find(isPasswordField) || null;
     user = scopedInputs.find(isUserField) || allInputs.find(isUserField) || null;
   }}
 
@@ -792,7 +897,14 @@ pub fn build_fill_js(creds: &Credentials) -> String {
   const filledPass = !!(d.p && pw && setVal(pw, d.p));
   const filledOtp = !!(d.o && otp && setVal(otp, d.o));
   if (active && visible(active)) active.focus();
-  return JSON.stringify({{ filled_user: filledUser, filled_pass: filledPass, filled_otp: filledOtp }});
+  return JSON.stringify({{
+    filled_user: filledUser,
+    filled_pass: filledPass,
+    filled_otp: filledOtp,
+    has_user: !!d.u,
+    has_pass: !!d.p,
+    active_is_pw: !!(active && isPasswordField(active))
+  }});
 }})({payload})"#
     )
 }
@@ -828,6 +940,7 @@ pub fn handle_inline_message(
     }
 
     if t == "op_query" {
+        let warm_only = m.get("warmOnly").and_then(|x| x.as_bool()).unwrap_or(false);
         let send_items = move |wv: &webkit6::WebView, items: &[LoginItem], h: &str, err: Option<&str>| {
             let matched = filter_logins_for_host(items, h);
             let rows: Vec<Value> = matched
@@ -851,6 +964,18 @@ pub fn handle_inline_message(
         };
         if let Some((logins, _)) = cached_meta() {
             send_items(wv, &logins, &host, None);
+            return true;
+        }
+        if warm_only {
+            let js = format!("window.__lite1p && window.__lite1p.show({req_id}, {{\"items\":[],\"warmMiss\":true}});");
+            webkit6::prelude::WebViewExt::evaluate_javascript(
+                wv,
+                &js,
+                Some(crate::tabs::WORLD),
+                None,
+                None::<&gtk4::gio::Cancellable>,
+                |_| {},
+            );
             return true;
         }
         let (tx, rx) = std::sync::mpsc::channel();
@@ -936,6 +1061,10 @@ pub fn handle_inline_message(
                                     let any = p["filled_user"] == true || p["filled_pass"] == true || p["filled_otp"] == true;
                                     if any {
                                         (true, Value::Null)
+                                    } else if p["active_is_pw"] == true && p["has_pass"] == false {
+                                        (false, json!("This 1Password item has no saved password (e.g. Sign in with Google / Passkey)."))
+                                    } else if p["has_user"] == false && p["has_pass"] == false {
+                                        (false, json!("This 1Password item has no saved username or password."))
                                     } else {
                                         (false, json!("No visible login field found."))
                                     }
@@ -1214,6 +1343,40 @@ mod tests {
         assert_eq!(creds.username.as_deref(), Some("alice@example.org"));
         assert_eq!(creds.password.as_deref(), Some("s3cr3t!"));
         assert_eq!(creds.otp.as_deref(), Some("123456"));
+    }
+
+    #[test]
+    fn parse_op_concealed_and_custom_labels() {
+        let imported = r#"{
+          "fields": [
+            {"type":"STRING","label":"Account","value":"bob@example.org"},
+            {"type":"CONCEALED","label":"GitHub Password","value":"custom-pass-42"},
+            {"type":"CONCEALED","label":"API Token","value":"tok-ignore"}
+          ]
+        }"#;
+        let creds = parse_credentials(imported).unwrap();
+        assert_eq!(creds.username.as_deref(), Some("bob@example.org"));
+        assert_eq!(creds.password.as_deref(), Some("custom-pass-42"));
+
+        let concealed_only = r#"{
+          "fields": [
+            {"type":"EMAIL","label":"Work","value":"carol@example.org"},
+            {"type":"CONCEALED","label":"Secret Login","value":"fallback-skip"},
+            {"type":"CONCEALED","label":"Credential","value":"real-pw-99"}
+          ]
+        }"#;
+        let creds2 = parse_credentials(concealed_only).unwrap();
+        assert_eq!(creds2.username.as_deref(), Some("carol@example.org"));
+        assert_eq!(creds2.password.as_deref(), Some("real-pw-99"));
+
+        let sso_only = r#"{
+          "fields": [
+            {"purpose":"USERNAME","label":"username","value":"sso@example.org"}
+          ]
+        }"#;
+        let creds3 = parse_credentials(sso_only).unwrap();
+        assert_eq!(creds3.username.as_deref(), Some("sso@example.org"));
+        assert_eq!(creds3.password, None);
     }
 
     #[test]
