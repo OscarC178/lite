@@ -68,6 +68,47 @@ type DoneF = Box<dyn FnOnce(&App, u64, bool, String)>;
 /// appears in JSON-quoted user text, which escapes it).
 const FMARK: &str = "\u{1}F\u{1}";
 
+/// MIME type for `upload`, inferred from lowercase file extension (without leading dot).
+pub fn upload_mime(ext: &str) -> &'static str {
+    match ext {
+        // Video
+        "mp4" => "video/mp4",
+        "mov" => "video/quicktime",
+        "webm" => "video/webm",
+        "m4v" => "video/x-m4v",
+        "ogv" => "video/ogg",
+        // Image
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "webp" => "image/webp",
+        "gif" => "image/gif",
+        "avif" => "image/avif",
+        "svg" => "image/svg+xml",
+        // Audio
+        "mp3" => "audio/mpeg",
+        "wav" => "audio/wav",
+        "ogg" => "audio/ogg",
+        "m4a" => "audio/mp4",
+        // Documents & data
+        "txt" => "text/plain",
+        "md" => "text/markdown",
+        "pdf" => "application/pdf",
+        "csv" => "text/csv",
+        "json" => "application/json",
+        "html" | "htm" => "text/html",
+        "zip" => "application/zip",
+        "docx" => "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        "xlsx" => "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "pptx" => "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+        _ => "application/octet-stream",
+    }
+}
+
+/// Upload size limit in MB (LITE_UPLOAD_MAX_MB, default 50).
+fn upload_max_mb() -> u64 {
+    std::env::var("LITE_UPLOAD_MAX_MB").ok().and_then(|v| v.parse::<u64>().ok()).filter(|&n| n > 0).unwrap_or(50)
+}
+
 /// Work item 8: LITE_FAST_ACT=on makes click/fill/press reply without the quiet wait
 /// (snapshot and read keep it). Off by default; `--fast` opts in per command.
 pub fn fast_act() -> bool {
@@ -1333,8 +1374,9 @@ impl App {
                         return send(json!({"ok":false,"error":"upload takes files from the upload folder only (LITE_UPLOAD_DIR); nothing was done"}));
                     }
                 }
-                if !p.is_absolute() || !meta.is_file() || meta.len() > 10 * 1024 * 1024 {
-                    return send(json!({"ok":false,"error":"upload takes a full path to a regular file of 10 MB or less","next":"litectl snapshot # the file field; upload needs the full path of an ordinary file"}));
+                let max_mb = upload_max_mb();
+                if !p.is_absolute() || !meta.is_file() || meta.len() > max_mb * 1024 * 1024 {
+                    return send(json!({"ok":false,"error":format!("upload takes a full path to a regular file of {max_mb} MB or less"),"next":"litectl snapshot # the file field; upload needs the full path of an ordinary file"}));
                 }
                 let bytes = match std::fs::read(&p) {
                     Ok(b) => b,
@@ -1343,11 +1385,7 @@ impl App {
                 let b64 = glib::base64_encode(&bytes).to_string();
                 let name = p.file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_else(|| "file".into());
                 let ext = p.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
-                let mime = match ext.as_str() {
-                    "txt" => "text/plain", "pdf" => "application/pdf", "png" => "image/png", "jpg" | "jpeg" => "image/jpeg",
-                    "csv" => "text/csv", "json" => "application/json", "html" => "text/html", "zip" => "application/zip",
-                    _ => "application/octet-stream",
-                };
+                let mime = upload_mime(&ext);
                 self.touch(id, "upload");
                 let d = glib::VariantDict::new(None);
                 d.insert_value("n", &(n as f64).to_variant());
@@ -1661,8 +1699,13 @@ impl App {
                         send(v)
                     }
                 };
-                // It is never typed into a page, wherever it stands in the text.
-                if kind == "fill" {
+                // Keep `--confirm` out of typed text unless `--literal` was explicitly passed
+                // (e.g. via `fill TARGET --file PATH` or `--literal` for social posts).
+                let literal = kind == "fill" && args.iter().any(|a| a == "--literal");
+                if literal {
+                    args.retain(|a| a != "--literal");
+                }
+                if kind == "fill" && !literal {
                     for a in args.iter_mut().skip(1) {
                         *a = crate::signed::no_flag(a);
                     }
@@ -2356,5 +2399,16 @@ mod tests {
         let mut plain = a(&["Save changes", "--confirm"]);
         assert!(!take_fast(&mut plain));
         assert_eq!(plain, a(&["Save changes", "--confirm"]));
+    }
+    #[test]
+    fn upload_mime_types() {
+        assert_eq!(upload_mime("mp4"), "video/mp4");
+        assert_eq!(upload_mime("mov"), "video/quicktime");
+        assert_eq!(upload_mime("webm"), "video/webm");
+        assert_eq!(upload_mime("webp"), "image/webp");
+        assert_eq!(upload_mime("gif"), "image/gif");
+        assert_eq!(upload_mime("png"), "image/png");
+        assert_eq!(upload_mime("jpg"), "image/jpeg");
+        assert_eq!(upload_mime("unknown"), "application/octet-stream");
     }
 }

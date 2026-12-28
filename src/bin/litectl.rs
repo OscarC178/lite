@@ -61,7 +61,7 @@ fn main() {
         }
     }
     if args.is_empty() || args[0] == "-h" || args[0] == "--help" {
-        eprintln!("usage: litectl [--sock PATH] [--json] COMMAND [args]\n  open URL | tabs | tab N | close N | reload [N]\n  mode [full|light|noscripts] [--confirm] | mode --list\n  snapshot [--from N] | read [REF] [--all] [--from N]\n  find TEXT [--from N] | outline | read --section REF|NAME | read --article\n  wait TEXT [--gone] [--case] | scripts [N] [--for NAME]\n  query 'CSS SELECTOR' [--attrs] [--nth N] [--from N] [--scroll] | snapshot --ids | back\n  data 'ROW SELECTOR' [NAME=SELECTOR[@ATTR] ...] [--from N] [--limit N]\n  click REF | fill REF TEXT | press KEY [REF]\n  steps 'fill 3 London' 'click 7' ... (up to 20; also try, repeat, until, if)\n  look URL [URL2 ...] ['click NAME' ...] [--for TEXT]... [--scroll] | find TEXT --scroll\n  upload REF PATH | downloads\n  console [--clear] | net [N] [--failed] [--body N] | mem | log | eval JS (--debug) | quit\n  history [N] [--find WORDS] [--remove ADDRESS|WORDS] [--clear]\nSee AGENTS.md.");
+        eprintln!("usage: litectl [--sock PATH] [--json] COMMAND [args]\n  open URL | tabs | tab N | close N | reload [N]\n  mode [full|light|noscripts] [--confirm] | mode --list\n  snapshot [--from N] | read [REF] [--all] [--from N]\n  find TEXT [--from N] | outline | read --section REF|NAME | read --article\n  wait TEXT [--gone] [--case] | scripts [N] [--for NAME]\n  query 'CSS SELECTOR' [--attrs] [--nth N] [--from N] [--scroll] | snapshot --ids | back\n  data 'ROW SELECTOR' [NAME=SELECTOR[@ATTR] ...] [--from N] [--limit N]\n  click REF | fill REF TEXT [--file PATH] [--literal] | press KEY [REF]\n  steps 'fill 3 London' 'click 7' ... (up to 20; also try, repeat, until, if)\n  look URL [URL2 ...] ['click NAME' ...] [--for TEXT]... [--scroll] | find TEXT --scroll\n  upload [REF|css:SEL] PATH | downloads\n  console [--clear] | net [N] [--failed] [--body N] | mem | log | eval JS (--debug) | quit\n  history [N] [--find WORDS] [--remove ADDRESS|WORDS] [--clear]\nSee AGENTS.md.");
         std::process::exit(2);
     }
     let cmd = args.remove(0);
@@ -130,8 +130,13 @@ fn main() {
         print!("{}", HELP);
         std::process::exit(0);
     }
-    // Round 9: `upload REF PATH` sends lite the full path of the file (from your folder).
-    if cmd == "upload" && args.len() >= 2 {
+    // Round 9: `upload [REF|css:SEL] PATH` sends lite the full path of the file.
+    // Single-arg `upload PATH` targets the page's file input automatically (including hidden ones).
+    if cmd == "upload" && args.len() == 1 && !is_ref(&args[0]) && !args[0].starts_with("--") {
+        let p = args[0].clone();
+        let full = std::fs::canonicalize(&p).map(|x| x.to_string_lossy().to_string()).unwrap_or(p);
+        args = vec!["css:input[type=file]".into(), full];
+    } else if cmd == "upload" && args.len() >= 2 {
         let p = args[1..].join(" ");
         let full = std::fs::canonicalize(&p).map(|x| x.to_string_lossy().to_string()).unwrap_or(p);
         args.truncate(1);
@@ -152,11 +157,52 @@ fn main() {
     if cmd == "steps" && std::env::var("LITE_STEPS").as_deref() != Ok("off") {
         run_steps(&sock, raw, &args);
     }
+    // `fill TARGET --file PATH`: read UTF-8 text verbatim from a file (max 100 KB, no hidden paths).
+    let mut from_file = false;
+    if cmd == "fill" {
+        if let Some(i) = args.iter().position(|a| a == "--file") {
+            let Some(path) = args.get(i + 1).cloned() else {
+                println!("error: --file needs a path\nnext: litectl fill TARGET --file /path/to/post.txt");
+                std::process::exit(1);
+            };
+            let pb = std::path::Path::new(&path);
+            if pb.components().any(|c| matches!(c, std::path::Component::Normal(s) if s.to_string_lossy().starts_with('.'))) {
+                println!("error: --file does not read hidden files or files in hidden folders");
+                std::process::exit(1);
+            }
+            let meta = match std::fs::metadata(pb) {
+                Ok(m) if m.is_file() && m.len() <= 100 * 1024 => m,
+                Ok(_) => {
+                    println!("error: --file takes a regular file of 100 KB or less");
+                    std::process::exit(1);
+                }
+                Err(e) => {
+                    println!("error: cannot read --file {path}: {e}");
+                    std::process::exit(1);
+                }
+            };
+            let _ = meta;
+            let text = match std::fs::read_to_string(pb) {
+                Ok(s) => s,
+                Err(e) => {
+                    println!("error: --file must be valid UTF-8: {e}");
+                    std::process::exit(1);
+                }
+            };
+            args.remove(i + 1);
+            args[i] = text;
+            from_file = true;
+        }
+    }
+    let literal_arg = cmd == "fill" && (from_file || args.iter().any(|a| a == "--literal"));
+    if cmd == "fill" && args.iter().any(|a| a == "--literal") {
+        args.retain(|a| a != "--literal");
+    }
     // fix4: `litectl fill "Full name" Ada`: a field named by its label (no ref). A
     // quoted name stays one word in args; it is put back in quotes for fill_by_name.
     // `--confirm` given as a word of its own is the flag, wherever it stands; it never
-    // becomes part of the text.
-    let sure = cmd == "fill" && args.iter().any(|a| a == "--confirm");
+    // becomes part of the text unless `--literal` / `--file` was used.
+    let sure = cmd == "fill" && !literal_arg && args.iter().any(|a| a == "--confirm");
     if sure {
         args.retain(|a| a != "--confirm");
     }
@@ -174,7 +220,7 @@ fn main() {
         } else if rest[0].contains(char::is_whitespace) {
             rest[0] = format!("\"{}\"", rest[0]);
         }
-        match fill_field(&sock, &if css_word { format!("{}{}", rest[0], rest[1..].join(" ")) } else { rest.join(" ") }, sure, fast_arg) {
+        match fill_field(&sock, &if css_word { format!("{}{}", rest[0], rest[1..].join(" ")) } else { rest.join(" ") }, sure, fast_arg, literal_arg) {
             Some((o, _)) => {
                 let ok = o.get("ok") == Some(&serde_json::Value::Bool(true));
                 if raw {
@@ -192,6 +238,9 @@ fn main() {
     }
     if sure {
         args.push("--confirm".into());
+    }
+    if literal_arg {
+        args.push("--literal".into());
     }
     // r9u fix5: a whole form of several steps in one command (see run_form).
     if cmd == "form" {
@@ -351,6 +400,7 @@ const PLAYBOOKS: &[(&str, &str, &str)] = &[
     ("game", "boards, puzzles, hidden cards, timed targets, canvas", include_str!("../../playbooks/game.md")),
     ("frames", "controls inside a frame or shadow root", include_str!("../../playbooks/frames.md")),
     ("suggest", "a field that offers choices as you type", include_str!("../../playbooks/suggest.md")),
+    ("x", "posting text, images or video to X (x.com)", include_str!("../../playbooks/x.md")),
 ];
 
 /// Fields lite writes itself, with no text the page chose. Only these are printed above
@@ -841,8 +891,8 @@ fn ask(sock: &PathBuf, cmd: &str, args: &[String]) -> Option<serde_json::Map<Str
         hov = vec![args[0].clone(), "--drag-to".to_string(), args[1].clone()].into_iter().chain(args[2..].iter().cloned()).collect();
         ("click", &hov[..])
     } else if cmd == "upload" && args.len() >= 2 && args[0].len() > 4 && args[0][..4].eq_ignore_ascii_case("css:") {
-        // Evals 4: `upload css:SELECTOR PATH`.
-        match css_ref(sock, &args[0][4..]) {
+        // Evals 4: `upload css:SELECTOR PATH` (hidden file inputs allowed).
+        match css_ref_any(sock, &args[0][4..]) {
             Some(r) => {
                 hov = std::iter::once(r).chain(args[1..].iter().cloned()).collect();
                 ("upload", &hov[..])
@@ -1932,7 +1982,7 @@ fn run_one(sock: &PathBuf, reads: bool, s: &Step, next_snap: bool, next_reads: b
         query_scroll_reply(sock, &args)
     } else if let Some(rest) = &s.fill_name {
         let auto_fast = matches!(next.as_ref().map(|n| n.0.as_str()), Some("fill" | "click" | "press")) && !args.iter().any(|a| a.starts_with("--wait"));
-        fill_field(sock, rest, args.iter().any(|a| a == "--confirm"), auto_fast).map(|(o, _)| o)
+        fill_field(sock, rest, args.iter().any(|a| a == "--confirm"), auto_fast, args.iter().any(|a| a == "--literal")).map(|(o, _)| o)
     } else {
         act_then(sock, wire, &args, &next.clone().filter(|_| !later_refs))
     };
@@ -2646,6 +2696,27 @@ fn css_ref(sock: &PathBuf, sel: &str) -> Option<String> {
     None
 }
 
+/// Like `css_ref`, but falls back to the first hidden numeric ref (for `<input type="file">`).
+fn css_ref_any(sock: &PathBuf, sel: &str) -> Option<String> {
+    let o = ask(sock, "query", &[sel.to_string()])?;
+    let mut hidden_first: Option<String> = None;
+    for l in o.get("found")?.as_array()? {
+        let l = l.as_str()?;
+        if let (Some(a), Some(b)) = (l.find('['), l.find(']')) {
+            if a < b && l[a + 1..b].chars().all(|c| c.is_ascii_digit()) {
+                let r = l[a + 1..b].to_string();
+                if !l.contains("(hidden)") {
+                    return Some(r);
+                }
+                if hidden_first.is_none() {
+                    hidden_first = Some(r);
+                }
+            }
+        }
+    }
+    hidden_first
+}
+
 fn fill_by_name(sock: &PathBuf, rest: &str) -> Result<(Vec<String>, String), serde_json::Map<String, serde_json::Value>> {
     // Guide comparison: `fill "css:.new-todo" "Buy milk"`: a quoted selector is a selector
     // (before, it was looked for as a label).
@@ -2877,7 +2948,7 @@ fn sel_words(args: &[String]) -> String {
 /// `fill NAME TEXT` from start to end: find the field, bring it out if one control does that
 /// (see `reveal`), fill it. The reply and the words sent (the ref first). None: no answer.
 /// `sure`: `--confirm` was given; it goes with the fill as a flag, never with `rest`.
-fn fill_field(sock: &PathBuf, rest: &str, sure: bool, fast: bool) -> Option<(serde_json::Map<String, serde_json::Value>, Vec<String>)> {
+fn fill_field(sock: &PathBuf, rest: &str, sure: bool, fast: bool, literal: bool) -> Option<(serde_json::Map<String, serde_json::Value>, Vec<String>)> {
     let mut first = None;
     let mut got = fill_by_name(sock, rest);
     // Build 10: a field named by selector that is not there yet is waited for, as a click's
@@ -2917,6 +2988,9 @@ fn fill_field(sock: &PathBuf, rest: &str, sure: bool, fast: bool) -> Option<(ser
         }
         if fast && !sure {
             a.push("--fast".into());
+        }
+        if literal {
+            a.push("--literal".into());
         }
     };
     flag(&mut a);
@@ -3662,7 +3736,7 @@ fn run_look(sock: &PathBuf, args: &[String], raw: bool) -> ! {
                 }
             }
             let got = if by_name {
-                fill_field(sock, &fill_rest, sure, false).map(|(o, a)| {
+                fill_field(sock, &fill_rest, sure, false, false).map(|(o, a)| {
                     w = a;
                     o
                 })

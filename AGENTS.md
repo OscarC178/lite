@@ -75,7 +75,9 @@ of it** (`progress:` or `given:` shows a part was left out).
 - `opened: tab N`: a tab the page opened; `tab N` goes to it.
 
 ## Only when stuck
-`litectl playbook NAME`, a few lines each: `click` `steps` `cookies` `covered` (a pop-up in the
+- `upload PATH` (auto-targets hidden `<input type="file">`), `upload css:SEL PATH`, or `upload REF PATH` (infers MIME type for video/image/audio/docs, up to 50 MB).
+- `fill TARGET --file PATH` reads UTF-8 text verbatim (keeps `--confirm` and newlines, dispatches paste on rich editors like DraftJS); `fill TARGET --literal TEXT` keeps `--confirm` inline.
+- `litectl playbook NAME`, a few lines each: `click` `steps` `cookies` `covered` (a pop-up in the
 way) `list` (same action on every item) `crawl` (many pages) `late` (text that comes later) `pages` (filters, sorting,
 several pages) `scroll` `form` `dialog` `tabs` `game` (boards, canvas) `frames` `suggest`
-(type-ahead). `litectl help` lists every command.
+(type-ahead) `x` (posting text, images or video to X). `litectl help` lists every command.

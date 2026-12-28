@@ -1609,7 +1609,7 @@
     el.dispatchEvent(new Event('input', { bubbles: true }));
     el.dispatchEvent(new Event('change', { bubbles: true }));
     lastMut = performance.now();
-    return { ok: true, did: `chose ${name} (${u8.length} bytes) for [${n}]; the form was not sent` };
+    return { ok: true, did: `chose ${name} (${u8.length} bytes, ${type || 'application/octet-stream'}) for [${n}]; the form was not sent` };
   };
 
   // Round 9 (LITE_LOOK): the whole answer in one command. A page up to `limit`
@@ -2507,12 +2507,50 @@
   const typeInto = (el, text) => {
     el.focus({ preventScroll: true });
     if (el.isContentEditable) {
+      // Clear rich editors (DraftJS, Lexical, Slate) thoroughly — a single select/delete
+      // can leave behind trailing blocks or internal undo state.
+      for (let pass = 0; pass < 2; pass++) {
+        const rg = document.createRange();
+        rg.selectNodeContents(el);
+        const s = getSelection(); s.removeAllRanges(); s.addRange(rg);
+        document.execCommand('selectAll');
+        document.execCommand('delete');
+        if ((el.innerText || '').replace(/\u200b/g, '').trim() === '') break;
+      }
+      if (text === '') {
+        el.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+        el.dispatchEvent(new Event('change', { bubbles: true }));
+        return;
+      }
+      // Multi-line text or rich editors: try synthetic paste first so DraftJS/Lexical/Slate
+      // handle line breaks and block creation natively instead of mangling insertText.
+      const isRich = !!el.closest('[data-contents],[data-lexical-editor],[data-slate-editor],.public-DraftEditor-content');
+      if (text.includes('\n') || isRich) {
+        try {
+          const dt = new DataTransfer();
+          dt.setData('text/plain', text);
+          const pev = new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: dt });
+          // Some WebKit builds ignore clipboardData in the ClipboardEvent constructor.
+          if (!pev.clipboardData || pev.clipboardData.getData('text/plain') !== text) {
+            try { Object.defineProperty(pev, 'clipboardData', { value: dt }); } catch (_) {}
+          }
+          el.dispatchEvent(pev);
+          const got = (el.innerText || '').replace(/\u200b/g, '').replace(/\r\n/g, '\n').replace(/\n$/, '');
+          if (pev.defaultPrevented || got.trim() === text.replace(/\r\n/g, '\n').trim()) {
+            el.dispatchEvent(new Event('change', { bubbles: true }));
+            return;
+          }
+        } catch (_) {}
+      }
       const rg = document.createRange();
       rg.selectNodeContents(el);
       const s = getSelection(); s.removeAllRanges(); s.addRange(rg);
-    } else if (el.select) el.select();
-    if (text === '') document.execCommand('delete');
-    else document.execCommand('insertText', false, text);
+      document.execCommand('insertText', false, text);
+    } else {
+      if (el.select) el.select();
+      if (text === '') document.execCommand('delete');
+      else document.execCommand('insertText', false, text);
+    }
     const now = el.isContentEditable ? el.innerText.replace(/\n$/, '') : el.value;
     if (now !== text && !el.isContentEditable) {
       const proto = el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
