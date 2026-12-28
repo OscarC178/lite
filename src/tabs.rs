@@ -504,6 +504,8 @@ pub struct Tab {
     /// ended" event for the same page (lite's leftover clean-up, WebKit's own report)
     /// does not note it again. Cleared when a new page arrives.
     pub crash_said: bool,
+    /// Focus Home's main `#q` search box once when this new tab finishes loading.
+    pub focus_home_search: bool,
     pub playing: bool,
     /// prod6 (sessions): the agent session that opened this tab (LITE_SESSION). Only
     /// that session may act on it (others are refused unless `--any-session`). None: a
@@ -1180,6 +1182,7 @@ impl App {
             last_go: None,
             committed_uri: String::new(),
             crash_said: false,
+            focus_home_search: false,
             person_input: None,
             untyped_noted: false,
             held_post: false,
@@ -2287,6 +2290,15 @@ impl App {
                 a.with(id, |t| t.opener_asked = Some(Instant::now()));
                 return;
             }
+            if m["t"] == "blocked" {
+                let is_human = a.with(id, |t| t.owner.is_none() && t.signin.is_none()).unwrap_or(false);
+                if is_human {
+                    let kind = m["kind"].as_str().unwrap_or("");
+                    let n = m["n"].as_u64().unwrap_or(1).clamp(1, 50);
+                    crate::stats::inc(kind, n);
+                }
+                return;
+            }
             if m["t"] == "lost" {
                 let u = m["u"].as_str().unwrap_or("");
                 let top = a.with(id, |t| t.uri.clone()).unwrap_or_default();
@@ -2537,6 +2549,9 @@ impl App {
                     // the no-effect guard (drive.rs).
                     let mk = WebViewExt::settings(v).map(|st| st.enables_javascript_markup()).unwrap_or(true);
                     a.with(id, |t| t.scripts_at_commit = mk);
+                    if !mk && (u.starts_with("http://") || u.starts_with("https://")) {
+                        crate::stats::inc("scripts", 1);
+                    }
                     a.with(id, |t| {
                         t.nav_open = false;
                         t.start_retry = false;
@@ -2608,6 +2623,21 @@ impl App {
                     }
                     if a.current.get() == Some(id) {
                         a.refresh_chrome();
+                        let u = v.uri().map(|s| s.to_string()).unwrap_or_default();
+                        let should_focus_q = crate::home::is_home_url(&u)
+                            && crate::prefs::focus_main_search()
+                            && a.with(id, |t| std::mem::take(&mut t.focus_home_search)).unwrap_or(false)
+                            && !crate::ui::bar_typed();
+                        if should_focus_q {
+                            v.grab_focus();
+                            v.evaluate_javascript(
+                                "const q=document.getElementById('q'); if(q){q.focus();}",
+                                None,
+                                None,
+                                None::<&gio::Cancellable>,
+                                |_| {},
+                            );
+                        }
                     }
                     a.refresh_label(id);
                     a.run_load_hooks(id);
@@ -2646,6 +2676,21 @@ impl App {
                     }
                     if a.current.get() == Some(id) {
                         a.refresh_chrome();
+                        let u = v.uri().map(|s| s.to_string()).unwrap_or_default();
+                        let should_focus_q = crate::home::is_home_url(&u)
+                            && crate::prefs::focus_main_search()
+                            && a.with(id, |t| std::mem::take(&mut t.focus_home_search)).unwrap_or(false)
+                            && !crate::ui::bar_typed();
+                        if should_focus_q {
+                            v.grab_focus();
+                            v.evaluate_javascript(
+                                "const q=document.getElementById('q'); if(q){q.focus();}",
+                                None,
+                                None,
+                                None::<&gio::Cancellable>,
+                                |_| {},
+                            );
+                        }
                     }
                 }
                 _ => {}
@@ -6038,6 +6083,25 @@ impl App {
             // it, places the caret on release, then lite's release handler runs);
             // `ui-wheel DY` scrolls the shown page as DY wheel notches at its centre.
             "ui-addr" => reply(crate::ui::test_addr(self)),
+            "ui-incognito" if r.session.is_none() => {
+                crate::ui::launch_incognito();
+                reply(serde_json::json!({"ok": true, "did": "launched incognito"}))
+            }
+            "ui-stats" if r.session.is_none() => {
+                let st = crate::stats::snapshot();
+                let pr = crate::prefs::get();
+                let ck = crate::plugins::config().cookie_killer;
+                reply(serde_json::json!({
+                    "ok": true,
+                    "stats": st.to_json(),
+                    "prefs": {
+                        "new_tab_focus": pr.new_tab_focus,
+                        "search_engine": pr.search_engine,
+                        "new_tab_page": pr.new_tab_page,
+                    },
+                    "cookie_killer": ck,
+                }))
+            }
             // Tests only: what the profile button's menu shows. It opens nothing.
             "ui-profile" if r.session.is_none() || crate::signed::agent_only() => reply(crate::ui::test_profile(self)),
             "ui-shot" => reply(crate::ui::test_shot(self, r.args.first().map(|s| s.as_str()).unwrap_or(""))),

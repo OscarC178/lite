@@ -192,7 +192,7 @@ def off():
 
 def keys():
     places = {"a page": (A + "/one", PAGE), "a field in a page that keeps every key": (A + "/greedy", PAGE), "the address bar": (A + "/one", BAR), "an empty new tab": (None, None)}
-    with Lite("keys") as l:
+    with Lite("keys", LITE_HOME="off") as l:
         l.start(A + "/two")
         for name, (url, at) in places.items():
             def put():
@@ -218,6 +218,12 @@ def keys():
         for k in ("ctrl+t", "ctrl+w"):
             l.start(A + "/one"); IN.click(*PAGE); n = len(l.tabs()); IN.key(k, caps=True); time.sleep(.2); check(f"keys: {k} with Caps Lock on", len(l.tabs()) == n + (1 if k == "ctrl+t" else -1), l.tabs())
         n = len(l.tabs()); IN.key("ctrl+h"); time.sleep(.6); IN.key("ctrl+t"); time.sleep(.3); check("keys: Ctrl+T while the History window has the focus", len(l.tabs()) == n + 1, l.tabs())
+    # With Lite Home enabled (default), Ctrl+T focuses the main Home search box (#q), not the address bar.
+    with Lite("keys-home", LITE_HOME="on") as l:
+        l.start(A + "/one"); IN.click(*PAGE); n = len(l.tabs()); IN.key("ctrl+t"); time.sleep(1.0); b = l.bar()
+        check("keys: Ctrl+T with Home enabled does not steal focus to address bar", len(l.tabs()) == n + 1 and not b["focused"], (n, l.tabs(), b))
+        q_res = l.ui("query", "#q", "--attrs")
+        check("keys: Ctrl+T with Home enabled renders #q search box", q_res.get("ok") is True and q_res.get("count") == 1 and "input#q" in json.dumps(q_res), q_res)
 
 
 def bar():

@@ -34,6 +34,118 @@ const ANTISLOP_MATCHES: &[&str] = &[
 
 const MAX_PLUGIN_BYTES: u64 = 512 * 1024;
 
+/// Built-in Cookie Banner Auto-Reject (#24). Runs in lite's isolated script world.
+/// Clicks explicit reject/decline buttons on common CMPs (OneTrust, Cookiebot, Didomi,
+/// Quantcast, Sourcepoint, Usercentrics) and disconnects its observer after 5 seconds.
+const COOKIE_KILLER_JS: &str = r#"(function(){
+  'use strict';
+  if (window.__liteCookieKillerLoaded) return;
+  window.__liteCookieKillerLoaded = true;
+  if (!/^https?:$/i.test(location.protocol)) return;
+
+  const REJECT_SELECTORS = [
+    '#onetrust-reject-all-handler',
+    '#CybotCookiebotDialogBodyButtonDecline',
+    '#didomi-notice-disagree-button',
+    '.qc-cmp2-summary-buttons button[mode="secondary"]',
+    '[data-testid="uc-reject-all-button"]',
+    'button[data-cookiefirst-action="reject"]',
+    'button.js-reject-cookies',
+  ];
+  const CONTAINER_SELECTORS = [
+    '#onetrust-consent-sdk',
+    '#onetrust-banner-sdk',
+    '#CybotCookiebotDialog',
+    '#didomi-host',
+    '#didomi-popup',
+    '.qc-cmp2-container',
+    '[id^="sp_message_container_"]',
+    '#usercentrics-root',
+    '#cookie-banner',
+    '.cookie-consent-banner',
+  ];
+  const REJECT_RE = /^\s*(reject all|reject|decline all|decline|deny all|deny|only necessary|necessary only|refuse all|refuse|continue without accepting|no thanks,? reject)\s*$/i;
+
+  const seen = new WeakSet();
+  let counted = 0;
+
+  function reportCookie() {
+    if (counted >= 10) return;
+    counted += 1;
+    try {
+      if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.lite) {
+        window.webkit.messageHandlers.lite.postMessage(JSON.stringify({ t: 'blocked', kind: 'cookies', n: 1 }));
+      }
+    } catch (_) {}
+  }
+
+  function isVisible(el) {
+    if (!el || !el.isConnected) return false;
+    const st = getComputedStyle(el);
+    if (st.display === 'none' || st.visibility === 'hidden' || parseFloat(st.opacity) === 0) return false;
+    const r = el.getBoundingClientRect();
+    return r.width > 0 && r.height > 0;
+  }
+
+  function dismiss() {
+    // 1. Exact vendor reject buttons first.
+    for (const sel of REJECT_SELECTORS) {
+      const btn = document.querySelector(sel);
+      if (btn && !seen.has(btn) && isVisible(btn)) {
+        seen.add(btn);
+        try { btn.click(); } catch (_) {}
+        reportCookie();
+      }
+    }
+    // 2. Known CMP containers: click matching reject button, else hide banner safely.
+    for (const sel of CONTAINER_SELECTORS) {
+      const boxes = document.querySelectorAll(sel);
+      for (const box of boxes) {
+        if (seen.has(box) || !isVisible(box)) continue;
+        let clicked = false;
+        const buttons = box.querySelectorAll('button, a[role="button"], input[type="button"]');
+        for (const b of buttons) {
+          const txt = (b.innerText || b.textContent || b.value || '').trim();
+          if (REJECT_RE.test(txt) && isVisible(b)) {
+            seen.add(b);
+            try { b.click(); } catch (_) {}
+            clicked = true;
+            break;
+          }
+        }
+        seen.add(box);
+        if (!clicked) {
+          box.style.setProperty('display', 'none', 'important');
+        } else {
+          // Ensure persistent overlay wrappers clear if the vendor JS leaves them behind.
+          setTimeout(() => {
+            try {
+              if (box.isConnected && isVisible(box)) {
+                box.style.setProperty('display', 'none', 'important');
+              }
+            } catch (_) {}
+          }, 250);
+        }
+        reportCookie();
+      }
+    }
+  }
+
+  let timer = null;
+  function schedule() {
+    if (timer) return;
+    timer = setTimeout(() => { timer = null; dismiss(); }, 80);
+  }
+
+  if (document.body) dismiss();
+  else document.addEventListener('DOMContentLoaded', dismiss, { once: true });
+
+  const obs = new MutationObserver(() => schedule());
+  obs.observe(document.documentElement, { childList: true, subtree: true });
+  // Cap observer lifetime at 5 seconds so long-lived apps stay light on CPU.
+  setTimeout(() => { try { obs.disconnect(); } catch (_) {} }, 5000);
+})();"#;
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AntiSlopConfig {
     pub enabled: bool,
@@ -54,6 +166,7 @@ impl Default for AntiSlopConfig {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PluginsConfig {
     pub antislop: AntiSlopConfig,
+    pub cookie_killer: bool,
     pub disabled_user_plugins: Vec<String>,
 }
 
@@ -61,6 +174,7 @@ impl Default for PluginsConfig {
     fn default() -> Self {
         Self {
             antislop: AntiSlopConfig::default(),
+            cookie_killer: true,
             disabled_user_plugins: vec![],
         }
     }
@@ -104,6 +218,7 @@ fn parse_config(text: &str) -> Option<PluginsConfig> {
         .map(|n| n.clamp(1, 10) as u8)
         .unwrap_or(3);
     let remove = a.get("remove").and_then(|x| x.as_bool()).unwrap_or(false);
+    let cookie_killer = v.get("cookie_killer").and_then(|x| x.as_bool()).unwrap_or(true);
     let disabled_user_plugins = v
         .get("disabled_user_plugins")
         .and_then(|x| x.as_array())
@@ -119,6 +234,7 @@ fn parse_config(text: &str) -> Option<PluginsConfig> {
             threshold,
             remove,
         },
+        cookie_killer,
         disabled_user_plugins,
     })
 }
@@ -132,6 +248,7 @@ fn save_config(cfg: &PluginsConfig) {
             "threshold": cfg.antislop.threshold,
             "remove": cfg.antislop.remove,
         },
+        "cookie_killer": cfg.cookie_killer,
         "disabled_user_plugins": cfg.disabled_user_plugins,
     });
     let _ = crate::modes::write_private(&path, &val.to_string());
@@ -139,6 +256,14 @@ fn save_config(cfg: &PluginsConfig) {
 
 pub fn config() -> PluginsConfig {
     CONFIG.with(|c| c.borrow().clone())
+}
+
+pub fn set_cookie_killer_enabled(enabled: bool) {
+    CONFIG.with(|c| {
+        let mut cfg = c.borrow_mut();
+        cfg.cookie_killer = enabled;
+        save_config(&cfg);
+    });
 }
 
 pub fn set_antislop_enabled(enabled: bool) {
@@ -317,7 +442,13 @@ pub fn antislop_bundle(cfg: &AntiSlopConfig) -> String {
   const _cfg = {settings};
   if (!window.chrome) window.chrome = {{}};
   window.chrome.runtime = window.chrome.runtime || {{
-    sendMessage: function() {{}},
+    sendMessage: function(msg) {{
+      try {{
+        if (msg && msg.type === 'antislop:hide' && window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.lite) {{
+          window.webkit.messageHandlers.lite.postMessage(JSON.stringify({{ t: 'blocked', kind: 'slop', n: 1 }}));
+        }}
+      }} catch (_) {{}}
+    }},
     onMessage: {{ addListener: function() {{}} }},
   }};
   window.chrome.storage = window.chrome.storage || {{
@@ -365,7 +496,7 @@ pub fn apply_to_ucm(ucm: &UserContentManager, is_human: bool) {
     }
     let cfg = config();
 
-    // 1. Built-in Anti-Slop filter.
+    // 1. Built-in Anti-Slop filter (isolated script world so pages cannot spoof metrics).
     if cfg.antislop.enabled {
         let pats = antislop_match_patterns();
         let allow: Vec<&str> = pats.iter().map(|s| s.as_str()).collect();
@@ -377,11 +508,24 @@ pub fn apply_to_ucm(ucm: &UserContentManager, is_human: bool) {
             &[],
         ));
         let bundle = antislop_bundle(&cfg.antislop);
-        ucm.add_script(&UserScript::new(
+        ucm.add_script(&UserScript::for_world(
             &bundle,
             UserContentInjectedFrames::TopFrame,
             UserScriptInjectionTime::End,
+            crate::tabs::WORLD,
             &allow,
+            &[],
+        ));
+    }
+
+    // 1b. Built-in Cookie Banner Auto-Reject (#24, isolated script world).
+    if cfg.cookie_killer {
+        ucm.add_script(&UserScript::for_world(
+            COOKIE_KILLER_JS,
+            UserContentInjectedFrames::TopFrame,
+            UserScriptInjectionTime::End,
+            crate::tabs::WORLD,
+            &["http://*/*", "https://*/*"],
             &[],
         ));
     }
@@ -436,13 +580,16 @@ mod tests {
         let _ = std::fs::create_dir_all(&dir);
         init(Some(&dir));
         assert!(config().antislop.enabled);
+        assert!(config().cookie_killer);
         assert_eq!(config().antislop.threshold, 3);
         set_antislop_enabled(false);
+        set_cookie_killer_enabled(false);
         set_antislop_threshold(5);
         set_user_plugin_enabled("demo", false);
         init(Some(&dir));
         let c = config();
         assert!(!c.antislop.enabled);
+        assert!(!c.cookie_killer);
         assert_eq!(c.antislop.threshold, 5);
         assert!(!is_user_plugin_enabled("demo"));
         let _ = std::fs::remove_dir_all(&dir);

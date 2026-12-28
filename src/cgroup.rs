@@ -53,6 +53,9 @@ impl Cg {
     /// Find our own cgroup, move ourselves into `main/`, turn on the memory controller
     /// for children, and sweep away tab cgroups left by an earlier crashed run.
     pub fn setup() -> io::Result<Cg> {
+        if std::env::var("LITE_CG_DISABLE").as_deref() == Ok("1") {
+            return Err(io::Error::other("disabled by LITE_CG_DISABLE=1"));
+        }
         let own = fs::read_to_string("/proc/self/cgroup")?;
         let rel = own
             .lines()

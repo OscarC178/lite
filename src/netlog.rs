@@ -263,6 +263,11 @@ pub fn blocked(tab: u32, url: &str, kind: &'static str) {
     if LOG.with(|l| l.borrow().get(&tab).map(|t| t.rows.iter().any(|r| r.seq > t.page && r.url == url && r.fail.as_deref() == Some("blocked"))).unwrap_or(false)) {
         return;
     }
+    if crate::modes::tracker_url(&url) {
+        crate::stats::inc("trackers", 1);
+    } else if kind == "script" {
+        crate::stats::inc("scripts", 1);
+    }
     let seq = SEQ.with(|s| {
         s.set(s.get() + 1);
         s.get()

@@ -405,7 +405,7 @@ pub fn to_url(s: &str) -> String {
         let scheme = if s.starts_with("localhost") || s.starts_with("127.") { "http" } else { "https" };
         return format!("{scheme}://{s}");
     }
-    format!("https://duckduckgo.com/html/?q={}", glib::Uri::escape_string(s, None, false))
+    crate::prefs::search_url(s)
 }
 
 /// Resolve a CLI argument into a URL, also treating an existing relative path as a local file.
@@ -700,8 +700,7 @@ pub fn connect(app: &Rc<App>, ui_reload: &gtk4::Button, new_tab: &gtk4::Button) 
     let me = Rc::downgrade(app);
     new_tab.connect_clicked(move |_| {
         if let Some(a) = me.upgrade() {
-            a.open(&crate::home::new_tab_url());
-            a.addr.grab_focus();
+            open_new_tab(&a);
         }
     });
     let me = Rc::downgrade(app);
@@ -815,9 +814,18 @@ pub fn connect(app: &Rc<App>, ui_reload: &gtk4::Button, new_tab: &gtk4::Button) 
     });
 }
 
+fn open_new_tab(a: &App) {
+    let u = crate::home::new_tab_url();
+    let id = a.open(&u);
+    if crate::home::enabled() && crate::prefs::focus_main_search() && u != "about:blank" {
+        a.with(id, |t| t.focus_home_search = true);
+    } else {
+        a.addr.grab_focus();
+    }
+}
+
 fn new_tab_key(a: &App) {
-    a.open(&crate::home::new_tab_url());
-    a.addr.grab_focus();
+    open_new_tab(a);
 }
 
 fn select_bar(a: &App) {
@@ -862,7 +870,7 @@ fn focus_page(a: &App) {
 }
 
 /// Is a person's typing in the bar, not yet sent off?
-fn bar_typed() -> bool {
+pub(crate) fn bar_typed() -> bool {
     SUGGEST.with(|s| s.borrow().as_ref().map(|s| s.typed).unwrap_or(false))
 }
 
@@ -897,7 +905,7 @@ pub fn show_in_bar(a: &App, id: u32, text: &str) {
 /// as `to_url`).
 pub fn search_words(typed: &str) -> Option<String> {
     let s = typed.trim();
-    if s.is_empty() || !to_url(s).starts_with("https://duckduckgo.com/html/?q=") || s.contains("://") {
+    if s.is_empty() || !crate::prefs::is_search_url(&to_url(s)) || s.contains("://") {
         return None;
     }
     Some(s.to_string())
@@ -1423,7 +1431,7 @@ fn menu_button(app: &Rc<App>) {
     pop.connect_show(move |_| {
         let (Some(a), Some(pop)) = (me.upgrade(), pw.upgrade()) else { return };
         let col = gtk4::Box::new(gtk4::Orientation::Vertical, 4);
-        col.set_width_request(280);
+        col.set_width_request(310);
         for set in [gtk4::Widget::set_margin_top, gtk4::Widget::set_margin_bottom, gtk4::Widget::set_margin_start, gtk4::Widget::set_margin_end] {
             set(col.upcast_ref(), 8);
         }
@@ -1488,15 +1496,16 @@ fn menu_button(app: &Rc<App>) {
         }
 
         col.append(&gtk4::Separator::new(gtk4::Orientation::Horizontal));
-        let sh = gtk4::Label::new(Some("Scripts on this site"));
+        let sh = gtk4::Label::new(Some("Protection & Safety"));
         sh.set_xalign(0.0);
         sh.add_css_class("menu-section");
         col.append(&sh);
+
         let cur_mode = a.mode_switch.selected();
         for (idx, label) in [
-            (0u32, "All scripts (normal — best compatibility)"),
-            (1u32, "Site scripts only (blocks third-party)"),
-            (2u32, "No scripts (fastest, may break apps)"),
+            (0u32, "Scripts: All (normal — best compatibility)"),
+            (1u32, "Scripts: Site only (blocks third-party)"),
+            (2u32, "Scripts: None (fastest, may break apps)"),
         ] {
             let tick = if cur_mode == idx { "● " } else { "○ " };
             let m = a.me.clone();
@@ -1508,11 +1517,10 @@ fn menu_button(app: &Rc<App>) {
         }
 
         if !crate::signed::agent_only() {
-            col.append(&gtk4::Separator::new(gtk4::Orientation::Horizontal));
             let block_on = a.modes.borrow().block;
             let cb = gtk4::CheckButton::with_label("Block adverts & trackers");
             cb.set_active(block_on);
-            let sub = gtk4::Label::new(Some("Blocks known advert and tracking domains across tabs on the next page load."));
+            let sub = gtk4::Label::new(Some("Blocks known advert and tracking domains on the next page load."));
             sub.set_xalign(0.0);
             sub.set_wrap(true);
             sub.set_max_width_chars(34);
@@ -1528,14 +1536,15 @@ fn menu_button(app: &Rc<App>) {
             col.append(&cb);
             col.append(&sub);
 
-            col.append(&gtk4::Separator::new(gtk4::Orientation::Horizontal));
-            let ph = gtk4::Label::new(Some("Plugins"));
-            ph.set_xalign(0.0);
-            ph.add_css_class("menu-section");
-            col.append(&ph);
-
             let pcfg = crate::plugins::config();
-            let as_cb = gtk4::CheckButton::with_label("Anti-Slop (hide AI slop on X/LinkedIn/TikTok/IG)");
+            let ck_cb = gtk4::CheckButton::with_label("Auto-reject cookie banners");
+            ck_cb.set_active(pcfg.cookie_killer);
+            ck_cb.connect_toggled(move |cb| {
+                crate::plugins::set_cookie_killer_enabled(cb.is_active());
+            });
+            col.append(&ck_cb);
+
+            let as_cb = gtk4::CheckButton::with_label("Anti-Slop (hide AI slop on social feeds)");
             as_cb.set_active(pcfg.antislop.enabled);
             let m = a.me.clone();
             as_cb.connect_toggled(move |cb| {
@@ -1576,7 +1585,8 @@ fn menu_button(app: &Rc<App>) {
             }
             col.append(&sens_row);
 
-            for plugin in crate::plugins::list_user_plugins() {
+            let user_plugins = crate::plugins::list_user_plugins();
+            for plugin in user_plugins {
                 let pid = plugin.id.clone();
                 let ucb = gtk4::CheckButton::with_label(&plugin.name);
                 ucb.set_active(crate::plugins::is_user_plugin_enabled(&pid));
@@ -1585,6 +1595,88 @@ fn menu_button(app: &Rc<App>) {
                 });
                 col.append(&ucb);
             }
+
+            let st = crate::stats::snapshot();
+            let stats_lbl = gtk4::Label::new(Some(&format!(
+                "Blocked totals: {} trackers · {} slop · {} cookies · {} scripts",
+                st.trackers, st.slop, st.cookies, st.scripts
+            )));
+            stats_lbl.set_xalign(0.0);
+            stats_lbl.set_wrap(true);
+            stats_lbl.set_max_width_chars(34);
+            stats_lbl.add_css_class("menu-sub");
+            col.append(&stats_lbl);
+        }
+
+        if !is_incognito() {
+            col.append(&gtk4::Separator::new(gtk4::Orientation::Horizontal));
+            let dh = gtk4::Label::new(Some("Defaults"));
+            dh.set_xalign(0.0);
+            dh.add_css_class("menu-section");
+            col.append(&dh);
+
+            let prefs = crate::prefs::get();
+            let focus_row = gtk4::Box::new(gtk4::Orientation::Horizontal, 4);
+            let fl = gtk4::Label::new(Some("New tab focus:"));
+            fl.add_css_class("menu-sub");
+            focus_row.append(&fl);
+            for (val, label) in [("search", "Main search"), ("address", "Address bar")] {
+                let text = if prefs.new_tab_focus == val { format!("● {label}") } else { label.to_string() };
+                let b = gtk4::Button::with_label(&text);
+                b.add_css_class("flat");
+                b.add_css_class("bmchip");
+                let pw2 = pop.downgrade();
+                let m = a.me.clone();
+                b.connect_clicked(move |_| {
+                    crate::prefs::set_new_tab_focus(val);
+                    if let Some(p) = pw2.upgrade() { p.popdown(); }
+                    if let Some(a) = m.upgrade() { push_home_update(&a); }
+                });
+                focus_row.append(&b);
+            }
+            col.append(&focus_row);
+
+            let eng_lbl = gtk4::Label::new(Some("Default search engine"));
+            eng_lbl.set_xalign(0.0);
+            eng_lbl.add_css_class("menu-sub");
+            col.append(&eng_lbl);
+            let eng_row1 = gtk4::Box::new(gtk4::Orientation::Horizontal, 3);
+            let eng_row2 = gtk4::Box::new(gtk4::Orientation::Horizontal, 3);
+            for (i, (id, label)) in crate::prefs::SEARCH_ENGINES.iter().enumerate() {
+                let text = if prefs.search_engine == *id { format!("● {label}") } else { (*label).to_string() };
+                let b = gtk4::Button::with_label(&text);
+                b.add_css_class("flat");
+                b.add_css_class("bmchip");
+                let id_s = (*id).to_string();
+                let pw2 = pop.downgrade();
+                let m = a.me.clone();
+                b.connect_clicked(move |_| {
+                    crate::prefs::set_search_engine(&id_s);
+                    if let Some(p) = pw2.upgrade() { p.popdown(); }
+                    if let Some(a) = m.upgrade() { push_home_update(&a); }
+                });
+                if i < 3 { eng_row1.append(&b); } else { eng_row2.append(&b); }
+            }
+            col.append(&eng_row1);
+            col.append(&eng_row2);
+
+            let ntp_row = gtk4::Box::new(gtk4::Orientation::Horizontal, 4);
+            let nl = gtk4::Label::new(Some("New tab page:"));
+            nl.add_css_class("menu-sub");
+            ntp_row.append(&nl);
+            for (val, label) in [("home", "Home"), ("blank", "Blank")] {
+                let text = if prefs.new_tab_page == val { format!("● {label}") } else { label.to_string() };
+                let b = gtk4::Button::with_label(&text);
+                b.add_css_class("flat");
+                b.add_css_class("bmchip");
+                let pw2 = pop.downgrade();
+                b.connect_clicked(move |_| {
+                    crate::prefs::set_new_tab_page(val);
+                    if let Some(p) = pw2.upgrade() { p.popdown(); }
+                });
+                ntp_row.append(&b);
+            }
+            col.append(&ntp_row);
         }
 
         pop.set_child(Some(&col));
@@ -1599,19 +1691,67 @@ fn short_host(u: &str) -> String {
         .unwrap_or_else(|| u.to_string())
 }
 
-/// Spawn a fresh Incognito blank-canvas window with its own runtime dir so sockets never collide.
+fn push_home_update(a: &App) {
+    if let (Some(home), Some(v)) = (crate::home::url(), a.current_view()) {
+        if v.uri().as_deref() == Some(home) {
+            let (n, awake) = {
+                let t = a.tabs.borrow();
+                (t.len(), t.iter().filter(|t| t.state == crate::tabs::State::Awake).count())
+            };
+            let mb: u64 = a
+                .mem_label
+                .text()
+                .split_whitespace()
+                .next()
+                .and_then(|s| s.parse().ok())
+                .unwrap_or(0);
+            v.evaluate_javascript(&crate::home::memory_js(mb, n, awake), None, None, None::<&gtk4::gio::Cancellable>, |_| {});
+        }
+    }
+}
+
+/// Spawn a fresh Incognito blank-canvas window in its own transient systemd cgroup unit
+/// so its startup sweep never kills the parent window's tabs. Falls back to LITE_CG_DISABLE=1.
 pub fn launch_incognito() {
     let Ok(exe) = std::env::current_exe() else { return };
     let stamp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis())
         .unwrap_or(0);
-    let rt = format!("/tmp/lite-incognito-{}-{}", std::process::id(), stamp);
+    let pid = std::process::id();
+    let rt = format!("/tmp/lite-incognito-{pid}-{stamp}");
     let _ = std::fs::create_dir_all(&rt);
+
+    #[cfg(target_os = "linux")]
+    {
+        let unit = format!("lite-incog-{pid}-{stamp}");
+        let mut cmd = std::process::Command::new("systemd-run");
+        cmd.arg("--user")
+            .arg("--unit")
+            .arg(&unit)
+            .arg("--quiet")
+            .arg("--property=Delegate=yes")
+            .arg("--property=MemoryMax=2G")
+            .arg("--property=MemorySwapMax=512M")
+            .arg(format!("--setenv=LITE_RUNTIME_DIR={rt}"))
+            .arg(format!("--setenv=LITE_CG_UNIT={unit}"));
+        for k in ["WAYLAND_DISPLAY", "GDK_BACKEND", "XDG_RUNTIME_DIR", "DISPLAY", "DBUS_SESSION_BUS_ADDRESS", "HOME", "PATH"] {
+            if let Ok(v) = std::env::var(k) {
+                cmd.arg(format!("--setenv={k}={v}"));
+            }
+        }
+        cmd.arg("--").arg(&exe).arg("--incognito");
+        if cmd.spawn().is_ok() {
+            return;
+        }
+    }
+
     let _ = std::process::Command::new(exe)
         .arg("--incognito")
         .env("LITE_RUNTIME_DIR", &rt)
+        .env("LITE_CG_DISABLE", "1")
         .env_remove("LITE_SESSION")
+        .env_remove("LITE_CG_UNIT")
         .spawn();
 }
 

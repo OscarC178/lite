@@ -30,10 +30,12 @@ mod modes;
 mod onepass;
 mod plat;
 mod plugins;
+mod prefs;
 mod scripts;
 mod session;
 mod sessions;
 mod signed;
+mod stats;
 #[cfg(target_os = "linux")]
 mod stills;
 mod tabs;
@@ -230,6 +232,8 @@ fn main() {
     control::install_panic_hook();
     bookmarks::init(profile_dir.as_deref());
     plugins::init(if incognito { None } else { profile_dir.as_deref() });
+    prefs::init(if incognito { None } else { profile_dir.as_deref() });
+    stats::init(if incognito { None } else { profile_dir.as_deref() });
     let ui = ui::build();
     let (reload_btn, new_tab_btn) = (ui.reload.clone(), ui.new_tab.clone());
     // prod3 (fault B2): what to reopen from the last session (read before tabs exist).

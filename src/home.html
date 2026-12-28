@@ -73,7 +73,10 @@ html, body {
   display: flex; align-items: center; gap: 10px;
   padding: 12px 14px;
 }
-.search-icon { color: var(--muted); font-size: 1rem; user-select: none; }
+.search-icon {
+  color: var(--muted); display: inline-flex; align-items: center; justify-content: center;
+  width: 18px; height: 18px; flex-shrink: 0; user-select: none;
+}
 #q {
   flex: 1; border: 0; background: transparent; color: var(--ink);
   font: inherit; font-size: 1rem; outline: none;
@@ -110,10 +113,39 @@ html, body {
 .act-sub { font-size: 0.76rem; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .act-end { font-size: 0.72rem; color: var(--muted); font-family: var(--mono); flex-shrink: 0; }
 
+/* Hairline-split Protection Scorecard (chatcn StatCardGroup style) */
+.shield-head {
+  display: flex; align-items: center; justify-content: space-between;
+  margin: 22px 0 8px; font-size: 0.78rem; text-transform: uppercase;
+  letter-spacing: 0.06em; color: var(--muted); font-weight: 600;
+}
+.shield-head .total {
+  font-family: var(--mono); color: var(--accent); font-weight: 600; text-transform: none; letter-spacing: 0;
+}
+.scorecard {
+  display: grid; grid-template-columns: repeat(4, 1fr);
+  background: var(--surface); border: 1px solid var(--line);
+  border-radius: var(--radius); overflow: hidden;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+}
+@media (max-width: 600px) { .scorecard { grid-template-columns: repeat(2, 1fr); } }
+.sc-cell {
+  padding: 13px 15px;
+  border-right: 1px solid var(--line);
+}
+.sc-cell:last-child { border-right: 0; }
+@media (max-width: 600px) {
+  .sc-cell:nth-child(2n) { border-right: 0; }
+  .sc-cell:nth-child(-n+2) { border-bottom: 1px solid var(--line); }
+}
+.sc-v { font-family: var(--mono); font-size: 1.25rem; font-weight: 700; color: var(--ink); line-height: 1.2; }
+.sc-v.accent { color: var(--accent); }
+.sc-l { font-size: 0.75rem; color: var(--muted); margin-top: 3px; }
+
 /* Stats strip */
 .stats {
   display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px;
-  margin-top: 22px;
+  margin-top: 12px;
 }
 @media (max-width: 600px) { .stats { grid-template-columns: repeat(2, 1fr); } }
 .stat {
@@ -168,11 +200,27 @@ html, body {
 
   <div class="palette">
     <div class="search-row">
-      <span class="search-icon">⌘</span>
-      <input id="q" type="text" placeholder="Search the web, jump to a bookmark, or run an action…" autocomplete="off" autofocus>
+      <span class="search-icon" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="11" cy="11" r="7"></circle>
+          <path d="m20 20-3.5-3.5"></path>
+        </svg>
+      </span>
+      <input id="q" type="text" placeholder="Search the web, jump to a bookmark, or run an action…" autocomplete="off">
       <span class="kbd">Ctrl+K</span>
     </div>
     <div class="actions" id="actions"></div>
+  </div>
+
+  <div class="shield-head">
+    <span>Protection &amp; Safety</span>
+    <span class="total" id="st-total">0 blocked total</span>
+  </div>
+  <div class="scorecard" aria-label="Blocked items scorecard">
+    <div class="sc-cell"><div class="sc-v accent" id="sc-trackers">0</div><div class="sc-l">Trackers &amp; ads</div></div>
+    <div class="sc-cell"><div class="sc-v accent" id="sc-slop">0</div><div class="sc-l">AI slop hidden</div></div>
+    <div class="sc-cell"><div class="sc-v accent" id="sc-cookies">0</div><div class="sc-l">Cookies dismissed</div></div>
+    <div class="sc-cell"><div class="sc-v" id="sc-scripts">0</div><div class="sc-l">Scripts / safety</div></div>
   </div>
 
   <div class="stats">
@@ -187,7 +235,17 @@ html, body {
 </div>
 
 <script>
-const data = window.__LITE_HOME__ || { bookmarks: [], history: [], historyCount: 0, split: ['https://x.com', 'https://claude.ai'] };
+const data = window.__LITE_HOME__ || {
+  bookmarks: [],
+  history: [],
+  historyCount: 0,
+  split: ['https://x.com', 'https://claude.ai'],
+  stats: { trackers: 0, slop: 0, cookies: 0, scripts: 0 },
+  searchEngine: 'duckduckgo',
+  searchEngineLabel: 'DuckDuckGo',
+  searchUrlTemplate: 'https://duckduckgo.com/?q={q}',
+  focusMainSearch: true
+};
 const q = document.getElementById('q');
 const actBox = document.getElementById('actions');
 const bmGrid = document.getElementById('bm-grid');
@@ -265,7 +323,10 @@ function buildActions(term) {
       const target = /^https?:\/\//i.test(t) ? t : 'https://' + t;
       list.push({ ico: '↗', pin: true, title: 'Open ' + t, sub: target, end: 'Enter', run: () => go(target) });
     }
-    list.push({ ico: '⌕', pin: true, title: 'Search DuckDuckGo for “' + t + '”', sub: 'Private web search', end: (localTarget || looksUrl) ? 'Search' : 'Enter', run: () => go('https://duckduckgo.com/?q=' + encodeURIComponent(t)) });
+    const engLabel = data.searchEngineLabel || 'DuckDuckGo';
+    const tpl = data.searchUrlTemplate || 'https://duckduckgo.com/?q={q}';
+    const searchUrl = tpl.replace('{q}', encodeURIComponent(t));
+    list.push({ ico: '⌕', pin: true, title: 'Search ' + engLabel + ' for “' + t + '”', sub: 'Default web search', end: (localTarget || looksUrl) ? 'Search' : 'Enter', run: () => go(searchUrl) });
   }
 
   const splitPair = (data.split || ['https://x.com', 'https://claude.ai']).map(hostOf).join(' + ');
@@ -339,6 +400,20 @@ document.addEventListener('keydown', e => {
   }
 });
 
+function renderStats() {
+  const st = data.stats || { trackers: 0, slop: 0, cookies: 0, scripts: 0 };
+  const tr = Number(st.trackers || 0);
+  const sl = Number(st.slop || 0);
+  const ck = Number(st.cookies || 0);
+  const sc = Number(st.scripts || 0);
+  const tot = tr + sl + ck + sc;
+  document.getElementById('sc-trackers').textContent = tr.toLocaleString('en-GB');
+  document.getElementById('sc-slop').textContent = sl.toLocaleString('en-GB');
+  document.getElementById('sc-cookies').textContent = ck.toLocaleString('en-GB');
+  document.getElementById('sc-scripts').textContent = sc.toLocaleString('en-GB');
+  document.getElementById('st-total').textContent = tot.toLocaleString('en-GB') + ' blocked total';
+}
+
 window.liteHome = {
   update(info) {
     if (typeof info.mb === 'number') {
@@ -352,6 +427,13 @@ window.liteHome = {
     if (typeof info.tabs === 'number') {
       document.getElementById('st-tabs').textContent = info.tabs + ' (' + (info.awake || 0) + ')';
     }
+    if (info.stats && typeof info.stats === 'object') {
+      data.stats = info.stats;
+      renderStats();
+    }
+    if (info.searchEngineLabel) data.searchEngineLabel = info.searchEngineLabel;
+    if (info.searchUrlTemplate) data.searchUrlTemplate = info.searchUrlTemplate;
+    if (typeof info.focusMainSearch === 'boolean') data.focusMainSearch = info.focusMainSearch;
     if (Array.isArray(info.bookmarks)) {
       data.bookmarks = info.bookmarks;
       renderBookmarks();
@@ -360,8 +442,13 @@ window.liteHome = {
   }
 };
 
+renderStats();
 renderBookmarks();
 renderActions();
+if (data.focusMainSearch !== false) {
+  q.focus();
+  setTimeout(() => { if (document.activeElement === document.body) q.focus(); }, 60);
+}
 </script>
 </body>
 </html>

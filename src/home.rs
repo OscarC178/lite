@@ -39,6 +39,9 @@ pub fn url() -> Option<&'static str> {
 
 /// What a new tab opens.
 pub fn new_tab_url() -> String {
+    if crate::prefs::new_tab_page() == "blank" {
+        return "about:blank".into();
+    }
     match (enabled(), url()) {
         (true, Some(u)) => u.to_string(),
         _ => "about:blank".into(),
@@ -65,24 +68,42 @@ pub fn data_script() -> String {
         .collect();
     let total_hist = crate::history::pages(5000, "").len();
     let split = crate::bookmarks::split_preset();
+    let prefs = crate::prefs::get();
     let payload = json!({
         "bookmarks": bm,
         "history": hist,
         "historyCount": total_hist,
         "split": split,
         "home": std::env::var("HOME").unwrap_or_default(),
+        "stats": crate::stats::snapshot().to_json(),
+        "searchEngine": prefs.search_engine,
+        "searchEngineLabel": crate::prefs::search_engine_label(&prefs.search_engine),
+        "searchUrlTemplate": crate::prefs::search_url_template(&prefs.search_engine),
+        "focusMainSearch": prefs.new_tab_focus == "search",
     });
     format!("window.__LITE_HOME__ = {payload};")
 }
 
-/// Script that updates the live memory figure, tab counts, bookmarks, and history on a shown home page.
+/// Script that updates the live memory figure, tab counts, bookmarks, stats, and prefs on a shown home page.
 pub fn memory_js(mb: u64, tabs: usize, awake: usize) -> String {
     let at = glib_time();
     let bm: Vec<serde_json::Value> = crate::bookmarks::list()
         .into_iter()
         .map(|b| json!({"title": b.title, "url": b.url}))
         .collect();
-    let payload = json!({"mb": mb, "tabs": tabs, "awake": awake, "at": at, "bookmarks": bm});
+    let prefs = crate::prefs::get();
+    let payload = json!({
+        "mb": mb,
+        "tabs": tabs,
+        "awake": awake,
+        "at": at,
+        "bookmarks": bm,
+        "stats": crate::stats::snapshot().to_json(),
+        "searchEngine": prefs.search_engine,
+        "searchEngineLabel": crate::prefs::search_engine_label(&prefs.search_engine),
+        "searchUrlTemplate": crate::prefs::search_url_template(&prefs.search_engine),
+        "focusMainSearch": prefs.new_tab_focus == "search",
+    });
     format!("window.liteHome && window.liteHome.update({payload});")
 }
 
