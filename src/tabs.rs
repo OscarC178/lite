@@ -2891,6 +2891,11 @@ impl App {
                             d.ignore();
                             return true;
                         }
+                        if a.with(id, |t| t.signin.is_some()).unwrap_or(false) {
+                            if let Some(wipe) = crate::signed::signin_provider(u) {
+                                a.mark_provider_wipe(&wipe);
+                            }
+                        }
                         if a.listed_stop(id, u, sends(nd), link) {
                             d.ignore();
                             return true;
@@ -3906,6 +3911,7 @@ impl App {
         self.load_hooks.borrow_mut().retain(|(t, _)| *t != id); // loop 3: a closed tab's hooks
         self.with(id, |t| t.killing = true);
         let t = self.tabs.borrow_mut().remove(pos);
+        let was_signin = t.signin.is_some();
         let back = t.opener.filter(|_| t.popup);
         self.stack.remove(&t.page);
         self.strip.remove(&t.button);
@@ -3944,6 +3950,9 @@ impl App {
             if let Some(n) = next {
                 self.show(n, None);
             }
+        }
+        if was_signin && !self.tabs.borrow().iter().any(|x| x.signin.is_some()) {
+            self.wipe_pending_providers();
         }
         true
     }
@@ -4113,8 +4122,15 @@ impl App {
     }
 
     /// The block list holds for pop-ups of the sign-in window: refused, and said in its tab.
+    /// An OAuth sign-in provider (accounts.google.com) is allowed temporarily and wiped when
+    /// the sign-in tab closes.
     fn popup_refused(&self, from: u32, url: &str) -> bool {
         if !popup_opener() || !self.with(from, |t| t.signin.is_some()).unwrap_or(false) {
+            return false;
+        }
+        if let Some(wipe) = crate::signed::signin_provider(url) {
+            self.mark_provider_wipe(&wipe);
+            self.note(format!("tab {from}: allowed sign-in provider ({wipe}) in sign-in window; its cookies will be wiped when the sign-in tab closes"));
             return false;
         }
         let Some(e) = crate::signed::blocked(url) else { return false };
@@ -4132,6 +4148,10 @@ impl App {
     #[cfg(target_os = "linux")]
     fn popup_listed(&self, id: u32, uri: &str, say: bool) -> bool {
         let Some((from, page)) = self.with(id, |t| t.opener.filter(|_| t.popup && t.signin.is_some()).map(|o| (o, t.committed_uri.starts_with("http")))).flatten() else { return false };
+        if let Some(wipe) = crate::signed::signin_provider(uri) {
+            self.mark_provider_wipe(&wipe);
+            return false;
+        }
         let Some(e) = crate::signed::blocked(uri).filter(|_| popup_opener()) else { return false };
         let empty = !page && self.with(from, |_| ()).is_some();
         if empty || say {

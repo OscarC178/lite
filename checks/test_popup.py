@@ -29,6 +29,11 @@ PAGES = {
     "/post": f"<title>Post</title><form action=/posted method=post target=pay><input type=hidden name=sum value=12><button {WIDE}>Pay page</button></form>",
     "/tolisted": f"<title>To listed</title><button {WIDE} onclick=\"window.open('http://127.0.0.3:18881/login')\">Go</button>",
     "/later": f"<title>Later</title><button {WIDE} onclick=\"w=window.open('');setTimeout(()=>w.location='http://127.0.0.3:18881/login',300)\">Go</button>",
+    "/toother": f"<title>To other</title><button {WIDE} onclick=\"window.open('http://127.0.0.4:18881/login')\">Go</button>",
+    "/prov-site": f"<title>ProvSite</title><button {WIDE} onclick=\"window.open('http://127.0.0.3:18881/prov-login','_blank','popup,width=500,height=600')\">Sign in with Provider</button><div style='margin-top:45vh'><p id=o>waiting</p><script>onmessage=e=>{{document.cookie='site=ok; Path=/';document.title='got '+e.data;o.textContent='got '+e.data;if(e.source)e.source.postMessage('thanks','*')}}</script></div>",
+    "/prov-login": "<title>ProvLogin</title><p>provider</p><script>localStorage.setItem('pk','pv');onmessage=e=>setTimeout(()=>window.close(),250);setTimeout(()=>opener&&opener.postMessage('token-42','*'),400)</script>",
+    "/prov-who": "<title>ProvWho</title><p id=c>Cookie: __COOKIE__</p><p id=k>Kept: checking</p><script>k.textContent='Kept: '+(localStorage.getItem('pk')||'nothing')</script>",
+    "/site-who": "<title>SiteWho</title><p id=c>Cookie: __COOKIE__</p>",
     # A page that keeps every key for itself, with a field that has the focus.
     "/greedy": "<title>Greedy</title><input id=f autofocus style='position:fixed;left:0;top:0;width:100vw;height:40vh'><p id=k style='margin-top:45vh'>keys:</p><script>for(const t of ['keydown','keypress','keyup'])addEventListener(t,e=>{e.preventDefault();e.stopImmediatePropagation()},true)</script>",
     "/one": "<title>One</title><p>Page one</p>", "/two": "<title>Two</title><p>Page two</p>",
@@ -37,11 +42,17 @@ PAGES = {
 
 class H(http.server.BaseHTTPRequestHandler):
     def log_message(self, *a): pass
-    def out(self, p):
+    def out(self, p, headers=()):
         b = ("<!doctype html><meta charset=utf-8>" + p).encode(); self.send_response(200 if p else 404)
-        self.send_header("Content-Type", "text/html; charset=utf-8"); self.send_header("Content-Length", str(len(b))); self.end_headers(); self.wfile.write(b)
+        self.send_header("Content-Type", "text/html; charset=utf-8"); self.send_header("Content-Length", str(len(b)))
+        for k, v in headers: self.send_header(k, v)
+        self.end_headers(); self.wfile.write(b)
     def do_GET(self):
-        SEEN.append((self.headers["Host"], self.path)); self.out(PAGES.get(self.path.split("?")[0], ""))
+        path = self.path.split("?")[0]
+        SEEN.append((self.headers["Host"], self.path))
+        p = PAGES.get(path, "").replace("__COOKIE__", self.headers.get("Cookie") or "none")
+        hdrs = [("Set-Cookie", "prov=secret; Path=/")] if path == "/prov-login" else []
+        self.out(p, hdrs)
     def do_POST(self):
         b = self.rfile.read(int(self.headers["Content-Length"] or 0)).decode(); SEEN.append((self.headers["Host"], self.path + " " + b)); self.out(TELL + f"<p>posted {b}</p>")
 
@@ -228,9 +239,37 @@ def bar():
 
 
 BAR, WORD = (520, 53), (330, 53)
-ALL = ["opener", "signin", "links", "closed", "rounds", "agent", "listed", "off", "keys", "bar"]
+def provider():
+    """OAuth sign-in provider on the block list works in a sign-in tab and is wiped on close."""
+    with Lite("provider", LITE_SIGNIN_PROVIDERS="127.0.0.3") as l:
+        open(l.dir + "/blocked.json", "w").write('["127.0.0.3", "127.0.0.4"]')
+        # 1. Non-provider block-listed site is still refused.
+        l("signin", A + "/toother"); time.sleep(1.2); n = len(l.tabs()); old = l("log").count("refused a pop-up"); IN.click(*PAGE); time.sleep(1.0)
+        check("provider: non-provider block-listed site is still refused", len(l.tabs()) == n and l("log").count("refused a pop-up to 127.0.0.4") > old, l("log")[-300:])
+        l("close", str(l.shown())); time.sleep(0.4)
+        # 2. Provider opens in sign-in tab, delivers token, closes pop-up, site keeps its cookie.
+        l("signin", A + "/prov-site"); time.sleep(1.2); site_tab = l.shown(); n = len(l.tabs()); IN.click(*PAGE)
+        wait(lambda: len(l.tabs()) == n + 1, 5)
+        wait(lambda: len(l.tabs()) == n, 6)
+        time.sleep(0.4)
+        check("provider: sign-in pop-up delivered token and closed itself", any(t == "got token-42" for _, t in l.tabs()), l.tabs())
+        check("provider: wipe marker written before close", os.path.exists(l.dir + "/signed/wipe-providers.json"))
+        # 3. Closing the sign-in tab wipes the provider's cookies & localStorage from the signed-in store.
+        l("close", str(site_tab))
+        check("provider: log says provider was wiped on close", wait(lambda: "wiped sign-in provider 127.0.0.3" in l("log"), 8), l("log")[-400:])
+        check("provider: wipe marker removed after wipe", not os.path.exists(l.dir + "/signed/wipe-providers.json"))
+        # 4. Inspect signed-in store via agent tabs: provider cookie & localStorage gone; site cookie kept.
+        open(l.dir + "/blocked.json", "w").write('["127.0.0.4"]')
+        l("signin", "http://127.0.0.3:18881/prov-who"); time.sleep(0.5); l("close", str(l.shown())); time.sleep(0.3)
+        prov_who = l("look", "http://127.0.0.3:18881/prov-who", env=l.env | {"LITE_SESSION": "chk"}) if False else sp.run([T.CTL, "look", "http://127.0.0.3:18881/prov-who"], env=l.env | {"LITE_SESSION": "chk"}, capture_output=True, text=True).stdout
+        check("provider: provider cookie and localStorage wiped", "Cookie: none" in prov_who and "Kept: nothing" in prov_who, prov_who)
+        site_who = sp.run([T.CTL, "look", A + "/site-who"], env=l.env | {"LITE_SESSION": "chk"}, capture_output=True, text=True).stdout
+        check("provider: target site's own cookie is kept", "site=ok" in site_who, site_who)
+
+
+ALL = ["opener", "signin", "links", "closed", "rounds", "agent", "listed", "provider", "off", "keys", "bar"]
 if __name__ == "__main__":
-    for h, p in (("127.0.0.1", 18881), ("127.0.0.3", 18881), ("127.0.0.2", 18882)):
+    for h, p in (("127.0.0.1", 18881), ("127.0.0.3", 18881), ("127.0.0.4", 18881), ("127.0.0.2", 18882)):
         s = http.server.ThreadingHTTPServer((h, p), H); s.daemon_threads = True; threading.Thread(target=s.serve_forever, daemon=True).start()
     IN = Input()
     for n in sys.argv[1:] or ALL:

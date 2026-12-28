@@ -342,6 +342,58 @@ pub fn signed_sites() -> Vec<String> {
     std::fs::read_to_string(store_dir().join("sites.json")).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
 }
 
+/// Sites a sign-in tab may temporarily visit for OAuth sign-in even though they are on the
+/// block list (`accounts.google.com` -> wipe `google.com` cookies/data when the sign-in tab
+/// closes). Only these exact hosts are allowed — never `mail.google.com`, `myaccount.google.com`,
+/// banks, or anything else. `LITE_SIGNIN_PROVIDERS` (person's window only, comma-separated
+/// `host` or `host=wipe_domain`) adds more for local checks.
+pub fn signin_provider(uri: &str) -> Option<String> {
+    if !safe_scheme(uri) {
+        return None;
+    }
+    let (_, host, _) = parts(uri)?;
+    if covers("accounts.google.com", &host) {
+        return Some("google.com".into());
+    }
+    if !agent_only() {
+        if let Ok(extra) = std::env::var("LITE_SIGNIN_PROVIDERS") {
+            for item in extra.split(',') {
+                let item = item.trim();
+                if item.is_empty() {
+                    continue;
+                }
+                let (h, wipe) = item.split_once('=').unwrap_or((item, item));
+                let (h, wipe) = (h.trim().to_lowercase(), wipe.trim().to_lowercase());
+                if !h.is_empty() && !wipe.is_empty() && covers(&h, &host) {
+                    return Some(wipe);
+                }
+            }
+        }
+    }
+    None
+}
+
+fn wipe_file() -> PathBuf {
+    store_dir().join("wipe-providers.json")
+}
+
+fn wipe_list() -> Vec<String> {
+    std::fs::read_to_string(wipe_file()).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
+}
+
+fn wipe_write(l: &[String]) -> std::io::Result<()> {
+    let f = wipe_file();
+    if l.is_empty() {
+        match std::fs::remove_file(&f) {
+            Ok(()) => Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(e),
+        }
+    } else {
+        crate::modes::write_private(&f, &json!(l).to_string())
+    }
+}
+
 fn sites_write(l: &[String]) -> std::io::Result<()> {
     crate::modes::write_private(&store_dir().join("sites.json"), &json!(l).to_string())
 }
@@ -615,7 +667,53 @@ impl App {
         crate::downloads::watch(&s);
         *self.signed_ses.borrow_mut() = Some(s.clone());
         *self.signed_known.borrow_mut() = signed_sites();
+        // Crash recovery: if a sign-in tab opened a provider and lite exited before wiping it,
+        // clear the leftover provider cookies now before agents reuse this store.
+        if !self.tabs.borrow().iter().any(|t| t.signin.is_some()) && !wipe_list().is_empty() {
+            let me = self.me.clone();
+            glib::idle_add_local_once(crate::control::g0("signed.rs crash wipe", move || {
+                if let Some(a) = me.upgrade() {
+                    a.wipe_pending_providers();
+                }
+            }));
+        }
         s
+    }
+
+    /// Remember that a sign-in tab visited an OAuth provider whose cookies must be wiped
+    /// from the signed-in store once the sign-in tab closes (and on next start if lite crashes).
+    pub fn mark_provider_wipe(&self, domain: &str) {
+        let mut l = wipe_list();
+        let d = domain.to_lowercase();
+        if !l.contains(&d) {
+            l.push(d.clone());
+            if let Err(e) = wipe_write(&l) {
+                self.note(format!("signed-in store: could not note provider wipe for {d}: {e}"));
+            }
+        }
+    }
+
+    /// Clear all pending OAuth provider cookies and site data from the signed-in store only.
+    pub fn wipe_pending_providers(&self) {
+        let todo = wipe_list();
+        if todo.is_empty() {
+            return;
+        }
+        let s = self.signed_store();
+        for domain in todo {
+            let me = self.me.clone();
+            let d = domain.clone();
+            clear_site(s.clone(), domain, 3, Box::new(move |v| {
+                let Some(a) = me.upgrade() else { return };
+                if v["ok"] == true {
+                    let left: Vec<String> = wipe_list().into_iter().filter(|x| x != &d).collect();
+                    let _ = wipe_write(&left);
+                    a.note(format!("signed-in store: wiped sign-in provider {d}"));
+                } else {
+                    a.note(format!("signed-in store: could not wipe sign-in provider {d}: {}", v["error"].as_str().unwrap_or("")));
+                }
+            }));
+        }
     }
 
     /// Which store tab `id` belongs in for `uri`; remembered on the tab.
@@ -981,6 +1079,21 @@ mod tests {
     fn the_flag_is_never_text() {
         for (t, w) in [("Hello --confirm", "Hello"), ("--confirm Hello", "Hello"), ("a --confirm b", "a b"), ("--confirm", ""), ("a --confirmed b", "a --confirmed b"), ("é\n--confirm", "é"), ("--confirm --confirm x", "x")] {
             assert_eq!(no_flag(t), w, "{t}");
+        }
+    }
+    #[test]
+    fn google_signin_provider() {
+        assert_eq!(signin_provider("https://accounts.google.com/o/oauth2/v2/auth?client_id=x").as_deref(), Some("google.com"));
+        assert_eq!(signin_provider("https://sub.accounts.google.com/signin").as_deref(), Some("google.com"));
+        for no in [
+            "http://accounts.google.com/",
+            "https://mail.google.com/",
+            "https://myaccount.google.com/",
+            "https://google.com/",
+            "https://accounts.google.com.evil.org/",
+            "https://monzo.com/",
+        ] {
+            assert_eq!(signin_provider(no), None, "{no}");
         }
     }
 }

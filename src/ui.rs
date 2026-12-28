@@ -142,7 +142,7 @@ fn mark_signin(win: &gtk4::Window, stack: &gtk4::Stack) -> gtk4::Label {
         l.set_visible(site.is_some());
         match site {
             Some(site) => {
-                l.set_text(&format!("Agents' sign-in: {site}. Agents will use the account you sign in to here. Close this tab when you are done."));
+                l.set_text(&format!("Agents' sign-in: {site}. Agents will use the account you sign in to here (Google sign-in is wiped when you close this tab). Close this tab when you are done."));
                 w.set_title(Some(&format!("Agents' sign-in: {site} - lite")));
             }
             None => {
