@@ -47,95 +47,102 @@ const CSS: &str = "
 .splitbar { padding: 4px 6px; border-bottom: 1px solid alpha(currentColor, 0.1); }
 ";
 
-/// Apple-inspired obsidian toolbar & tab chrome (LITE_UI_POLISH=off keeps the older flat look).
+/// Apple White & Vercel monochrome toolbar & tab chrome (LITE_UI_POLISH=off keeps the older flat look).
 const POLISH_CSS: &str = "
-window.lite-win { background-color: #0d1016; color: #edf1f7; }
-.litebar { padding: 6px 10px 5px 10px; background-color: #0d1016; }
+window.lite-win {
+  background-color: #f5f5f7; color: #1c1c1e;
+  font-family: \"Adwaita Sans\", \"Noto Sans\", sans-serif;
+}
+.litebar { padding: 6px 10px 5px 10px; background-color: #f5f5f7; }
 .litebar > button, .litebar > menubutton > button {
   min-width: 32px; min-height: 32px; padding: 0; border-radius: 9px;
   background-color: transparent; background-image: none; border: none; box-shadow: none;
-  color: #9aa7b8;
+  color: #52525b;
   transition: background-color 120ms ease-out, color 120ms ease-out, transform 100ms ease-out;
 }
 .litebar > button:hover, .litebar > menubutton > button:hover {
-  background-color: rgba(255, 255, 255, 0.08); color: #f4f7fb;
+  background-color: rgba(0, 0, 0, 0.06); color: #111111;
 }
 .litebar > button:active, .litebar > menubutton > button:active {
-  transform: scale(0.94); background-color: rgba(255, 255, 255, 0.13);
+  transform: scale(0.94); background-color: rgba(0, 0, 0, 0.10);
 }
 .litebar > button:disabled, .litebar > menubutton > button:disabled { opacity: 0.30; }
 .litebar > button:focus-visible, .litebar > menubutton > button:focus-visible {
-  outline: 2px solid rgba(45, 212, 191, 0.72); outline-offset: -1px;
+  outline: 2px solid rgba(17, 17, 17, 0.45); outline-offset: -1px;
 }
-.litebar > button.star-on { color: #fbbf24; }
-.litebar > button.star-on:hover { color: #fcd34d; background-color: rgba(251, 191, 36, 0.12); }
+.litebar > button.star-on { color: #b45309; }
+.litebar > button.star-on:hover { color: #92400e; background-color: rgba(180, 83, 9, 0.10); }
 entry.addr {
   min-height: 32px; border-radius: 999px; padding-left: 14px; padding-right: 14px;
-  background-color: #161b24; background-image: none; color: #edf1f7; caret-color: #2dd4bf;
-  border: 1px solid rgba(255, 255, 255, 0.09);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  background-color: #ffffff; background-image: none; color: #111111; caret-color: #111111;
+  border: 1px solid rgba(0, 0, 0, 0.11);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
   transition: box-shadow 150ms ease-out, background-color 150ms ease-out, border-color 150ms ease-out;
 }
-entry.addr:hover { background-color: #1b222d; border-color: rgba(255, 255, 255, 0.15); }
+entry.addr:hover { background-color: #ffffff; border-color: rgba(0, 0, 0, 0.20); }
 entry.addr:focus-within {
-  background-color: #141922; border-color: #2dd4bf;
-  box-shadow: 0 0 0 3px rgba(45, 212, 191, 0.22);
+  background-color: #ffffff; border-color: #111111;
+  box-shadow: 0 0 0 3px rgba(17, 17, 17, 0.10);
 }
-entry.addr > text > placeholder { color: #748297; }
-entry.addr > progress > trough > progress { min-height: 2px; border-radius: 1px; background-color: #2dd4bf; }
-.tabstrip { padding: 2px 10px 6px 10px; background-color: #0d1016; border-bottom: 1px solid rgba(255, 255, 255, 0.07); }
+entry.addr > text > placeholder { color: #8e8e93; }
+entry.addr > progress > trough > progress { min-height: 2px; border-radius: 1px; background-color: #111111; }
+.tabstrip { padding: 4px 10px 6px 10px; background-color: #f5f5f7; border-bottom: 1px solid rgba(0, 0, 0, 0.08); }
 .tab {
   padding: 4px 8px 4px 11px; border-radius: 9px; min-height: 26px; min-width: 44px;
-  background-color: transparent; border: 1px solid transparent; color: #8c98a9;
+  background-color: transparent; border: 1px solid transparent; color: #6e6e73;
   transition: background-color 120ms ease-out, color 120ms ease-out, transform 100ms ease-out;
 }
-.tab:hover { background-color: rgba(255, 255, 255, 0.06); color: #dce4ee; }
+.tab:hover { background-color: rgba(0, 0, 0, 0.05); color: #1c1c1e; }
 .tab:active { transform: scale(0.97); }
 .tab.current {
-  background-color: #1a212d; color: #f5f8fc; font-weight: 500;
-  border: 1px solid rgba(255, 255, 255, 0.11);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 2px 6px rgba(0, 0, 0, 0.28);
+  background-color: #ffffff; color: #111111; font-weight: 500;
+  border: 1px solid rgba(0, 0, 0, 0.10);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.06);
 }
-.tab.current:hover { background-color: #202938; }
-.tab:focus-visible { outline: 2px solid rgba(45, 212, 191, 0.78); outline-offset: -2px; }
+.tab.current:hover { background-color: #ffffff; }
+.tab:focus-visible { outline: 2px solid rgba(17, 17, 17, 0.45); outline-offset: -2px; }
 .tab > button {
   min-width: 18px; min-height: 18px; padding: 0; border-radius: 999px;
   background-color: transparent; background-image: none; border: none; color: inherit; opacity: 0.58;
 }
-.tab > button:hover { opacity: 1.0; background-color: rgba(255, 255, 255, 0.14); }
+.tab > button:hover { opacity: 1.0; background-color: rgba(0, 0, 0, 0.09); }
 .mem {
   font-feature-settings: 'tnum'; font-size: 0.82em; font-weight: 600; opacity: 1.0;
   margin: 0 4px; padding: 3px 10px; border-radius: 999px;
-  background-color: rgba(45, 212, 191, 0.10); color: #5eead4;
-  border: 1px solid rgba(45, 212, 191, 0.22);
+  background-color: #ffffff; color: #1c1c1e;
+  border: 1px solid rgba(0, 0, 0, 0.10);
 }
-.bmbar { background-color: #0d1016; padding: 3px 10px 5px 10px; border-bottom: 1px solid rgba(255, 255, 255, 0.06); }
-.bmchip { color: #a7b4c6; border-radius: 7px; padding: 3px 9px; }
-.bmchip:hover { background-color: rgba(255, 255, 255, 0.08); color: #f4f7fb; }
-.splitbar { background-color: #0d1016; padding: 5px 10px; border-bottom: 1px solid rgba(255, 255, 255, 0.06); }
+.bmbar { background-color: #f5f5f7; padding: 3px 10px 5px 10px; border-bottom: 1px solid rgba(0, 0, 0, 0.08); }
+.bmchip { color: #52525b; border-radius: 7px; padding: 3px 9px; }
+.bmchip:hover { background-color: rgba(0, 0, 0, 0.06); color: #111111; }
+.splitbar { background-color: #f5f5f7; padding: 5px 10px; border-bottom: 1px solid rgba(0, 0, 0, 0.08); }
 .incognito-badge {
-  background-color: rgba(139, 92, 246, 0.20); color: #ddd6fe;
-  border: 1px solid rgba(167, 139, 250, 0.40);
+  background-color: #1c1c1e; color: #ffffff;
+  border: 1px solid #1c1c1e;
   border-radius: 999px; padding: 3px 10px; font-size: 0.78em; font-weight: 700; margin: 0 4px;
 }
 popover > contents {
-  background-color: #141923; color: #edf1f7;
-  border: 1px solid rgba(255, 255, 255, 0.10); border-radius: 14px;
-  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.55);
+  background-color: #ffffff; color: #1c1c1e;
+  border: 1px solid rgba(0, 0, 0, 0.12); border-radius: 14px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.14);
 }
+popover entry, popover searchentry {
+  background-color: #f5f5f7; color: #111111; border: 1px solid rgba(0, 0, 0, 0.10);
+}
+popover row:selected { background-color: #f0f0f3; color: #111111; }
 .sidebar {
-  background-color: #0b0e14;
-  border-right: 1px solid rgba(255, 255, 255, 0.08);
+  background-color: #efeff2;
+  border-right: 1px solid rgba(0, 0, 0, 0.08);
   padding: 6px;
 }
-.sidebar-head { padding: 2px 4px 6px 6px; border-bottom: 1px solid rgba(255, 255, 255, 0.06); }
-.sidebar-title { font-size: 0.78em; font-weight: 700; color: #8c98a9; letter-spacing: 0.05em; }
+.sidebar-head { padding: 2px 4px 6px 6px; border-bottom: 1px solid rgba(0, 0, 0, 0.08); }
+.sidebar-title { font-size: 0.78em; font-weight: 700; color: #6e6e73; letter-spacing: 0.05em; }
 .sidebar-btn {
   min-width: 24px; min-height: 24px; padding: 0; border-radius: 7px;
-  color: #8c98a9; background: transparent; border: none;
+  color: #6e6e73; background: transparent; border: none;
 }
-.sidebar-btn:hover { background-color: rgba(255, 255, 255, 0.09); color: #edf1f7; }
-.sidebar-btn.active { background-color: rgba(45, 212, 191, 0.16); color: #5eead4; }
+.sidebar-btn:hover { background-color: rgba(0, 0, 0, 0.07); color: #111111; }
+.sidebar-btn.active { background-color: #111111; color: #ffffff; }
 .tabstrip.vertical {
   border-bottom: none; padding: 6px 0 6px 0; background-color: transparent;
 }
@@ -146,14 +153,15 @@ popover > contents {
 .tab.tab-frozen { opacity: 0.78; }
 .stack-head {
   padding: 4px 8px; border-radius: 7px; font-size: 0.75em; font-weight: 700;
-  color: #5eead4; background-color: rgba(45, 212, 191, 0.08);
-  border: 1px solid rgba(45, 212, 191, 0.18); margin: 4px 0 2px 0;
+  color: #1c1c1e; background-color: #ffffff;
+  border: 1px solid rgba(0, 0, 0, 0.10); margin: 4px 0 2px 0;
 }
-.stack-head:hover { background-color: rgba(45, 212, 191, 0.16); }
+.stack-head:hover { background-color: rgba(0, 0, 0, 0.04); }
 .palette-row { padding: 7px 10px; border-radius: 8px; }
-.palette-row-sub { font-size: 0.76em; color: #8e9bad; }
+.palette-row-sub { font-size: 0.76em; color: #6e6e73; }
 .palette-row-end {
-  font-size: 0.72em; color: #5eead4; background-color: rgba(45, 212, 191, 0.12);
+  font-size: 0.72em; color: #3f3f46; background-color: #f0f0f3;
+  border: 1px solid rgba(0, 0, 0, 0.08);
   border-radius: 6px; padding: 2px 7px;
 }
 ";
@@ -203,7 +211,12 @@ pub fn build() -> Ui {
     let bar = gtk4::Box::new(gtk4::Orientation::Horizontal, 4);
     bar.add_css_class("litebar");
     addr.add_css_class("addr");
-    for w in [back.upcast_ref::<gtk4::Widget>(), fwd.upcast_ref(), reload.upcast_ref(), addr.upcast_ref(), mode.upcast_ref(), mem_label.upcast_ref(), new_tab.upcast_ref()] {
+    // Spacer keeps right-side toolbar icons aligned when the address bar is hidden on the Home page.
+    let addr_spacer = gtk4::Box::new(gtk4::Orientation::Horizontal, 0);
+    addr_spacer.set_hexpand(true);
+    addr_spacer.set_visible(false);
+    ADDR_SPACER.with(|s| *s.borrow_mut() = Some(addr_spacer.clone()));
+    for w in [back.upcast_ref::<gtk4::Widget>(), fwd.upcast_ref(), reload.upcast_ref(), addr.upcast_ref(), addr_spacer.upcast_ref(), mode.upcast_ref(), mem_label.upcast_ref(), new_tab.upcast_ref()] {
         bar.append(w);
     }
     if is_incognito() {
@@ -334,6 +347,8 @@ struct LayoutUi {
 thread_local! {
     static BMBAR: std::cell::RefCell<Option<gtk4::Box>> = const { std::cell::RefCell::new(None) };
     static STAR_BTN: std::cell::RefCell<Option<gtk4::Button>> = const { std::cell::RefCell::new(None) };
+    static READER_BTN: std::cell::RefCell<Option<gtk4::Button>> = const { std::cell::RefCell::new(None) };
+    static ADDR_SPACER: std::cell::RefCell<Option<gtk4::Box>> = const { std::cell::RefCell::new(None) };
     static SPLIT_PANED: std::cell::RefCell<Option<gtk4::Paned>> = const { std::cell::RefCell::new(None) };
     static SPLIT_VIEW: std::cell::RefCell<Option<(gtk4::Box, webkit6::WebView, gtk4::Entry)>> = const { std::cell::RefCell::new(None) };
     static LAYOUT_UI: std::cell::RefCell<Option<LayoutUi>> = const { std::cell::RefCell::new(None) };
@@ -907,8 +922,8 @@ pub fn connect(app: &Rc<App>, ui_reload: &gtk4::Button, new_tab: &gtk4::Button) 
                     a.reload(id)
                 }
             }
-            // Global Ctrl+K command palette (#27) and Ctrl+B vertical sidebar (#28).
-            gdk::Key::k if ctrl && !shift => open_command_palette(&a),
+            // Global Ctrl+K: on Home toggle central search options; on web pages open Command Palette (#27).
+            gdk::Key::k if ctrl && !shift => handle_ctrl_k(&a),
             gdk::Key::b if ctrl && !shift => toggle_vertical_sidebar(&a),
             // prod1 (problem 2): Ctrl+H opens the history window.
             gdk::Key::h if ctrl && crate::history::enabled() => history_window(&a),
@@ -956,6 +971,19 @@ fn new_tab_key(a: &App) {
 }
 
 fn select_bar(a: &App) {
+    if current_is_home(a) {
+        focus_page(a);
+        if let Some(v) = a.current_view() {
+            v.evaluate_javascript(
+                "window.liteHome && window.liteHome.focusSearch();",
+                None,
+                None,
+                None::<&gtk4::gio::Cancellable>,
+                |_| {},
+            );
+        }
+        return;
+    }
     a.addr.grab_focus();
     addr_fresh();
     a.addr.select_region(0, -1);
@@ -1001,6 +1029,63 @@ pub(crate) fn bar_typed() -> bool {
     SUGGEST.with(|s| s.borrow().as_ref().map(|s| s.typed).unwrap_or(false))
 }
 
+/// True strictly when the shown tab is Lite's local Home page (not about:blank).
+pub fn current_is_home(a: &App) -> bool {
+    let (u, _) = current_url_title(a);
+    crate::home::is_home_url(&u)
+}
+
+/// Hide the top address bar, bookmark star, reader button, and bookmark strip on the Home page.
+pub fn sync_home_chrome(a: &App, on_home: bool) {
+    a.addr.set_visible(!on_home);
+    ADDR_SPACER.with(|s| {
+        if let Some(w) = s.borrow().as_ref() {
+            w.set_visible(on_home);
+        }
+    });
+    STAR_BTN.with(|s| {
+        if let Some(b) = s.borrow().as_ref() {
+            b.set_visible(!on_home && !is_incognito());
+        }
+    });
+    READER_BTN.with(|s| {
+        if let Some(b) = s.borrow().as_ref() {
+            b.set_visible(!on_home);
+        }
+    });
+    if on_home {
+        hide_suggestions();
+        BMBAR.with(|bb| {
+            if let Some(bar) = bb.borrow().as_ref() {
+                bar.set_visible(false);
+            }
+        });
+    }
+}
+
+/// Ctrl+K: on Home toggle options right inside the central search bar; elsewhere open the Command Palette.
+pub fn handle_ctrl_k(a: &App) {
+    if current_is_home(a) {
+        PALETTE_STATE.with(|s| {
+            if let Some((pop, _, _)) = s.borrow().as_ref() {
+                pop.popdown();
+            }
+        });
+        focus_page(a);
+        if let Some(v) = a.current_view() {
+            v.evaluate_javascript(
+                "window.liteHome && window.liteHome.toggleCommands();",
+                None,
+                None,
+                None::<&gtk4::gio::Cancellable>,
+                |_| {},
+            );
+        }
+        return;
+    }
+    open_command_palette(a);
+}
+
 /// Show tab `id`'s address `text` in the bar. What a person is typing there is not written
 /// over by a page that is still loading, and an address selected whole stays selected.
 pub fn show_in_bar(a: &App, id: u32, text: &str) {
@@ -1010,6 +1095,8 @@ pub fn show_in_bar(a: &App, id: u32, text: &str) {
         hide_suggestions();
         NEW_ADDR.with(|n| n.set(true));
     }
+    let on_home = current_is_home(a);
+    sync_home_chrome(a, on_home);
     let focused = bar_focused(a);
     if focused && bar_typed() {
         return;
@@ -1395,10 +1482,10 @@ pub fn refresh_star(a: &App) {
 
 pub fn refresh_bookmarks_bar(a: &App) {
     let (u, _) = current_url_title(a);
-    let on_home = crate::home::is_home_url(&u) || u == "about:blank";
-    let show = !is_incognito() && match crate::bookmarks::bar_mode() {
+    let on_home = crate::home::is_home_url(&u);
+    let show = !is_incognito() && !on_home && match crate::bookmarks::bar_mode() {
         crate::bookmarks::BarMode::Always => true,
-        crate::bookmarks::BarMode::NewTab => on_home,
+        crate::bookmarks::BarMode::NewTab => u == "about:blank",
         crate::bookmarks::BarMode::Hidden => false,
     };
     let items = crate::bookmarks::list();
@@ -2222,6 +2309,7 @@ fn reader_button(app: &Rc<App>) {
         if let Some(a) = me.upgrade() { toggle_reader_mode(&a); }
     });
     bar.append(&b);
+    READER_BTN.with(|r| *r.borrow_mut() = Some(b));
 }
 
 fn split_toolbar_button(app: &Rc<App>) {
@@ -2604,10 +2692,15 @@ pub fn open_command_palette(a: &App) {
     }
     let _ = pop;
     let pop = gtk4::Popover::new();
-    pop.set_parent(&a.addr);
+    if let Some(parent) = a.addr.parent() {
+        pop.set_parent(&parent);
+    } else {
+        pop.set_parent(&a.addr);
+    }
     pop.set_autohide(true);
     pop.set_has_arrow(false);
     pop.set_position(gtk4::PositionType::Bottom);
+    pop.set_halign(gtk4::Align::Center);
 
     let col = gtk4::Box::new(gtk4::Orientation::Vertical, 6);
     col.set_width_request(540);
@@ -2742,6 +2835,21 @@ fn refill_palette(a: &App, list: &gtk4::ListBox, q: &str) {
     // The connect_show handler refreshes items cleanly when the popover opens.
 }
 
+pub fn test_chrome(a: &App) -> serde_json::Value {
+    let on_home = current_is_home(a);
+    let star_visible = STAR_BTN.with(|s| s.borrow().as_ref().map(|w| w.is_visible()).unwrap_or(false));
+    let reader_visible = READER_BTN.with(|s| s.borrow().as_ref().map(|w| w.is_visible()).unwrap_or(false));
+    let bmbar_visible = BMBAR.with(|s| s.borrow().as_ref().map(|w| w.is_visible()).unwrap_or(false));
+    serde_json::json!({
+        "ok": true,
+        "on_home": on_home,
+        "addr_visible": gtk4::prelude::WidgetExt::is_visible(&a.addr),
+        "star_visible": star_visible,
+        "reader_visible": reader_visible,
+        "bmbar_visible": bmbar_visible,
+    })
+}
+
 pub fn test_palette(a: &App, args: &[String]) -> serde_json::Value {
     match args.first().map(|s| s.as_str()) {
         Some("close") => {
@@ -2749,6 +2857,7 @@ pub fn test_palette(a: &App, args: &[String]) -> serde_json::Value {
                 if let Some((pop, _, _)) = s.borrow().as_ref() { pop.popdown(); }
             });
         }
+        Some("ctrl-k") => handle_ctrl_k(a),
         _ => open_command_palette(a),
     }
     let query = args.get(1).map(|s| s.as_str()).unwrap_or("");

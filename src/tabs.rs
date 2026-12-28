@@ -2966,6 +2966,18 @@ impl App {
                                         crate::bookmarks::reset_split_presets();
                                         crate::ui::push_home_update(&a);
                                     }
+                                    s if s.starts_with("lite-action://suggest?") => {
+                                        let qs = &s["lite-action://suggest?".len()..];
+                                        let mut q = String::new();
+                                        for part in qs.split('&') {
+                                            if let Some(("q", v)) = part.split_once('=') {
+                                                q = glib::Uri::unescape_string(&v.replace('+', " "), None)
+                                                    .map(|x| x.to_string())
+                                                    .unwrap_or_else(|| v.to_string());
+                                            }
+                                        }
+                                        crate::home::fetch_suggestions_async(&wv, q);
+                                    }
                                     s if s.starts_with("lite-action://split-add?") => {
                                         let qs = &s["lite-action://split-add?".len()..];
                                         let (mut name, mut left, mut right) = (String::new(), String::new(), String::new());
@@ -2993,6 +3005,9 @@ impl App {
                             return true;
                         }
                         if crate::home::is_home_url(&from) {
+                            if let Some(words) = crate::history::search_words_of(u) {
+                                crate::history::search(&words);
+                            }
                             if let Some(player) = crate::localmedia::maybe_serve_file_uri(u) {
                                 d.ignore();
                                 let wv2 = wv.clone();
@@ -6237,6 +6252,7 @@ const SPLIT_PING_ID: u32 = u32::MAX - 1;
                 reply(serde_json::json!({"ok": true, "did": "toggled reader mode"}))
             }
             "ui-palette" if r.session.is_none() => reply(crate::ui::test_palette(self, &r.args)),
+            "ui-chrome" if r.session.is_none() => reply(crate::ui::test_chrome(self)),
             "ui-layout" if r.session.is_none() => reply(crate::ui::test_layout(self, &r.args)),
             "ui-new-tab" if r.session.is_none() => {
                 crate::ui::open_new_tab(self);

@@ -4,74 +4,64 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; form-action 'none'; base-uri 'none'">
-<meta name="color-scheme" content="light dark">
+<meta name="color-scheme" content="light">
 <title>New tab</title>
 <style>
 :root {
-  --bg: #f6f7f9;
+  --bg: #f5f5f7;
   --surface: #ffffff;
-  --surface-2: #eef1f5;
-  --ink: #16181d;
-  --muted: #646b78;
-  --line: #e2e6ec;
-  --accent: #0f766e;
-  --accent-soft: rgba(15, 118, 110, 0.12);
-  --good: #15803d;
-  --radius: 12px;
-  --font: system-ui, -apple-system, "Segoe UI", Cantarell, "Noto Sans", sans-serif;
-  --mono: ui-monospace, SFMono-Regular, Menlo, monospace;
-}
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #0d1016;
-    --surface: #141923;
-    --surface-2: #1c2330;
-    --ink: #edf1f7;
-    --muted: #8e9bad;
-    --line: rgba(255, 255, 255, 0.08);
-    --accent: #2dd4bf;
-    --accent-soft: rgba(45, 212, 191, 0.14);
-    --good: #4ade80;
-  }
+  --surface-2: #f0f0f3;
+  --ink: #111111;
+  --ink-soft: #1c1c1e;
+  --muted: #6e6e73;
+  --muted-2: #8e8e93;
+  --line: rgba(0, 0, 0, 0.09);
+  --line-strong: rgba(0, 0, 0, 0.18);
+  --accent: #111111;
+  --accent-ink: #ffffff;
+  --accent-soft: rgba(17, 17, 17, 0.06);
+  --radius: 14px;
+  --font: "Adwaita Sans", -apple-system, "SF Pro Text", "Inter", "Noto Sans", system-ui, sans-serif;
+  --mono: "Adwaita Mono", ui-monospace, "SF Mono", Menlo, monospace;
 }
 * { box-sizing: border-box; }
 html, body {
   margin: 0; padding: 0; min-height: 100vh;
   background: var(--bg);
-  background-image: radial-gradient(ellipse 75% 42% at 50% -12%, rgba(45, 212, 191, 0.09), transparent 70%);
-  color: var(--ink);
-  font-family: var(--font); line-height: 1.45;
+  color: var(--ink-soft);
+  font-family: var(--font);
+  font-size: 15px;
+  line-height: 1.45;
+  -webkit-font-smoothing: antialiased;
 }
 .shell {
-  max-width: 780px; margin: 0 auto; padding: 6.5vh 20px 36px;
+  max-width: 760px; margin: 0 auto; padding: 5.5vh 22px 44px;
 }
-.brand {
-  display: flex; align-items: baseline; justify-content: space-between;
-  margin-bottom: 18px;
+.topbar {
+  display: flex; align-items: center; justify-content: flex-end;
+  min-height: 24px; margin-bottom: 14px;
 }
-.brand h1 {
-  margin: 0; font-size: 1.55rem; font-weight: 700; letter-spacing: -0.03em; line-height: 1.1;
-}
-.brand .clock {
-  font-family: var(--mono); font-size: 0.85rem; color: var(--muted);
+.clock {
+  font-family: var(--mono); font-size: 0.82rem; color: var(--muted);
+  font-variant-numeric: tabular-nums;
 }
 
-/* Action Search Bar (Kokonut-inspired command palette, pure CSS/JS) */
+/* Central search bar — clean by default; dropdown appears only when typing or on Ctrl+K */
 .palette {
   background: var(--surface);
   border: 1px solid var(--line);
-  border-radius: 14px;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05), 0 10px 30px rgba(0, 0, 0, 0.22);
+  border-radius: 16px;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.04);
   overflow: hidden;
   transition: border-color 140ms ease, box-shadow 140ms ease;
 }
 .palette:focus-within {
   border-color: var(--accent);
-  box-shadow: 0 0 0 3px var(--accent-soft), 0 12px 34px rgba(0, 0, 0, 0.12);
+  box-shadow: 0 0 0 3px rgba(17, 17, 17, 0.09), 0 8px 24px rgba(0, 0, 0, 0.06);
 }
 .search-row {
-  display: flex; align-items: center; gap: 10px;
-  padding: 12px 14px;
+  display: flex; align-items: center; gap: 11px;
+  padding: 14px 16px;
 }
 .search-icon {
   color: var(--muted); display: inline-flex; align-items: center; justify-content: center;
@@ -79,58 +69,76 @@ html, body {
 }
 #q {
   flex: 1; border: 0; background: transparent; color: var(--ink);
-  font: inherit; font-size: 1rem; outline: none;
+  font: inherit; font-size: 1.02rem; letter-spacing: -0.01em; outline: none;
 }
-#q::placeholder { color: var(--muted); }
+#q::placeholder { color: var(--muted-2); }
 .kbd {
-  font-family: var(--mono); font-size: 0.72rem; color: var(--muted);
+  font-family: var(--mono); font-size: 0.72rem; font-weight: 500;
+  color: var(--muted);
   background: var(--surface-2); border: 1px solid var(--line);
-  border-radius: 5px; padding: 2px 6px; user-select: none;
+  border-radius: 6px; padding: 3px 8px;
+  cursor: pointer; user-select: none;
+  transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+.kbd:hover {
+  color: var(--ink); border-color: var(--line-strong);
+}
+.kbd.active {
+  background: var(--accent); color: var(--accent-ink); border-color: var(--accent);
 }
 .actions {
   border-top: 1px solid var(--line);
-  max-height: 290px; overflow-y: auto;
+  max-height: 330px; overflow-y: auto;
   padding: 6px;
 }
+.actions.hidden { display: none; }
 .act {
   display: flex; align-items: center; justify-content: space-between; gap: 10px;
   width: 100%; text-align: left; border: 0; background: transparent;
-  color: var(--ink); padding: 9px 10px; border-radius: 9px;
-  cursor: pointer; font: inherit; font-size: 0.9rem;
+  color: var(--ink-soft); padding: 9px 10px; border-radius: 10px;
+  cursor: pointer; font: inherit; font-size: 0.92rem;
   transition: background-color 100ms ease, transform 90ms ease-out;
 }
-.act:hover, .act.sel { background: var(--surface-2); }
-.act:active { transform: scale(0.985); }
+.act:hover, .act.sel { background: var(--surface-2); color: var(--ink); }
+.act:active { transform: scale(0.99); }
 .act-left { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .act-ico {
-  width: 24px; height: 24px; border-radius: 6px;
-  background: var(--accent-soft); color: var(--accent);
+  width: 26px; height: 26px; border-radius: 7px;
+  background: var(--accent-soft); color: var(--ink);
   display: inline-flex; align-items: center; justify-content: center;
-  font-size: 0.74rem; font-weight: 700; flex-shrink: 0;
+  font-size: 0.78rem; font-weight: 600; flex-shrink: 0;
 }
 .act-txt { min-width: 0; }
-.act-title { font-weight: 560; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.act-title { font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .act-sub { font-size: 0.76rem; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.act-end { font-size: 0.72rem; color: var(--muted); font-family: var(--mono); flex-shrink: 0; }
+.act-end {
+  font-size: 0.71rem; color: var(--muted); font-family: var(--mono);
+  flex-shrink: 0; padding: 2px 6px; border-radius: 5px;
+  background: var(--surface-2); border: 1px solid var(--line);
+}
+.act-empty {
+  padding: 12px; font-size: 0.86rem; color: var(--muted); text-align: center;
+}
 
-/* Hairline-split Protection Scorecard (chatcn StatCardGroup style) */
+/* Protection Scorecard */
 .shield-head {
   display: flex; align-items: center; justify-content: space-between;
-  margin: 22px 0 8px; font-size: 0.78rem; text-transform: uppercase;
+  margin: 26px 0 9px; font-size: 0.75rem; text-transform: uppercase;
   letter-spacing: 0.06em; color: var(--muted); font-weight: 600;
 }
 .shield-head .total {
-  font-family: var(--mono); color: var(--accent); font-weight: 600; text-transform: none; letter-spacing: 0;
+  font-family: var(--mono); color: var(--ink-soft); font-weight: 600;
+  text-transform: none; letter-spacing: 0; font-variant-numeric: tabular-nums;
 }
 .scorecard {
   display: grid; grid-template-columns: repeat(4, 1fr);
   background: var(--surface); border: 1px solid var(--line);
   border-radius: var(--radius); overflow: hidden;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.03);
 }
 @media (max-width: 600px) { .scorecard { grid-template-columns: repeat(2, 1fr); } }
 .sc-cell {
-  padding: 13px 15px;
+  padding: 14px 16px;
   border-right: 1px solid var(--line);
 }
 .sc-cell:last-child { border-right: 0; }
@@ -138,9 +146,11 @@ html, body {
   .sc-cell:nth-child(2n) { border-right: 0; }
   .sc-cell:nth-child(-n+2) { border-bottom: 1px solid var(--line); }
 }
-.sc-v { font-family: var(--mono); font-size: 1.25rem; font-weight: 700; color: var(--ink); line-height: 1.2; }
-.sc-v.accent { color: var(--accent); }
-.sc-l { font-size: 0.75rem; color: var(--muted); margin-top: 3px; }
+.sc-v {
+  font-family: var(--mono); font-size: 1.28rem; font-weight: 700;
+  color: var(--ink); line-height: 1.2; font-variant-numeric: tabular-nums;
+}
+.sc-l { font-size: 0.76rem; color: var(--muted); margin-top: 3px; }
 
 /* Stats strip */
 .stats {
@@ -150,41 +160,22 @@ html, body {
 @media (max-width: 600px) { .stats { grid-template-columns: repeat(2, 1fr); } }
 .stat {
   background: var(--surface); border: 1px solid var(--line);
-  border-radius: var(--radius); padding: 12px 14px;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  border-radius: var(--radius); padding: 13px 15px;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.03);
 }
-.stat-v { font-family: var(--mono); font-size: 1.2rem; font-weight: 700; }
-.stat-v.good { color: var(--good); }
+.stat-v {
+  font-family: var(--mono); font-size: 1.18rem; font-weight: 700;
+  color: var(--ink); font-variant-numeric: tabular-nums;
+}
 .stat-l { font-size: 0.76rem; color: var(--muted); margin-top: 2px; }
 
-/* Bookmarks */
+/* Section headers */
 .sec-head {
   display: flex; align-items: center; justify-content: space-between;
-  margin: 26px 0 10px; font-size: 0.78rem; text-transform: uppercase;
+  margin: 28px 0 10px; font-size: 0.75rem; text-transform: uppercase;
   letter-spacing: 0.06em; color: var(--muted); font-weight: 600;
 }
-.grid {
-  display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px;
-}
-.bm {
-  display: flex; align-items: center; gap: 10px;
-  background: var(--surface); border: 1px solid var(--line);
-  border-radius: var(--radius); padding: 10px 12px;
-  text-decoration: none; color: var(--ink);
-  transition: border-color 120ms ease, transform 100ms ease;
-}
-.bm:hover { border-color: var(--accent); transform: translateY(-1px); }
-.bm:active { transform: scale(0.98); }
-.bm-dot {
-  width: 28px; height: 28px; border-radius: 7px;
-  background: var(--surface-2); color: var(--accent);
-  display: flex; align-items: center; justify-content: center;
-  font-weight: 700; font-size: 0.8rem; flex-shrink: 0;
-}
-.bm-t {
-  font-size: 0.86rem; font-weight: 540;
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-}
+
 /* Split workspaces */
 .split-grid {
   display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px;
@@ -192,91 +183,128 @@ html, body {
 .split-card {
   position: relative; display: flex; flex-direction: column; gap: 4px;
   background: var(--surface); border: 1px solid var(--line);
-  border-radius: var(--radius); padding: 12px 14px;
-  text-decoration: none; color: var(--ink);
-  transition: border-color 140ms cubic-bezier(0.2,0,0,1), transform 120ms cubic-bezier(0.34,1.56,0.64,1);
+  border-radius: var(--radius); padding: 13px 15px;
+  text-decoration: none; color: var(--ink-soft);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.03);
+  transition: border-color 130ms ease, box-shadow 130ms ease, transform 110ms ease;
 }
-.split-card:hover { border-color: var(--accent); transform: translateY(-1px); }
-.split-card:active { transform: scale(0.985); }
+.split-card:hover {
+  border-color: var(--line-strong);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.05);
+  transform: translateY(-1px);
+}
+.split-card:active { transform: scale(0.99); }
 .split-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-right: 46px; }
-.split-name { font-size: 0.9rem; font-weight: 620; color: var(--ink); }
+.split-name { font-size: 0.92rem; font-weight: 600; color: var(--ink); letter-spacing: -0.01em; }
 .split-pair {
   font-family: var(--mono); font-size: 0.74rem; color: var(--muted);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .split-actions {
-  position: absolute; top: 7px; right: 7px;
+  position: absolute; top: 8px; right: 8px;
   display: inline-flex; align-items: center; gap: 2px;
 }
 .split-act-btn {
-  width: 22px; height: 22px; border: 0; border-radius: 999px;
+  width: 24px; height: 24px; border: 0; border-radius: 999px;
   background: transparent; color: var(--muted); cursor: pointer;
   font-size: 0.85rem; line-height: 1; display: inline-flex; align-items: center; justify-content: center;
 }
 .split-act-btn:hover { background: var(--surface-2); color: var(--ink); }
 .split-rename-row {
-  display: flex; gap: 6px; margin-top: 4px;
+  display: flex; gap: 6px; margin-top: 6px;
 }
 .split-rename-row input {
   flex: 1; min-width: 0; background: var(--surface-2); border: 1px solid var(--accent);
-  border-radius: 6px; padding: 3px 7px; color: var(--ink); font: inherit; font-size: 0.82rem; outline: none;
+  border-radius: 7px; padding: 4px 8px; color: var(--ink); font: inherit; font-size: 0.82rem; outline: none;
 }
 .split-rename-row button {
-  border: 0; border-radius: 6px; padding: 3px 8px; background: var(--accent); color: #071014;
-  font: inherit; font-size: 0.75rem; font-weight: 700; cursor: pointer;
+  border: 0; border-radius: 7px; padding: 4px 10px;
+  background: var(--accent); color: var(--accent-ink);
+  font: inherit; font-size: 0.76rem; font-weight: 600; cursor: pointer;
 }
 .split-empty {
   display: flex; align-items: center; justify-content: space-between; gap: 10px;
   background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius);
-  padding: 12px 14px; font-size: 0.86rem; color: var(--muted);
+  padding: 13px 15px; font-size: 0.88rem; color: var(--muted);
 }
 .add-split-btn {
-  border: 1px solid var(--line); background: var(--surface); color: var(--ink);
-  border-radius: 999px; padding: 3px 10px; font: inherit; font-size: 0.72rem;
+  border: 1px solid var(--line); background: var(--surface); color: var(--ink-soft);
+  border-radius: 999px; padding: 4px 11px; font: inherit; font-size: 0.74rem;
   font-weight: 600; cursor: pointer; text-transform: none; letter-spacing: 0;
+  transition: border-color 120ms ease, background-color 120ms ease, color 120ms ease;
 }
-.add-split-btn:hover { border-color: var(--accent); color: var(--accent); }
+.add-split-btn:hover { border-color: var(--accent); color: var(--ink); background: var(--surface-2); }
 .split-form {
   display: none; grid-template-columns: 1fr 1.2fr 1.2fr auto; gap: 8px;
   margin-top: 10px; padding: 12px; background: var(--surface);
   border: 1px solid var(--line); border-radius: var(--radius);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.04);
 }
 .split-form.open { display: grid; }
 @media (max-width: 640px) { .split-form.open { grid-template-columns: 1fr; } }
 .split-form input {
   background: var(--surface-2); border: 1px solid var(--line); border-radius: 8px;
-  padding: 7px 10px; color: var(--ink); font: inherit; font-size: 0.84rem; outline: none;
+  padding: 8px 11px; color: var(--ink); font: inherit; font-size: 0.86rem; outline: none;
 }
-.split-form input:focus { border-color: var(--accent); }
+.split-form input:focus { border-color: var(--accent); background: var(--surface); }
 .split-save-btn {
-  background: var(--accent); color: #071014; border: 0; border-radius: 8px;
-  padding: 7px 14px; font: inherit; font-size: 0.84rem; font-weight: 700; cursor: pointer;
+  background: var(--accent); color: var(--accent-ink); border: 0; border-radius: 8px;
+  padding: 8px 15px; font: inherit; font-size: 0.86rem; font-weight: 600; cursor: pointer;
 }
-.empty { color: var(--muted); font-size: 0.86rem; padding: 10px 0; }
+.split-save-btn:hover { background: #2c2c2e; }
+
+/* Bookmarks (shown only here, never inside search results) */
+.grid {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(156px, 1fr)); gap: 10px;
+}
+.bm {
+  display: flex; align-items: center; gap: 10px;
+  background: var(--surface); border: 1px solid var(--line);
+  border-radius: var(--radius); padding: 10px 12px;
+  text-decoration: none; color: var(--ink-soft);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.03);
+  transition: border-color 120ms ease, box-shadow 120ms ease, transform 100ms ease;
+}
+.bm:hover {
+  border-color: var(--line-strong);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.05);
+  transform: translateY(-1px);
+}
+.bm:active { transform: scale(0.99); }
+.bm-dot {
+  width: 28px; height: 28px; border-radius: 7px;
+  background: var(--surface-2); color: var(--ink);
+  display: flex; align-items: center; justify-content: center;
+  font-weight: 600; font-size: 0.78rem; flex-shrink: 0;
+}
+.bm-t {
+  font-size: 0.88rem; font-weight: 500;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.empty { grid-column: 1 / -1; color: var(--muted); font-size: 0.88rem; padding: 8px 0; }
 @media (prefers-reduced-motion: reduce) {
-  .palette, .act, .bm { transition: opacity 150ms ease; transform: none !important; }
+  .palette, .act, .bm, .split-card { transition: opacity 150ms ease; transform: none !important; }
 }
 </style>
 </head>
 <body>
 <div class="shell">
-  <div class="brand">
-    <h1>lite</h1>
+  <div class="topbar">
     <span class="clock" id="clock"></span>
   </div>
 
-  <div class="palette">
+  <div class="palette" id="palette">
     <div class="search-row">
       <span class="search-icon" aria-hidden="true">
-        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
           <circle cx="11" cy="11" r="7"></circle>
           <path d="m20 20-3.5-3.5"></path>
         </svg>
       </span>
-      <input id="q" type="text" placeholder="Search the web, jump to a bookmark, or run an action…" autocomplete="off">
-      <span class="kbd">Ctrl+K</span>
+      <input id="q" type="text" placeholder="Search the web or enter a URL" autocomplete="off">
+      <button type="button" class="kbd" id="cmd-btn" title="Show options (Ctrl+K)">Ctrl+K</button>
     </div>
-    <div class="actions" id="actions"></div>
+    <div class="actions hidden" id="actions"></div>
   </div>
 
   <div class="shield-head">
@@ -284,15 +312,15 @@ html, body {
     <span class="total" id="st-total">0 blocked total</span>
   </div>
   <div class="scorecard" aria-label="Blocked items scorecard">
-    <div class="sc-cell"><div class="sc-v accent" id="sc-trackers">0</div><div class="sc-l">Trackers &amp; ads</div></div>
-    <div class="sc-cell"><div class="sc-v accent" id="sc-slop">0</div><div class="sc-l">AI slop hidden</div></div>
-    <div class="sc-cell"><div class="sc-v accent" id="sc-cookies">0</div><div class="sc-l">Cookies dismissed</div></div>
+    <div class="sc-cell"><div class="sc-v" id="sc-trackers">0</div><div class="sc-l">Trackers &amp; ads</div></div>
+    <div class="sc-cell"><div class="sc-v" id="sc-slop">0</div><div class="sc-l">AI slop hidden</div></div>
+    <div class="sc-cell"><div class="sc-v" id="sc-cookies">0</div><div class="sc-l">Cookies dismissed</div></div>
     <div class="sc-cell"><div class="sc-v" id="sc-scripts">0</div><div class="sc-l">Scripts / safety</div></div>
   </div>
 
   <div class="stats">
-    <div class="stat"><div class="stat-v" id="st-mem">— MB</div><div class="stat-l">Lite memory now</div></div>
-    <div class="stat"><div class="stat-v good" id="st-save">—</div><div class="stat-l">Est. saved vs Chromium</div></div>
+    <div class="stat"><div class="stat-v" id="st-mem">— MB</div><div class="stat-l">Memory now</div></div>
+    <div class="stat"><div class="stat-v" id="st-save">—</div><div class="stat-l">Est. saved vs Chromium</div></div>
     <div class="stat"><div class="stat-v" id="st-tabs">—</div><div class="stat-l">Tabs open (awake)</div></div>
     <div class="stat"><div class="stat-v" id="st-bm">0</div><div class="stat-l">Saved bookmarks</div></div>
   </div>
@@ -318,6 +346,7 @@ const data = window.__LITE_HOME__ || {
   bookmarks: [],
   history: [],
   historyCount: 0,
+  searches: [],
   split: ['https://x.com', 'https://claude.ai'],
   splitPresets: [
     { id: 'x-claude', name: 'X + Claude', left: 'https://x.com', right: 'https://claude.ai', builtin: true },
@@ -330,7 +359,9 @@ const data = window.__LITE_HOME__ || {
   searchUrlTemplate: 'https://duckduckgo.com/?q={q}',
   focusMainSearch: true
 };
+const paletteEl = document.getElementById('palette');
 const q = document.getElementById('q');
+const cmdBtn = document.getElementById('cmd-btn');
 const actBox = document.getElementById('actions');
 const bmGrid = document.getElementById('bm-grid');
 const splitGrid = document.getElementById('split-grid');
@@ -339,6 +370,10 @@ const splitForm = document.getElementById('split-form');
 const clockEl = document.getElementById('clock');
 let sel = 0;
 let current = [];
+let cmdMode = false;
+let liveQuery = '';
+let liveSuggestions = [];
+let suggestTimer = null;
 
 function tickClock() {
   const d = new Date();
@@ -356,6 +391,10 @@ function initials(t, u) {
 }
 function go(url) {
   window.location.href = url;
+}
+function searchUrlFor(term) {
+  const tpl = data.searchUrlTemplate || 'https://duckduckgo.com/?q={q}';
+  return tpl.replace('{q}', encodeURIComponent(term));
 }
 
 function encodeFilePath(p) {
@@ -396,31 +435,29 @@ function localFileTarget(raw) {
   return null;
 }
 
-function buildActions(term) {
-  const t = term.trim();
-  const tl = t.toLowerCase();
+function looksLikeUrl(t) {
+  return /^https?:\/\//i.test(t) || (/^[^\s]+\.[^\s]{2,}$/.test(t) && !t.includes(' '));
+}
+
+const ICO_SVG = {
+  search: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-3.5-3.5"></path></svg>',
+  link: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17 17 7"></path><path d="M8 7h9v9"></path></svg>',
+  hist: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"></path><path d="M3 3v5h5"></path><path d="M12 7v5l3 2"></path></svg>',
+  split: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"></rect><path d="M12 4v16"></path></svg>',
+  file: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><path d="M14 2v6h6"></path></svg>',
+  incog: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"></rect><path d="M8 12h8"></path></svg>'
+};
+
+// Command options are hidden until Ctrl+K is pressed (or the Ctrl+K button is clicked).
+// Bookmarks are intentionally excluded here and from search results.
+function buildCommandOptions(term) {
+  const tl = term.trim().toLowerCase();
   const list = [];
-
-  if (t) {
-    const localTarget = localFileTarget(t);
-    const looksUrl = !localTarget && (/^https?:\/\//i.test(t) || (/^[^\s]+\.[^\s]{2,}$/.test(t) && !t.includes(' ')));
-    if (localTarget) {
-      list.push({ ico: '📄', pin: true, title: 'Open file ' + t, sub: localTarget, end: 'Enter', run: () => go(localTarget) });
-    } else if (looksUrl) {
-      const target = /^https?:\/\//i.test(t) ? t : 'https://' + t;
-      list.push({ ico: '↗', pin: true, title: 'Open ' + t, sub: target, end: 'Enter', run: () => go(target) });
-    }
-    const engLabel = data.searchEngineLabel || 'DuckDuckGo';
-    const tpl = data.searchUrlTemplate || 'https://duckduckgo.com/?q={q}';
-    const searchUrl = tpl.replace('{q}', encodeURIComponent(t));
-    list.push({ ico: '⌕', pin: true, title: 'Search ' + engLabel + ' for “' + t + '”', sub: 'Default web search', end: (localTarget || looksUrl) ? 'Search' : 'Enter', run: () => go(searchUrl) });
-  }
-
   const presets = data.splitPresets || [];
   if (presets.length) {
     presets.forEach(p => {
       list.push({
-        ico: '▥',
+        svg: 'split',
         title: 'Split: ' + p.name,
         sub: hostOf(p.left) + ' + ' + hostOf(p.right),
         end: p.builtin ? 'Split' : 'Custom',
@@ -429,40 +466,152 @@ function buildActions(term) {
     });
   } else {
     const splitPair = (data.split || ['https://x.com', 'https://claude.ai']).map(hostOf).join(' + ');
-    list.push({ ico: '▥', title: 'Open split view (' + splitPair + ')', sub: 'Side-by-side workspace preset', end: 'Ctrl+Shift+S', run: () => go('lite-action://split-preset') });
+    list.push({ svg: 'split', title: 'Open split view (' + splitPair + ')', sub: 'Side-by-side workspace preset', end: 'Ctrl+Shift+S', run: () => go('lite-action://split-preset') });
   }
-  list.push({ ico: '📄', title: 'Open local file…', sub: 'HTML, video, image, or PDF from disk', end: 'Ctrl+O', run: () => go('lite-action://open-file') });
-  list.push({ ico: '◫', title: 'New Incognito window', sub: 'Zero history, cookies, or cache saved', end: 'Ctrl+Shift+N', run: () => go('lite-action://incognito') });
-  list.push({ ico: '⏱', title: 'Open full history', sub: (data.historyCount || 0) + ' saved pages', end: 'Ctrl+H', run: () => go('lite-action://history') });
+  list.push({ svg: 'file', title: 'Open local file…', sub: 'HTML, video, image, or PDF from disk', end: 'Ctrl+O', run: () => go('lite-action://open-file') });
+  list.push({ svg: 'incog', title: 'New Incognito window', sub: 'Zero history, cookies, or cache saved', end: 'Ctrl+Shift+N', run: () => go('lite-action://incognito') });
+  list.push({ svg: 'hist', title: 'Open full history', sub: (data.historyCount || 0) + ' saved pages', end: 'Ctrl+H', run: () => go('lite-action://history') });
+  if (!tl) return list;
+  return list.filter(x => x.title.toLowerCase().includes(tl) || x.sub.toLowerCase().includes(tl));
+}
 
-  (data.bookmarks || []).forEach(b => {
-    list.push({ ico: '★', title: b.title || hostOf(b.url), sub: hostOf(b.url), end: 'Bookmark', run: () => go(b.url) });
-  });
-  (data.history || []).forEach(h => {
-    if ((data.bookmarks || []).some(b => b.url === h.url)) return;
-    list.push({ ico: '↩', title: h.title || hostOf(h.url), sub: hostOf(h.url), end: 'Recent', run: () => go(h.url) });
+// Search suggestions: direct file/URL + primary web search + past searches + live autocomplete.
+// Never includes bookmarks or command actions.
+function buildSearchSuggestions(term) {
+  const t = term.trim();
+  const tl = t.toLowerCase();
+  const words = tl.split(/\s+/).filter(Boolean);
+  const list = [];
+  if (!t) return list;
+
+  const localTarget = localFileTarget(t);
+  const isUrl = !localTarget && looksLikeUrl(t);
+  if (localTarget) {
+    list.push({ svg: 'file', title: 'Open file ' + t, sub: localTarget, end: 'Enter', run: () => go(localTarget) });
+  } else if (isUrl) {
+    const target = /^https?:\/\//i.test(t) ? t : 'https://' + t;
+    list.push({ svg: 'link', title: 'Open ' + t, sub: target, end: 'Enter', run: () => go(target) });
+  }
+
+  const engLabel = data.searchEngineLabel || 'DuckDuckGo';
+  list.push({
+    svg: 'search',
+    title: 'Search ' + engLabel + ' for “' + t + '”',
+    sub: 'Web search',
+    end: (localTarget || isUrl) ? 'Search' : 'Enter',
+    run: () => go(searchUrlFor(t))
   });
 
-  if (!tl) return list.slice(0, 7);
-  return list.filter(x => x.pin || x.title.toLowerCase().includes(tl) || x.sub.toLowerCase().includes(tl)).slice(0, 9);
+  const seen = new Set([tl]);
+
+  // Rank past searches: prefix matches first, then substring/word overlap matches.
+  const pastMatches = (data.searches || [])
+    .map(s => String(s || '').trim())
+    .filter(s => s && !seen.has(s.toLowerCase()))
+    .map(s => {
+      const sl = s.toLowerCase();
+      let score = 0;
+      if (sl.startsWith(tl)) score = 100;
+      else if (sl.includes(tl)) score = 70;
+      else if (words.length > 0 && words.every(w => sl.includes(w))) score = 50;
+      else {
+        const hit = words.filter(w => w.length >= 2 && sl.includes(w)).length;
+        if (hit > 0) score = hit * 15;
+      }
+      return { s, score };
+    })
+    .filter(x => x.score > 0)
+    .sort((a, b) => b.score - a.score || a.s.length - b.s.length)
+    .slice(0, 4);
+
+  pastMatches.forEach(({ s }) => {
+    seen.add(s.toLowerCase());
+    list.push({
+      svg: 'hist',
+      title: s,
+      sub: 'Past search',
+      end: 'History',
+      run: () => go(searchUrlFor(s))
+    });
+  });
+
+  // Live autocomplete suggestions from Rust helper (DuckDuckGo OpenSearch endpoint).
+  if (liveQuery === t && Array.isArray(liveSuggestions)) {
+    liveSuggestions.slice(0, 6).forEach(s => {
+      const text = String(s || '').trim();
+      const key = text.toLowerCase();
+      if (!text || seen.has(key)) return;
+      seen.add(key);
+      list.push({
+        svg: 'search',
+        title: text,
+        sub: 'Search suggestion',
+        end: 'Suggested',
+        run: () => go(searchUrlFor(text))
+      });
+    });
+  }
+
+  return list.slice(0, 9);
 }
 
 function renderActions() {
-  current = buildActions(q.value);
+  const hasQuery = q.value.trim().length > 0;
+  cmdBtn.classList.toggle('active', cmdMode);
+  q.placeholder = cmdMode ? 'Filter options… (Esc to close)' : 'Search the web or enter a URL';
+
+  if (!cmdMode && !hasQuery) {
+    current = [];
+    sel = 0;
+    actBox.innerHTML = '';
+    actBox.classList.add('hidden');
+    return;
+  }
+
+  current = cmdMode ? buildCommandOptions(q.value) : buildSearchSuggestions(q.value);
   if (sel >= current.length) sel = 0;
+  actBox.classList.remove('hidden');
   actBox.innerHTML = '';
+
+  if (!current.length) {
+    const empty = document.createElement('div');
+    empty.className = 'act-empty';
+    empty.textContent = 'No matching options.';
+    actBox.appendChild(empty);
+    return;
+  }
+
   current.forEach((item, i) => {
     const b = document.createElement('button');
     b.type = 'button';
     b.className = 'act' + (i === sel ? ' sel' : '');
     b.innerHTML = '<span class="act-left"><span class="act-ico"></span><span class="act-txt"><div class="act-title"></div><div class="act-sub"></div></span></span><span class="act-end"></span>';
-    b.querySelector('.act-ico').textContent = item.ico;
+    b.querySelector('.act-ico').innerHTML = ICO_SVG[item.svg] || ICO_SVG.search;
     b.querySelector('.act-title').textContent = item.title;
     b.querySelector('.act-sub').textContent = item.sub;
     b.querySelector('.act-end').textContent = item.end;
     b.onclick = item.run;
     actBox.appendChild(b);
   });
+}
+
+function requestLiveSuggestions() {
+  if (suggestTimer) {
+    clearTimeout(suggestTimer);
+    suggestTimer = null;
+  }
+  if (cmdMode) return;
+  const t = q.value.trim();
+  if (t.length < 2 || localFileTarget(t) || looksLikeUrl(t)) {
+    liveQuery = '';
+    liveSuggestions = [];
+    return;
+  }
+  suggestTimer = setTimeout(() => {
+    suggestTimer = null;
+    if (cmdMode || q.value.trim() !== t) return;
+    window.location.href = 'lite-action://suggest?q=' + encodeURIComponent(t);
+  }, 150);
 }
 
 function renderSplits() {
@@ -594,15 +743,62 @@ function renderBookmarks() {
   });
 }
 
-q.addEventListener('input', () => { sel = 0; renderActions(); });
-q.addEventListener('keydown', e => {
-  if (e.key === 'ArrowDown') { e.preventDefault(); sel = (sel + 1) % Math.max(1, current.length); renderActions(); }
-  else if (e.key === 'ArrowUp') { e.preventDefault(); sel = (sel - 1 + Math.max(1, current.length)) % Math.max(1, current.length); renderActions(); }
-  else if (e.key === 'Enter' && current[sel]) { e.preventDefault(); current[sel].run(); }
+cmdBtn.addEventListener('click', () => {
+  cmdMode = !cmdMode;
+  sel = 0;
+  q.focus();
+  renderActions();
 });
+
+q.addEventListener('input', () => {
+  sel = 0;
+  renderActions();
+  requestLiveSuggestions();
+});
+
+q.addEventListener('keydown', e => {
+  if (e.key === 'ArrowDown' && current.length) {
+    e.preventDefault(); sel = (sel + 1) % current.length; renderActions();
+  } else if (e.key === 'ArrowUp' && current.length) {
+    e.preventDefault(); sel = (sel - 1 + current.length) % current.length; renderActions();
+  } else if (e.key === 'Enter' && current[sel]) {
+    e.preventDefault(); current[sel].run();
+  } else if (e.key === 'Escape') {
+    e.preventDefault();
+    if (cmdMode) {
+      cmdMode = false;
+      sel = 0;
+      renderActions();
+    } else if (q.value) {
+      q.value = '';
+      liveQuery = '';
+      liveSuggestions = [];
+      sel = 0;
+      renderActions();
+    }
+  }
+});
+
+document.addEventListener('click', e => {
+  if (cmdMode && !paletteEl.contains(e.target)) {
+    cmdMode = false;
+    sel = 0;
+    renderActions();
+  }
+});
+
 document.addEventListener('keydown', e => {
-  if ((e.ctrlKey && e.key.toLowerCase() === 'k') || (e.key === '/' && document.activeElement !== q)) {
-    e.preventDefault(); q.focus(); q.select();
+  if (e.ctrlKey && !e.shiftKey && e.key.toLowerCase() === 'k') {
+    e.preventDefault();
+    window.liteHome.toggleCommands();
+  } else if (e.key === '/' && document.activeElement !== q && document.activeElement.tagName !== 'INPUT') {
+    e.preventDefault();
+    window.liteHome.focusSearch();
+  } else if (e.key === 'Escape' && cmdMode) {
+    e.preventDefault();
+    cmdMode = false;
+    sel = 0;
+    renderActions();
   }
 });
 
@@ -621,6 +817,25 @@ function renderStats() {
 }
 
 window.liteHome = {
+  toggleCommands() {
+    cmdMode = !cmdMode;
+    sel = 0;
+    q.focus();
+    renderActions();
+  },
+  focusSearch() {
+    cmdMode = false;
+    sel = 0;
+    q.focus();
+    q.select();
+    renderActions();
+  },
+  setSuggestions(query, list) {
+    if (cmdMode || String(query || '').trim() !== q.value.trim()) return;
+    liveQuery = q.value.trim();
+    liveSuggestions = Array.isArray(list) ? list : [];
+    renderActions();
+  },
   update(info) {
     if (typeof info.mb === 'number') {
       document.getElementById('st-mem').textContent = info.mb + ' MB';
@@ -637,18 +852,20 @@ window.liteHome = {
       data.stats = info.stats;
       renderStats();
     }
+    if (Array.isArray(info.searches)) {
+      data.searches = info.searches;
+    }
     if (info.searchEngineLabel) data.searchEngineLabel = info.searchEngineLabel;
     if (info.searchUrlTemplate) data.searchUrlTemplate = info.searchUrlTemplate;
     if (typeof info.focusMainSearch === 'boolean') data.focusMainSearch = info.focusMainSearch;
     if (Array.isArray(info.splitPresets)) {
       data.splitPresets = info.splitPresets;
       renderSplits();
-      renderActions();
+      if (cmdMode) renderActions();
     }
     if (Array.isArray(info.bookmarks)) {
       data.bookmarks = info.bookmarks;
       renderBookmarks();
-      renderActions();
     }
   }
 };

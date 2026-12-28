@@ -97,6 +97,20 @@ def main():
     rt, prof, dl = [os.path.join(tmp, d) for d in ("rt", "prof", "dl")]
     for d in (rt, prof, dl):
         os.makedirs(d, exist_ok=True)
+    # Seed a bookmark and a past search to prove bookmarks stay out of search & Ctrl+K
+    # while matching past searches appear cleanly.
+    with open(os.path.join(prof, "bookmarks.json"), "w") as f:
+        json.dump({
+            "bar": "new_tab",
+            "items": [{"title": "HowDoIBookmark", "url": "https://example.org/bm"}],
+        }, f)
+    now_s = int(time.time())
+    with open(os.path.join(prof, "history.json"), "w") as f:
+        json.dump({
+            "version": 1,
+            "pages": [],
+            "searches": [{"words": "how do i screenshot on linux", "first": now_s, "last": now_s, "count": 2}],
+        }, f)
     sock = os.path.join(rt, "ctl.sock")
 
     stop_unit()
@@ -114,6 +128,7 @@ def main():
             "--setenv=LITE_DOWNLOAD_DIR=" + dl,
             "--setenv=LITE_CG_UNIT=" + UNIT,
             "--setenv=LITE_HOME=on",
+            "--setenv=LITE_OFFLINE_SUGGEST=1",
             LITE_BIN,
         ]
         sp.run(cmd, check=True)
@@ -133,11 +148,85 @@ def main():
 
         home_path = os.path.join(rt, "home.html")
         home_html = open(home_path).read() if os.path.exists(home_path) else ""
+        ui_rs = open(os.path.join(REPO_ROOT, "src", "ui.rs")).read()
+        polish_block = ui_rs.split("const POLISH_CSS: &str =")[1].split("pub fn polish_on")[0]
+        neon_hits = [h for h in ("#2dd4bf", "#5eead4", "#4ade80", "#0f766e", "#15803d") if h in home_html.lower() or h in polish_block.lower()]
         check(
-            "3: Home page includes Split Workspaces UI and + Add split form",
-            "Split Workspaces" in home_html and "split-form" in home_html and "⌘" not in home_html,
-            len(home_html),
+            "3: Home page removes 'lite' heading, uses Apple White palette (zero neon greens), keeps Split Workspaces",
+            "Split Workspaces" in home_html
+            and "split-form" in home_html
+            and "⌘" not in home_html
+            and "<h1>lite</h1>" not in home_html
+            and "#f5f5f7" in home_html
+            and not neon_hits,
+            (neon_hits, "<h1>lite</h1>" in home_html),
         )
+
+        # Verify address bar, star, reader button and bookmarks strip are hidden on Home.
+        ch_home = sock_call(sock, "ui-chrome")
+        check(
+            "3b: Home page hides address bar, star, reader button and bookmarks strip",
+            ch_home.get("on_home") is True
+            and ch_home.get("addr_visible") is False
+            and ch_home.get("star_visible") is False
+            and ch_home.get("reader_visible") is False
+            and ch_home.get("bmbar_visible") is False,
+            ch_home,
+        )
+
+        # Verify search dropdown is hidden by default on Home (zero .act buttons visible).
+        act_default = sock_call(sock, "query", "#actions.hidden", "--attrs")
+        act_rows_default = sock_call(sock, "query", "#actions .act", "--attrs")
+        check(
+            "3c: Home search dropdown is hidden by default with zero options shown",
+            act_default.get("count") == 1 and act_rows_default.get("count", 0) == 0,
+            (act_default, act_rows_default),
+        )
+
+        # Ctrl+K on Home toggles options inside the central search bar, NOT the GTK address popover,
+        # and excludes bookmarks.
+        ck_open = sock_call(sock, "ui-palette", "ctrl-k")
+        time.sleep(0.35)
+        act_ck = sock_call(sock, "query", "#actions .act", "--attrs")
+        act_ck_text = " ".join(act_ck.get("found") or []).lower()
+        check(
+            "3d: Ctrl+K on Home opens central search options (not duplicate GTK popover) and hides bookmarks",
+            ck_open.get("open") is False
+            and act_ck.get("count", 0) >= 3
+            and "howdoibookmark" not in act_ck_text,
+            (ck_open, act_ck),
+        )
+        # Press Ctrl+K again to close Home options.
+        sock_call(sock, "ui-palette", "ctrl-k")
+        time.sleep(0.3)
+        act_ck_closed = sock_call(sock, "query", "#actions.hidden", "--attrs")
+        check(
+            "3e: Pressing Ctrl+K again on Home closes central search options",
+            act_ck_closed.get("count") == 1,
+            act_ck_closed,
+        )
+
+        # Typing in Home central search bar shows matching past searches and zero bookmarks.
+        snap_home = sock_call(sock, "snapshot").get("snap") or ""
+        q_ref = None
+        for line in snap_home.splitlines():
+            if 'textbox' in line and 'Search the web' in line:
+                q_ref = line.split('[')[1].split(']')[0]
+                break
+        if q_ref:
+            sock_call(sock, "fill", q_ref, "how do i")
+            time.sleep(0.4)
+        act_typed = sock_call(sock, "query", "#actions .act", "--attrs")
+        act_typed_text = " ".join(act_typed.get("found") or []).lower()
+        check(
+            "3f: Typing in Home search shows matching past search and zero bookmarks",
+            "how do i screenshot on linux" in act_typed_text
+            and "howdoibookmark" not in act_typed_text,
+            (q_ref, act_typed),
+        )
+        if q_ref:
+            sock_call(sock, "fill", q_ref, "")
+            time.sleep(0.25)
 
         # Test custom split preset creation, rename & deletion via the REAL Home page UI -> lite-action://.
         r_add = sock_call(sock, "click", "+ Add split")
@@ -212,7 +301,12 @@ def main():
             (del_btn_ref, splits_del),
         )
 
-        # Test Ctrl+K Command Palette (#27).
+        # Test Ctrl+K Command Palette (#27) on a web page (wait — keep check 6/7/8 before article_url? No, check 6-8 already use open_command_palette).
+        # Capture Apple White Home screenshot before navigating away if SHOT_PATH is set.
+        shot_path = os.environ.get("LITE_HOME_SHOT")
+        if shot_path:
+            sock_call(sock, "ui-shot", shot_path)
+            time.sleep(0.5)
         pal_open = sock_call(sock, "ui-palette", "open")
         check(
             "6: Command Palette opens and populates items",
@@ -228,9 +322,18 @@ def main():
         pal_close = sock_call(sock, "ui-palette", "close")
         check("8: Command Palette closes cleanly", pal_close.get("open") is False, pal_close)
 
-        # Test Reader Mode (#25) on a real local article page.
+        # Test Reader Mode (#25) on a real local article page — toolbar chrome must return!
         sock_call(sock, "open", article_url)
         time.sleep(1.5)
+        ch_web = sock_call(sock, "ui-chrome")
+        check(
+            "8b: Navigating to a web page restores address bar, star and reader button",
+            ch_web.get("on_home") is False
+            and ch_web.get("addr_visible") is True
+            and ch_web.get("star_visible") is True
+            and ch_web.get("reader_visible") is True,
+            ch_web,
+        )
         sock_call(sock, "ui-reader")
         time.sleep(0.8)
         q_on = sock_call(sock, "query", "#lite-reader-overlay", "--attrs")
