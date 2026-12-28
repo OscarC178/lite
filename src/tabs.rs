@@ -2941,6 +2941,25 @@ impl App {
                                         crate::bookmarks::remove_split_preset(&id);
                                         crate::ui::push_home_update(&a);
                                     }
+                                    s if s.starts_with("lite-action://split-rename/") => {
+                                        let rest = &s["lite-action://split-rename/".len()..];
+                                        let (raw_id, qs) = rest.split_once('?').unwrap_or((rest, ""));
+                                        let id = glib::Uri::unescape_string(raw_id, None).map(|x| x.to_string()).unwrap_or_else(|| raw_id.to_string());
+                                        let mut name = String::new();
+                                        for part in qs.split('&') {
+                                            if let Some(("name", v)) = part.split_once('=') {
+                                                name = glib::Uri::unescape_string(&v.replace('+', " "), None)
+                                                    .map(|x| x.to_string())
+                                                    .unwrap_or_else(|| v.to_string());
+                                            }
+                                        }
+                                        crate::bookmarks::rename_split_preset(&id, &name);
+                                        crate::ui::push_home_update(&a);
+                                    }
+                                    "lite-action://split-reset" => {
+                                        crate::bookmarks::reset_split_presets();
+                                        crate::ui::push_home_update(&a);
+                                    }
                                     s if s.starts_with("lite-action://split-add?") => {
                                         let qs = &s["lite-action://split-add?".len()..];
                                         let (mut name, mut left, mut right) = (String::new(), String::new(), String::new());
@@ -6295,6 +6314,9 @@ impl App {
         s.set_enable_write_console_messages_to_stdout(b.enables_write_console_messages_to_stdout());
         // prod2: camera/microphone access (off unless LITE_PROD2=off, see main.rs).
         s.set_enable_media_stream(b.enables_media_stream());
+        if let Some(ua) = b.user_agent() {
+            s.set_user_agent(Some(&ua));
+        }
         // prod3 (fault F): smooth scrolling too, so LITE_SMOOTH_SCROLL=off reaches the tabs
         // (before, every tab kept WebKit's default and the setting did nothing).
         {

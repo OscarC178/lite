@@ -87,9 +87,39 @@
   }
 
   // ---------- hide / show ----------
+  function collapseChildren(target, hideOn) {
+    for (const child of Array.from(target.children)) {
+      if (child.classList && child.classList.contains('antislop-placeholder')) continue;
+      if (hideOn) {
+        if (child.dataset.antislopPrevDisplay === undefined) {
+          child.dataset.antislopPrevDisplay = child.style.display || '';
+        }
+        child.style.setProperty('display', 'none', 'important');
+        child.setAttribute('hidden', '');
+      } else {
+        if (child.dataset.antislopPrevDisplay !== undefined) {
+          if (child.dataset.antislopPrevDisplay) child.style.display = child.dataset.antislopPrevDisplay;
+          else child.style.removeProperty('display');
+          delete child.dataset.antislopPrevDisplay;
+        } else {
+          child.style.removeProperty('display');
+        }
+        child.removeAttribute('hidden');
+      }
+    }
+    if (hideOn && settings.mode === 'remove') {
+      target.style.setProperty('display', 'none', 'important');
+    } else if (!hideOn) {
+      target.style.removeProperty('display');
+    }
+  }
+
   function hide(post, key, reason) {
     const target = site.hideTarget(post);
-    if (target.dataset.antislopHidden === key) return;
+    if (target.dataset.antislopHidden === key) {
+      collapseChildren(target, true);
+      return;
+    }
     target.dataset.antislopHidden = key;
     target.classList.add('antislop-hidden');
     target.classList.toggle('antislop-remove', settings.mode === 'remove');
@@ -117,6 +147,7 @@
       unhide(target);
     });
     ph.append(label, why, btn);
+    collapseChildren(target, true);
 
     state.hiddenKeys.add(key);
     const fresh = !state.everHidden.has(key);
@@ -135,6 +166,7 @@
     const key = target.dataset.antislopHidden;
     delete target.dataset.antislopHidden;
     target.classList.remove('antislop-hidden', 'antislop-remove');
+    collapseChildren(target, false);
     const ph = target.querySelector(':scope > .antislop-placeholder');
     if (ph) ph.remove();
     if (key && state.hiddenKeys.delete(key)) reportCount(0);
@@ -263,6 +295,12 @@
 
   const observer = new MutationObserver(muts => {
     for (const m of muts) {
+      if (m.target && m.target.nodeType === 1 && m.target.closest) {
+        const hid = m.target.closest('[data-antislop-hidden]');
+        if (hid && !m.target.closest('.antislop-placeholder')) {
+          collapseChildren(hid, true);
+        }
+      }
       if (m.type === 'childList') {
         // Added elements (new posts) and the parent itself (text swapped in behind "Show more").
         let elem = false;

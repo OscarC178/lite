@@ -217,6 +217,15 @@ fn main() {
     {
         settings.set_enable_media_stream(false);
     }
+    // Safari-compatible User-Agent helps Google OAuth and Claude login avoid WebKitGTK blocks.
+    #[cfg(target_os = "linux")]
+    if std::env::var("LITE_UA").as_deref() != Ok("default") {
+        let arch = if cfg!(target_arch = "aarch64") { "aarch64" } else { "x86_64" };
+        let ua = std::env::var("LITE_UA").ok().filter(|s| !s.trim().is_empty()).unwrap_or_else(|| {
+            format!("Mozilla/5.0 (X11; Linux {arch}) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.3 Safari/605.1.15")
+        });
+        settings.set_user_agent(Some(&ua));
+    }
     let power = std::process::Command::new("powerprofilesctl")
         .arg("get")
         .output()

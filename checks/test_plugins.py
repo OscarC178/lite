@@ -11,14 +11,17 @@ LITE_BIN = os.environ.get("LITE_BIN", os.path.join(REPO_ROOT, "target/release/li
 UNIT = "lite-plugins-test"
 
 FEED_HTML = """<!doctype html><meta charset="utf-8"><title>Feed</title>
+<style>#slop-body { display: flex !important; }</style>
 <body>
 <article data-testid="tweet" id="slop-post">
-  <div data-testid="User-Name">GrowthBot @bot</div>
-  <div data-testid="tweetText">Let's delve into this game-changer! It's not just a tool, it's a paradigm shift — seamless, robust, and truly cutting-edge. 🚀 Key takeaways:
+  <div id="slop-body">
+    <div data-testid="User-Name">GrowthBot @bot</div>
+    <div data-testid="tweetText">Let's delve into this game-changer! It's not just a tool, it's a paradigm shift — seamless, robust, and truly cutting-edge. 🚀 Key takeaways:
 • Unpack value
 • Unlock synergy
 • Transform outcomes
 Let that sink in. What do you think?</div>
+  </div>
 </article>
 <article data-testid="tweet" id="human-post">
   <div data-testid="User-Name">Ada @ada</div>
@@ -134,11 +137,17 @@ def main():
         q_ph = sock_call(sock, "query", ".antislop-placeholder", "--attrs")
         q_human = sock_call(sock, "query", "#human-post", "--attrs")
         q_mark = sock_call(sock, "query", "#plugin-marker", "--attrs")
+        q_body = sock_call(sock, "query", "#slop-body", "--attrs")
 
         check(
             "1: Anti-Slop marks AI-slop post hidden",
             "antislop-hidden" in json.dumps(q_slop),
             q_slop,
+        )
+        check(
+            "1b: Anti-Slop force-hides post body child despite author !important CSS",
+            "display: none !important" in json.dumps(q_body) or "hidden" in json.dumps(q_body),
+            q_body,
         )
         check(
             "2: Anti-Slop inserts collapsed placeholder bar with Show button",
@@ -154,6 +163,15 @@ def main():
             "4: Custom user plugin from LITE_PLUGINS_DIR executed",
             "PLUGIN_ACTIVE" in json.dumps(q_mark),
             q_mark,
+        )
+        # Clicking Show restores the post body cleanly.
+        sock_call(sock, "click", "Show")
+        time.sleep(0.4)
+        q_restored = sock_call(sock, "query", "#slop-body", "--attrs")
+        check(
+            "5: Clicking Show restores hidden post body",
+            "display: none" not in json.dumps(q_restored) and "hidden=" not in json.dumps(q_restored),
+            q_restored,
         )
     finally:
         stop_unit()

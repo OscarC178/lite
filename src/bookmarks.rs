@@ -64,7 +64,7 @@ pub struct SplitPreset {
 #[derive(Clone, Debug)]
 struct SplitStore {
     default_pair: [String; 2],
-    custom: Vec<SplitPreset>,
+    presets: Vec<SplitPreset>,
     path: Option<PathBuf>,
 }
 
@@ -72,7 +72,7 @@ impl Default for SplitStore {
     fn default() -> Self {
         Self {
             default_pair: ["https://x.com".to_string(), "https://claude.ai".to_string()],
-            custom: Vec::new(),
+            presets: builtin_split_presets(),
             path: None,
         }
     }
@@ -85,21 +85,21 @@ fn builtin_split_presets() -> Vec<SplitPreset> {
             name: "X + Claude".into(),
             left: "https://x.com".into(),
             right: "https://claude.ai".into(),
-            builtin: true,
+            builtin: false,
         },
         SplitPreset {
             id: "github-claude".into(),
             name: "GitHub + Claude".into(),
             left: "https://github.com".into(),
             right: "https://claude.ai".into(),
-            builtin: true,
+            builtin: false,
         },
         SplitPreset {
             id: "hn-perplexity".into(),
             name: "HN + Perplexity".into(),
             left: "https://news.ycombinator.com".into(),
             right: "https://www.perplexity.ai".into(),
-            builtin: true,
+            builtin: false,
         },
     ]
 }
@@ -153,15 +153,13 @@ fn parse_split_json(val: &Value, store: &mut SplitStore) {
         }
         return;
     }
-    // New format: { "default": [...], "custom": [{ id, name, left, right }] }
     if let Some(a) = val.get("default").and_then(|x| x.as_array()) {
         if let (Some(l), Some(r)) = (a.first().and_then(|x| x.as_str()), a.get(1).and_then(|x| x.as_str())) {
             store.default_pair = [l.to_string(), r.to_string()];
         }
     }
-    if let Some(arr) = val.get("custom").and_then(|x| x.as_array()) {
-        store.custom = arr
-            .iter()
+    let parse_list = |arr: &[Value]| -> Vec<SplitPreset> {
+        arr.iter()
             .filter_map(|x| {
                 let left = x.get("left")?.as_str()?.trim().to_string();
                 let right = x.get("right")?.as_str()?.trim().to_string();
@@ -172,8 +170,23 @@ fn parse_split_json(val: &Value, store: &mut SplitStore) {
                 let name = x.get("name").and_then(|v| v.as_str()).map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).unwrap_or_else(|| id.clone());
                 Some(SplitPreset { id, name, left, right, builtin: false })
             })
-            .take(20)
-            .collect();
+            .take(30)
+            .collect()
+    };
+    // Current editable format: { "default": [...], "presets": [...] }
+    if let Some(arr) = val.get("presets").and_then(|x| x.as_array()) {
+        store.presets = parse_list(arr);
+        return;
+    }
+    // Migrate previous format: { "default": [...], "custom": [...] }
+    if let Some(arr) = val.get("custom").and_then(|x| x.as_array()) {
+        let mut merged = builtin_split_presets();
+        for p in parse_list(arr) {
+            if !merged.iter().any(|m| m.id == p.id) {
+                merged.push(p);
+            }
+        }
+        store.presets = merged;
     }
 }
 
@@ -184,14 +197,14 @@ fn valid_http_url(u: &str) -> bool {
 
 fn save_splits(store: &SplitStore) {
     let Some(path) = &store.path else { return };
-    let custom: Vec<Value> = store
-        .custom
+    let presets: Vec<Value> = store
+        .presets
         .iter()
         .map(|p| json!({ "id": p.id, "name": p.name, "left": p.left, "right": p.right }))
         .collect();
     let val = json!({
         "default": [store.default_pair[0], store.default_pair[1]],
-        "custom": custom,
+        "presets": presets,
     });
     if let Ok(text) = serde_json::to_string_pretty(&val) {
         let _ = crate::modes::write_private(path, &(text + "\n"));
@@ -283,18 +296,16 @@ pub fn set_split_preset(left: &str, right: &str) {
     });
 }
 
-/// All split presets: built-in recommended pairs first, then user-saved custom pairs.
+/// All saved split presets (starts with recommended pairs; all are editable and deletable).
 pub fn split_presets() -> Vec<SplitPreset> {
-    let mut out = builtin_split_presets();
-    SPLITS.with(|s| out.extend(s.borrow().custom.iter().cloned()));
-    out
+    SPLITS.with(|s| s.borrow().presets.clone())
 }
 
 pub fn find_split_preset(id: &str) -> Option<SplitPreset> {
     split_presets().into_iter().find(|p| p.id == id)
 }
 
-/// Save a new custom split preset (`http://` or `https://` URLs only, capped at 20).
+/// Save a new split preset (`http://` or `https://` URLs only, capped at 30).
 pub fn add_split_preset(name: &str, left: &str, right: &str) -> Option<SplitPreset> {
     let l = left.trim();
     let r = right.trim();
@@ -315,13 +326,12 @@ pub fn add_split_preset(name: &str, left: &str, right: &str) -> Option<SplitPres
     };
     SPLITS.with(|s| {
         let mut st = s.borrow_mut();
-        if st.custom.len() >= 20 {
+        if st.presets.len() >= 30 {
             return None;
         }
-        let builtins = builtin_split_presets();
         let mut id = base_slug.clone();
         let mut n = 2usize;
-        while builtins.iter().any(|p| p.id == id) || st.custom.iter().any(|p| p.id == id) {
+        while st.presets.iter().any(|p| p.id == id) {
             id = format!("{base_slug}-{n}");
             n += 1;
         }
@@ -332,24 +342,50 @@ pub fn add_split_preset(name: &str, left: &str, right: &str) -> Option<SplitPres
             right: r.to_string(),
             builtin: false,
         };
-        st.custom.push(preset.clone());
+        st.presets.push(preset.clone());
         save_splits(&st);
         Some(preset)
     })
 }
 
-/// Remove a custom split preset by id. Built-in presets are never removed.
+/// Rename any split preset by id.
+pub fn rename_split_preset(id: &str, name: &str) -> bool {
+    let clean: String = name.trim().chars().take(40).collect();
+    if clean.is_empty() {
+        return false;
+    }
+    SPLITS.with(|s| {
+        let mut st = s.borrow_mut();
+        if let Some(p) = st.presets.iter_mut().find(|p| p.id == id) {
+            p.name = clean;
+            save_splits(&st);
+            return true;
+        }
+        false
+    })
+}
+
+/// Remove any split preset by id (including starter presets).
 pub fn remove_split_preset(id: &str) -> bool {
     SPLITS.with(|s| {
         let mut st = s.borrow_mut();
-        let before = st.custom.len();
-        st.custom.retain(|p| p.id != id);
-        let removed = st.custom.len() != before;
+        let before = st.presets.len();
+        st.presets.retain(|p| p.id != id);
+        let removed = st.presets.len() != before;
         if removed {
             save_splits(&st);
         }
         removed
     })
+}
+
+/// Restore the 3 recommended starter split presets.
+pub fn reset_split_presets() {
+    SPLITS.with(|s| {
+        let mut st = s.borrow_mut();
+        st.presets = builtin_split_presets();
+        save_splits(&st);
+    });
 }
 
 #[cfg(test)]
@@ -408,10 +444,29 @@ mod tests {
         assert!(find_split_preset("docs-ai").is_some());
         assert!(find_split_preset("docs-ai-2").is_some());
 
-        // Built-in cannot be removed; custom can.
-        assert!(!remove_split_preset("x-claude"));
+        // Starter preset can be renamed and deleted, and persists.
+        assert!(rename_split_preset("x-claude", "Social + AI"));
+        assert_eq!(find_split_preset("x-claude").unwrap().name, "Social + AI");
+        assert!(!rename_split_preset("x-claude", "   "));
         assert!(remove_split_preset("docs-ai"));
+        assert!(remove_split_preset("x-claude"));
+        init(Some(&dir));
         assert!(find_split_preset("docs-ai").is_none());
+        assert!(find_split_preset("x-claude").is_none());
+
+        // Reset restores the 3 recommended splits.
+        reset_split_presets();
+        assert_eq!(split_presets().len(), 3);
+        assert!(find_split_preset("x-claude").is_some());
+
+        // Previous { default, custom } format migrates cleanly.
+        std::fs::write(
+            dir.join("split.json"),
+            r#"{"default":["https://x.com","https://claude.ai"],"custom":[{"id":"migrated","name":"Migrated","left":"https://docs.rs","right":"https://claude.ai"}]}"#,
+        ).unwrap();
+        init(Some(&dir));
+        assert!(find_split_preset("migrated").is_some());
+        assert!(find_split_preset("x-claude").is_some());
 
         let _ = std::fs::remove_dir_all(&dir);
     }

@@ -139,17 +139,22 @@ def main():
             len(home_html),
         )
 
-        # Test custom split preset creation & deletion via the REAL Home page form -> lite-action://.
+        # Test custom split preset creation, rename & deletion via the REAL Home page UI -> lite-action://.
         r_add = sock_call(sock, "click", "+ Add split")
-        sock_call(sock, "snapshot")
         time.sleep(0.3)
-        sock_call(sock, "fill", "12", "Docs AI")
-        sock_call(sock, "fill", "13", "docs.rs")
-        sock_call(sock, "fill", "14", "claude.ai")
-        sock_call(sock, "click", "Save")
-        time.sleep(1.0)
+        name_ref = left_ref = right_ref = None
+        for entry in (r_add.get("new") or []):
+            if 'Name (e.g.' in entry: name_ref = entry.split('[')[1].split(']')[0]
+            elif 'Left URL' in entry: left_ref = entry.split('[')[1].split(']')[0]
+            elif 'Right URL' in entry: right_ref = entry.split('[')[1].split(']')[0]
+        if name_ref and left_ref and right_ref:
+            sock_call(sock, "fill", name_ref, "Docs AI")
+            sock_call(sock, "fill", left_ref, "docs.rs")
+            sock_call(sock, "fill", right_ref, "claude.ai")
+            sock_call(sock, "click", "Save")
+            time.sleep(1.0)
         splits_after = sock_call(sock, "ui-splits")
-        custom_ids = [p["id"] for p in splits_after.get("presets", []) if not p.get("builtin")]
+        custom_ids = [p["id"] for p in splits_after.get("presets", [])]
         check(
             "4: Custom split preset added via real Home form (lite-action://split-add)",
             "docs-ai" in custom_ids,
@@ -158,18 +163,53 @@ def main():
         split_disk = json.load(open(os.path.join(prof, "split.json"))) if os.path.exists(os.path.join(prof, "split.json")) else {}
         check(
             "4b: Custom split preset persisted to split.json",
-            any(p.get("id") == "docs-ai" for p in split_disk.get("custom", [])),
+            any(p.get("id") == "docs-ai" for p in split_disk.get("presets", [])),
             split_disk,
         )
 
-        sock_call(sock, "snapshot")
-        sock_call(sock, "click", "×")
-        time.sleep(0.8)
+        # Rename starter split preset "X + Claude" via real inline rename button (✎).
+        snap0 = sock_call(sock, "snapshot")
+        ren_btn_ref = None
+        for line in (snap0.get("snap") or "").splitlines():
+            if 'button "✎"' in line:
+                ren_btn_ref = line.split('[')[1].split(']')[0]
+                break
+        if ren_btn_ref:
+            r_ren = sock_call(sock, "click", ren_btn_ref)
+            time.sleep(0.3)
+            inp_ref = save_ref = None
+            for line in (r_ren.get("new") or []):
+                if 'textbox' in line:
+                    inp_ref = line.split('[')[1].split(']')[0]
+                elif 'button "Save"' in line:
+                    save_ref = line.split('[')[1].split(']')[0]
+            if inp_ref and save_ref:
+                sock_call(sock, "fill", inp_ref, "Social + AI")
+                sock_call(sock, "click", save_ref)
+                time.sleep(0.8)
+        splits_ren = sock_call(sock, "ui-splits")
+        x_entry = next((p for p in splits_ren.get("presets", []) if p["id"] == "x-claude"), None)
+        check(
+            "5: Starter split preset renamed via real Home inline input",
+            x_entry is not None and x_entry["name"] == "Social + AI",
+            (ren_btn_ref, splits_ren),
+        )
+
+        # Delete starter preset "Social + AI" (x-claude) via real Home × button and verify persistence.
+        snap1 = sock_call(sock, "snapshot")
+        del_btn_ref = None
+        for line in (snap1.get("snap") or "").splitlines():
+            if 'button "×"' in line:
+                del_btn_ref = line.split('[')[1].split(']')[0]
+                break
+        if del_btn_ref:
+            sock_call(sock, "click", del_btn_ref)
+            time.sleep(0.8)
         splits_del = sock_call(sock, "ui-splits")
         check(
-            "5: Custom split preset removed via real Home delete button",
-            all(p["id"] != "docs-ai" for p in splits_del.get("presets", [])),
-            splits_del,
+            "5b: Starter split preset deleted via real Home × button",
+            all(p["id"] != "x-claude" for p in splits_del.get("presets", [])),
+            (del_btn_ref, splits_del),
         )
 
         # Test Ctrl+K Command Palette (#27).

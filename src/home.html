@@ -198,23 +198,38 @@ html, body {
 }
 .split-card:hover { border-color: var(--accent); transform: translateY(-1px); }
 .split-card:active { transform: scale(0.985); }
-.split-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-right: 18px; }
+.split-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-right: 46px; }
 .split-name { font-size: 0.9rem; font-weight: 620; color: var(--ink); }
-.split-badge {
-  font-family: var(--mono); font-size: 0.66rem; color: var(--accent);
-  background: var(--accent-soft); border-radius: 999px; padding: 1px 7px;
-}
 .split-pair {
   font-family: var(--mono); font-size: 0.74rem; color: var(--muted);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
-.split-del {
-  position: absolute; top: 8px; right: 8px;
+.split-actions {
+  position: absolute; top: 7px; right: 7px;
+  display: inline-flex; align-items: center; gap: 2px;
+}
+.split-act-btn {
   width: 22px; height: 22px; border: 0; border-radius: 999px;
   background: transparent; color: var(--muted); cursor: pointer;
-  font-size: 0.95rem; line-height: 1; display: inline-flex; align-items: center; justify-content: center;
+  font-size: 0.85rem; line-height: 1; display: inline-flex; align-items: center; justify-content: center;
 }
-.split-del:hover { background: var(--surface-2); color: var(--ink); }
+.split-act-btn:hover { background: var(--surface-2); color: var(--ink); }
+.split-rename-row {
+  display: flex; gap: 6px; margin-top: 4px;
+}
+.split-rename-row input {
+  flex: 1; min-width: 0; background: var(--surface-2); border: 1px solid var(--accent);
+  border-radius: 6px; padding: 3px 7px; color: var(--ink); font: inherit; font-size: 0.82rem; outline: none;
+}
+.split-rename-row button {
+  border: 0; border-radius: 6px; padding: 3px 8px; background: var(--accent); color: #071014;
+  font: inherit; font-size: 0.75rem; font-weight: 700; cursor: pointer;
+}
+.split-empty {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius);
+  padding: 12px 14px; font-size: 0.86rem; color: var(--muted);
+}
 .add-split-btn {
   border: 1px solid var(--line); background: var(--surface); color: var(--ink);
   border-radius: 999px; padding: 3px 10px; font: inherit; font-size: 0.72rem;
@@ -453,6 +468,20 @@ function renderActions() {
 function renderSplits() {
   const presets = data.splitPresets || [];
   splitGrid.innerHTML = '';
+  if (!presets.length) {
+    const empty = document.createElement('div');
+    empty.className = 'split-empty';
+    const msg = document.createElement('span');
+    msg.textContent = 'No saved splits yet.';
+    const rst = document.createElement('button');
+    rst.type = 'button';
+    rst.className = 'add-split-btn';
+    rst.textContent = 'Restore recommended splits';
+    rst.onclick = () => go('lite-action://split-reset');
+    empty.append(msg, rst);
+    splitGrid.appendChild(empty);
+    return;
+  }
   presets.forEach(p => {
     const card = document.createElement('a');
     card.className = 'split-card';
@@ -463,29 +492,61 @@ function renderSplits() {
     name.className = 'split-name';
     name.textContent = p.name;
     top.appendChild(name);
-    if (p.builtin) {
-      const badge = document.createElement('span');
-      badge.className = 'split-badge';
-      badge.textContent = 'Preset';
-      top.appendChild(badge);
-    }
     const pair = document.createElement('div');
     pair.className = 'split-pair';
     pair.textContent = hostOf(p.left) + '  |  ' + hostOf(p.right);
     card.append(top, pair);
-    if (!p.builtin) {
-      const del = document.createElement('button');
-      del.type = 'button';
-      del.className = 'split-del';
-      del.title = 'Delete custom split';
-      del.textContent = '×';
-      del.onclick = e => {
-        e.preventDefault();
-        e.stopPropagation();
-        go('lite-action://split-delete/' + encodeURIComponent(p.id));
+
+    const actions = document.createElement('div');
+    actions.className = 'split-actions';
+
+    const ren = document.createElement('button');
+    ren.type = 'button';
+    ren.className = 'split-act-btn split-ren';
+    ren.title = 'Rename split';
+    ren.textContent = '✎';
+    ren.onclick = e => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (card.querySelector('.split-rename-row')) return;
+      const row = document.createElement('div');
+      row.className = 'split-rename-row';
+      const inp = document.createElement('input');
+      inp.type = 'text';
+      inp.maxLength = 40;
+      inp.value = p.name;
+      const ok = document.createElement('button');
+      ok.type = 'button';
+      ok.textContent = 'Save';
+      const submitRename = () => {
+        const next = inp.value.trim();
+        if (next) go('lite-action://split-rename/' + encodeURIComponent(p.id) + '?name=' + encodeURIComponent(next));
       };
-      card.appendChild(del);
-    }
+      ok.onclick = ev => { ev.preventDefault(); ev.stopPropagation(); submitRename(); };
+      inp.onclick = ev => { ev.preventDefault(); ev.stopPropagation(); };
+      inp.onkeydown = ev => {
+        if (ev.key === 'Enter') { ev.preventDefault(); ev.stopPropagation(); submitRename(); }
+        else if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); row.remove(); }
+      };
+      row.append(inp, ok);
+      card.appendChild(row);
+      inp.focus();
+      inp.select();
+    };
+
+    const del = document.createElement('button');
+    del.type = 'button';
+    del.className = 'split-act-btn split-del';
+    del.title = 'Delete split';
+    del.textContent = '×';
+    del.onclick = e => {
+      e.preventDefault();
+      e.stopPropagation();
+      go('lite-action://split-delete/' + encodeURIComponent(p.id));
+    };
+
+    actions.append(ren, del);
+    card.appendChild(actions);
     splitGrid.appendChild(card);
   });
 }

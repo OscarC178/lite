@@ -1600,11 +1600,36 @@ fn menu_button(app: &Rc<App>) {
         col.append(&split_hdr);
         for p in crate::bookmarks::split_presets() {
             let pid = p.id.clone();
-            let tag = if p.builtin { "" } else { " (custom)" };
+            let pid_del = p.id.clone();
+            let row = gtk4::Box::new(gtk4::Orientation::Horizontal, 2);
+            let open_btn = gtk4::Button::with_label(&format!("  {}  — {} + {}", p.name, short_host(&p.left), short_host(&p.right)));
+            open_btn.add_css_class("flat");
+            open_btn.add_css_class("menu-item");
+            open_btn.set_hexpand(true);
+            if let Some(l) = open_btn.child().and_then(|c| c.downcast::<gtk4::Label>().ok()) {
+                l.set_xalign(0.0);
+                l.set_ellipsize(gtk4::pango::EllipsizeMode::End);
+            }
+            let pw_o = pop.downgrade();
             let m = a.me.clone();
-            add_btn(&col, &format!("  {}  — {} + {}{tag}", p.name, short_host(&p.left), short_host(&p.right)), Box::new(move || {
+            open_btn.connect_clicked(move |_| {
+                if let Some(p) = pw_o.upgrade() { p.popdown(); }
                 if let Some(a) = m.upgrade() { open_split_by_id(&a, &pid); }
-            }));
+            });
+            let del_btn = gtk4::Button::with_label("×");
+            del_btn.add_css_class("flat");
+            del_btn.add_css_class("bmchip");
+            del_btn.set_tooltip_text(Some("Delete split preset"));
+            let pw_d = pop.downgrade();
+            let m_d = a.me.clone();
+            del_btn.connect_clicked(move |_| {
+                crate::bookmarks::remove_split_preset(&pid_del);
+                if let Some(p) = pw_d.upgrade() { p.popdown(); }
+                if let Some(a) = m_d.upgrade() { push_home_update(&a); }
+            });
+            row.append(&open_btn);
+            row.append(&del_btn);
+            col.append(&row);
         }
 
         if !is_incognito() {
@@ -1717,6 +1742,22 @@ fn menu_button(app: &Rc<App>) {
                 sens_row.append(&b);
             }
             col.append(&sens_row);
+
+            let as_rm = gtk4::CheckButton::with_label("Hide slop completely (no placeholder bar)");
+            as_rm.set_active(pcfg.antislop.remove);
+            let m_rm = a.me.clone();
+            as_rm.connect_toggled(move |cb| {
+                crate::plugins::set_antislop_remove(cb.is_active());
+                if let Some(a) = m_rm.upgrade() {
+                    if let (Some(id), Some(v)) = (a.current.get(), a.current_view()) {
+                        let u = v.uri().map(|s| s.to_string()).unwrap_or_default();
+                        if crate::plugins::is_antislop_url(&u) {
+                            a.reload(id);
+                        }
+                    }
+                }
+            });
+            col.append(&as_rm);
 
             let user_plugins = crate::plugins::list_user_plugins();
             for plugin in user_plugins {
@@ -1945,10 +1986,30 @@ pub fn toggle_split(a: &App, url: Option<&str>) {
     let swap_btn = gtk4::Button::from_icon_name("object-flip-horizontal-symbolic");
     swap_btn.add_css_class("flat");
     swap_btn.set_tooltip_text(Some("Swap left and right panes"));
-    let save_btn = gtk4::Button::with_label("Save split");
+    let save_pop = gtk4::Popover::new();
+    let save_col = gtk4::Box::new(gtk4::Orientation::Vertical, 6);
+    save_col.set_width_request(250);
+    for set in [gtk4::Widget::set_margin_top, gtk4::Widget::set_margin_bottom, gtk4::Widget::set_margin_start, gtk4::Widget::set_margin_end] {
+        set(save_col.upcast_ref(), 8);
+    }
+    let save_lbl = gtk4::Label::new(Some("Name this split"));
+    save_lbl.set_xalign(0.0);
+    save_lbl.add_css_class("menu-section");
+    let save_name = gtk4::Entry::builder().placeholder_text("e.g. Docs + Claude").build();
+    save_name.add_css_class("addr");
+    let save_go = gtk4::Button::with_label("Save");
+    save_col.append(&save_lbl);
+    save_col.append(&save_name);
+    save_col.append(&save_go);
+    save_pop.set_child(Some(&save_col));
+
+    let save_btn = gtk4::MenuButton::builder()
+        .label("Save split")
+        .popover(&save_pop)
+        .tooltip_text("Name and save current left and right URLs as a split preset")
+        .build();
     save_btn.add_css_class("flat");
     save_btn.add_css_class("bmchip");
-    save_btn.set_tooltip_text(Some("Save current left and right URLs as a custom split preset"));
     let close = gtk4::Button::from_icon_name("window-close-symbolic");
     close.add_css_class("flat");
     close.set_tooltip_text(Some("Close split view (Ctrl+Shift+S)"));
@@ -1970,7 +2031,8 @@ pub fn toggle_split(a: &App, url: Option<&str>) {
     wv.set_can_focus(true);
     wheel_setup(&wv);
     // Allow OAuth popups (e.g. "Continue with Google" on claude.ai or x.com) to open
-    // a real related popup tab so window.opener and postMessage work cleanly.
+    // a real related popup tab so window.opener, postMessage, and window.close() work.
+    // Do NOT intercept NewWindowAction here — let WebKit invoke connect_create directly.
     #[cfg(target_os = "linux")]
     {
         let me = a.me.clone();
@@ -1979,24 +2041,6 @@ pub fn toggle_split(a: &App, url: Option<&str>) {
             let n = nav.clone();
             let u = n.request().and_then(|r| r.uri()).map(|s| s.to_string()).unwrap_or_default();
             a.popup_from_view(opener_wv, &u)
-        });
-    }
-    {
-        let me = a.me.clone();
-        wv.connect_decide_policy(move |_, d, t| {
-            if t == webkit6::PolicyDecisionType::NewWindowAction {
-                if let Some(nd) = d.downcast_ref::<webkit6::NavigationPolicyDecision>() {
-                    if let (Some(a), Some(u)) = (
-                        me.upgrade(),
-                        nd.navigation_action().and_then(|n| n.request()).and_then(|r| r.uri()).map(|s| s.to_string()),
-                    ) {
-                        d.ignore();
-                        a.open(&u);
-                        return true;
-                    }
-                }
-            }
-            false
         });
     }
     let e2 = entry.downgrade();
@@ -2027,24 +2071,53 @@ pub fn toggle_split(a: &App, url: Option<&str>) {
             toggle_split(&a, Some(&left_url));
         }
     });
-    let me = a.me.clone();
-    let e_save = entry.downgrade();
-    save_btn.connect_clicked(move |btn| {
-        let (Some(a), Some(e)) = (me.upgrade(), e_save.upgrade()) else { return };
+    let me_pop = a.me.clone();
+    let e_pop = entry.downgrade();
+    let n_pop = save_name.downgrade();
+    save_pop.connect_show(move |_| {
+        let (Some(a), Some(e), Some(n)) = (me_pop.upgrade(), e_pop.upgrade(), n_pop.upgrade()) else { return };
         let (left_raw, _) = current_url_title(&a);
         let right_raw = e.text().to_string();
-        let left = to_url(&left_raw);
-        let right = to_url(&right_raw);
-        let name = format!("{} + {}", short_host(&left), short_host(&right));
-        if crate::bookmarks::add_split_preset(&name, &left, &right).is_some() {
-            btn.set_label("Saved!");
-            push_home_update(&a);
-            let bw = btn.downgrade();
-            glib::timeout_add_local_once(std::time::Duration::from_secs(2), crate::control::g0("ui.rs save_split", move || {
-                if let Some(b) = bw.upgrade() { b.set_label("Save split"); }
-            }));
-        }
+        let default_name = format!("{} + {}", short_host(&to_url(&left_raw)), short_host(&to_url(&right_raw)));
+        n.set_text(&default_name);
+        n.grab_focus();
+        n.select_region(0, -1);
     });
+    let do_save = {
+        let me = a.me.clone();
+        let e_save = entry.downgrade();
+        let n_save = save_name.downgrade();
+        let p_save = save_pop.downgrade();
+        let b_save = save_btn.downgrade();
+        Rc::new(move || {
+            let (Some(a), Some(e), Some(n)) = (me.upgrade(), e_save.upgrade(), n_save.upgrade()) else { return };
+            let (left_raw, _) = current_url_title(&a);
+            let right_raw = e.text().to_string();
+            let left = to_url(&left_raw);
+            let right = to_url(&right_raw);
+            let typed = n.text().to_string();
+            let name = if typed.trim().is_empty() {
+                format!("{} + {}", short_host(&left), short_host(&right))
+            } else {
+                typed
+            };
+            if crate::bookmarks::add_split_preset(&name, &left, &right).is_some() {
+                if let Some(p) = p_save.upgrade() { p.popdown(); }
+                if let Some(b) = b_save.upgrade() {
+                    b.set_label("Saved!");
+                    let bw = b.downgrade();
+                    glib::timeout_add_local_once(std::time::Duration::from_secs(2), crate::control::g0("ui.rs save_split", move || {
+                        if let Some(b) = bw.upgrade() { b.set_label("Save split"); }
+                    }));
+                }
+                push_home_update(&a);
+            }
+        })
+    };
+    let ds1 = do_save.clone();
+    save_go.connect_clicked(move |_| ds1());
+    let ds2 = do_save.clone();
+    save_name.connect_activate(move |_| ds2());
     let me = a.me.clone();
     close.connect_clicked(move |_| {
         if let Some(a) = me.upgrade() {

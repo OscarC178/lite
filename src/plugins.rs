@@ -64,7 +64,7 @@ const COOKIE_KILLER_JS: &str = r#"(function(){
     '#cookie-banner',
     '.cookie-consent-banner',
   ];
-  const REJECT_RE = /^\s*(reject all|reject|decline all|decline|deny all|deny|only necessary|necessary only|refuse all|refuse|continue without accepting|no thanks,? reject)\s*$/i;
+  const REJECT_RE = /^\s*(reject all cookies|decline all cookies|reject all|reject|decline all|decline|deny all|deny|only necessary|necessary only|only essential cookies|reject non-essential|refuse all|refuse|continue without accepting|no thanks,? reject)\s*$/i;
 
   const seen = new WeakSet();
   let counted = 0;
@@ -127,6 +127,36 @@ const COOKIE_KILLER_JS: &str = r#"(function(){
           }, 250);
         }
         reportCookie();
+      }
+    }
+    // 3. Explicit cookie-reject buttons anywhere on the page (e.g. Claude.ai uses no role="dialog").
+    const EXACT_COOKIE_RE = /^\s*(reject all cookies|decline all cookies|only essential cookies|reject non-essential cookies?)\s*$/i;
+    for (const b of document.querySelectorAll('button, a[role="button"], input[type="button"]')) {
+      if (seen.has(b) || !isVisible(b)) continue;
+      const txt = (b.innerText || b.textContent || b.value || '').trim();
+      if (EXACT_COOKIE_RE.test(txt)) {
+        seen.add(b);
+        try { b.click(); } catch (_) {}
+        reportCookie();
+        return;
+      }
+    }
+    // 4. Generic cookie dialogs: click ONLY an explicit reject button.
+    const dialogs = document.querySelectorAll('[role="dialog"], [aria-modal="true"]');
+    for (const dlg of dialogs) {
+      if (seen.has(dlg) || !isVisible(dlg)) continue;
+      const dtxt = (dlg.innerText || dlg.textContent || '').slice(0, 600).toLowerCase();
+      if (!dtxt.includes('cookie')) continue;
+      const buttons = dlg.querySelectorAll('button, a[role="button"], input[type="button"]');
+      for (const b of buttons) {
+        const txt = (b.innerText || b.textContent || b.value || '').trim();
+        if (REJECT_RE.test(txt) && isVisible(b)) {
+          seen.add(dlg);
+          seen.add(b);
+          try { b.click(); } catch (_) {}
+          reportCookie();
+          break;
+        }
       }
     }
   }
@@ -278,6 +308,14 @@ pub fn set_antislop_threshold(threshold: u8) {
     CONFIG.with(|c| {
         let mut cfg = c.borrow_mut();
         cfg.antislop.threshold = threshold.clamp(1, 10);
+        save_config(&cfg);
+    });
+}
+
+pub fn set_antislop_remove(remove: bool) {
+    CONFIG.with(|c| {
+        let mut cfg = c.borrow_mut();
+        cfg.antislop.remove = remove;
         save_config(&cfg);
     });
 }
@@ -434,12 +472,22 @@ pub fn antislop_bundle(cfg: &AntiSlopConfig) -> String {
     } else {
         ""
     };
+    let css_json = serde_json::to_string(ANTISLOP_CSS).unwrap_or_else(|_| "\"\"".to_string());
     format!(
         r#"(function(){{
   'use strict';
   if (window.__liteAntiSlopLoaded) return;
   window.__liteAntiSlopLoaded = true;
   const _cfg = {settings};
+  const _css = {css_json};
+  function _injectStyle() {{
+    if (document.getElementById('lite-antislop-style')) return;
+    const st = document.createElement('style');
+    st.id = 'lite-antislop-style';
+    st.textContent = _css;
+    (document.head || document.documentElement).appendChild(st);
+  }}
+  _injectStyle();
   if (!window.chrome) window.chrome = {{}};
   window.chrome.runtime = window.chrome.runtime || {{
     sendMessage: function(msg) {{
@@ -503,7 +551,7 @@ pub fn apply_to_ucm(ucm: &UserContentManager, is_human: bool) {
         ucm.add_style_sheet(&UserStyleSheet::new(
             ANTISLOP_CSS,
             UserContentInjectedFrames::TopFrame,
-            UserStyleLevel::User,
+            UserStyleLevel::Author,
             &allow,
             &[],
         ));

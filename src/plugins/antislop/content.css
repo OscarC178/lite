@@ -3,6 +3,10 @@
 /* Collapse mode: hide every child of the target except our placeholder. */
 .antislop-hidden > :not(.antislop-placeholder) {
   display: none !important;
+  visibility: hidden !important;
+  height: 0 !important;
+  max-height: 0 !important;
+  overflow: hidden !important;
 }
 
 /* Remove mode: no placeholder, nothing left behind. */
