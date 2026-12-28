@@ -1,25 +1,29 @@
 //! 1Password CLI (`op`) integration for Lite (issue #23).
 //!
-//! Two safe workflows:
-//! 1. **Human autofill (`Ctrl+Shift+P` / toolbar key button):** Lists matching logins from
-//!    the user's 1Password app via `op` CLI (desktop biometric/polkit unlock), fetches the
-//!    chosen login on a background thread, and fills the page directly in WebKit's isolated
-//!    script world. Nothing is cached or written to disk.
-//! 2. **Zero-exposure agent vault autofill (`litectl autofill`):** Disabled by default.
-//!    A person chooses ONE dedicated 1Password vault in the 1Password menu (or via
-//!    `litectl op --agent-vault NAME`). Agents can request autofill ONLY from that vault,
-//!    ONLY on the active tab's exact matching domain, and NEVER on block-listed sites.
-//!    Passwords are injected inside WebKit's isolated world and NEVER cross the socket,
-//!    stdout, stderr, or logs.
+//! Streamlined, zero-local-secrets design:
+//! 1. **Persistent PTY session (`OpPtySession`, Linux):** Spawns one long-lived `/bin/sh`
+//!    session leader attached to a real controlling PTY (`/dev/pts/N`) so 1Password
+//!    Desktop's CLI App Integration recognises every `op` call as the same authorized
+//!    terminal session instead of prompting on every single click.
+//! 2. **Single-call metadata cache (15 min TTL, zero passwords):** Derives vaults from
+//!    `op item list --categories Login` instead of firing two parallel `op` calls.
+//! 3. **Chromium-like inline dropdown (`src/onepass_inline.js`):** Runs strictly inside
+//!    WebKit's isolated script world (`WORLD`) on human tabs only, never agent sessions.
+//! 4. **Zero-exposure agent vault autofill (`litectl autofill`):** Disabled by default.
+//!    A person picks ONE dedicated vault; agents can autofill matching domains only,
+//!    never see passwords, and never access block-listed sites.
 
 use serde_json::{json, Value};
 use std::io::Read;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-const META_CACHE_TTL: Duration = Duration::from_secs(300);
+/// Inline Chromium-like autofill UI injected into WebKit's isolated world on human tabs.
+pub const INLINE_JS: &str = include_str!("onepass_inline.js");
+
+const META_CACHE_TTL: Duration = Duration::from_secs(900);
 
 struct MetaCache {
     fetched_at: Instant,
@@ -44,7 +48,7 @@ pub fn cached_meta() -> Option<(Vec<LoginItem>, Vec<Vault>)> {
     }
 }
 
-/// Clear the metadata cache so the next popover open re-queries `op`.
+/// Clear the metadata cache so the next open re-queries `op`.
 pub fn invalidate_meta_cache() {
     if let Ok(mut guard) = meta_slot().lock() {
         *guard = None;
@@ -60,22 +64,41 @@ pub fn filter_logins_for_host(items: &[LoginItem], host: &str) -> Vec<LoginItem>
         .collect()
 }
 
-/// Fetch all login metadata and vault list in parallel (or return the warm 5-minute cache).
-/// Zero passwords or secrets are ever fetched or cached here.
-pub fn fetch_meta_parallel(force: bool) -> (Result<Vec<LoginItem>, String>, Result<Vec<Vault>, String>) {
-    if !force {
+/// Derive a sorted unique vault list from already-fetched login items (zero extra `op` calls).
+fn vaults_from_logins(items: &[LoginItem]) -> Vec<Vault> {
+    let mut seen = std::collections::BTreeSet::<String>::new();
+    let mut out = Vec::new();
+    for it in items {
+        let name = it.vault.trim();
+        if !name.is_empty() && seen.insert(name.to_string()) {
+            out.push(Vault {
+                id: name.to_string(),
+                name: name.to_string(),
+            });
+        }
+    }
+    out.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    out
+}
+
+/// Fetch login metadata in ONE `op item list` call (or return the warm 15-minute cache).
+/// Only runs `op vault list` when `include_all_vaults` is explicitly requested (e.g. to
+/// show an empty vault with zero logins). Zero passwords are ever fetched or cached here.
+pub fn fetch_meta(force: bool, include_all_vaults: bool) -> (Result<Vec<LoginItem>, String>, Result<Vec<Vault>, String>) {
+    if !force && !include_all_vaults {
         if let Some((logins, vaults)) = cached_meta() {
             return (Ok(logins), Ok(vaults));
         }
     }
-    let h_logins = std::thread::spawn(|| list_logins(None, None));
-    let h_vaults = std::thread::spawn(list_vaults);
-    let logins = h_logins
-        .join()
-        .unwrap_or_else(|_| Err("1Password login fetch thread panicked".into()));
-    let vaults = h_vaults
-        .join()
-        .unwrap_or_else(|_| Err("1Password vault fetch thread panicked".into()));
+    let logins = list_logins(None, None);
+    let vaults = if include_all_vaults {
+        list_vaults()
+    } else {
+        match &logins {
+            Ok(ls) => Ok(vaults_from_logins(ls)),
+            Err(e) => Err(e.clone()),
+        }
+    };
     if let (Ok(ref ls), Ok(ref vs)) = (&logins, &vaults) {
         if let Ok(mut guard) = meta_slot().lock() {
             *guard = Some(MetaCache {
@@ -88,6 +111,12 @@ pub fn fetch_meta_parallel(force: bool) -> (Result<Vec<LoginItem>, String>, Resu
     (logins, vaults)
 }
 
+/// Backward-compatible wrapper calling single-call `fetch_meta`.
+#[allow(dead_code)]
+pub fn fetch_meta_parallel(force: bool) -> (Result<Vec<LoginItem>, String>, Result<Vec<Vault>, String>) {
+    fetch_meta(force, false)
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Vault {
     pub id: String,
@@ -98,6 +127,7 @@ pub struct Vault {
 pub struct LoginItem {
     pub id: String,
     pub title: String,
+    pub subtitle: String,
     pub vault: String,
     pub urls: Vec<String>,
 }
@@ -154,21 +184,292 @@ pub fn save_agent_vault(vault: Option<&str>) -> std::io::Result<()> {
 fn op_bin() -> String {
     if let Ok(p) = std::env::var("LITE_OP_BIN") {
         let t = p.trim();
-        if !t.is_empty() && (!crate::signed::agent_only() || Path::new(t).is_file()) {
-            // Only allow overriding `op` outside agent-only mode.
-            if !crate::signed::agent_only() {
-                return t.to_string();
-            }
+        if !t.is_empty() && !crate::signed::agent_only() {
+            return t.to_string();
         }
     }
     "op".into()
 }
 
-/// Run `op` with concurrent stdout/stderr draining (prevents pipe-buffer deadlock
-/// on large vaults) and a hard 25 s timeout so a locked prompt can never hang forever.
-fn run_op(args: &[&str]) -> Result<String, String> {
-    let bin = op_bin();
-    let mut child = Command::new(&bin)
+// ------------------------------------------------ persistent PTY session (Linux)
+
+#[cfg(target_os = "linux")]
+mod pty {
+    use std::ffi::{CStr, CString};
+    use std::fs::File;
+    use std::io::{Read, Write};
+    use std::os::unix::io::{FromRawFd, RawFd};
+    use std::os::unix::process::CommandExt;
+    use std::path::{Path, PathBuf};
+    use std::process::{Child, Command, Stdio};
+    use std::sync::{mpsc, Mutex, OnceLock};
+    use std::time::Duration;
+
+    struct OpPtySession {
+        child: Child,
+        cmd_w: File,
+        _master: File,
+        fifo_dir: PathBuf,
+        out_fifo: PathBuf,
+        err_fifo: PathBuf,
+        rc_fifo: PathBuf,
+    }
+
+    impl Drop for OpPtySession {
+        fn drop(&mut self) {
+            // Closing cmd_w ends the shell loop cleanly; fall back to killing its group.
+            let _ = unsafe { libc::kill(-(self.child.id() as i32), libc::SIGTERM) };
+            let _ = self.child.try_wait();
+            let _ = std::fs::remove_dir_all(&self.fifo_dir);
+        }
+    }
+
+    fn shell_quote(s: &str) -> Result<String, String> {
+        if s.contains('\0') || s.contains('\n') || s.contains('\r') {
+            return Err("refused invalid control character in 1Password command".into());
+        }
+        Ok(format!("'{}'", s.replace('\'', "'\\''")))
+    }
+
+    fn mkfifo_private(path: &Path) -> Result<(), String> {
+        let c = CString::new(path.to_string_lossy().as_bytes())
+            .map_err(|e| format!("bad fifo path: {e}"))?;
+        let rc = unsafe { libc::mkfifo(c.as_ptr(), 0o600) };
+        if rc != 0 {
+            return Err(format!("mkfifo failed: {}", std::io::Error::last_os_error()));
+        }
+        Ok(())
+    }
+
+    fn set_non_echo(fd: RawFd) {
+        unsafe {
+            let mut tio: libc::termios = std::mem::zeroed();
+            if libc::tcgetattr(fd, &mut tio) == 0 {
+                tio.c_lflag &= !(libc::ECHO | libc::ICANON);
+                let _ = libc::tcsetattr(fd, libc::TCSANOW, &tio);
+            }
+        }
+    }
+
+    impl OpPtySession {
+        fn spawn() -> Result<Self, String> {
+            let master_fd = unsafe { libc::posix_openpt(libc::O_RDWR | libc::O_NOCTTY | libc::O_CLOEXEC) };
+            if master_fd < 0 {
+                return Err(format!("posix_openpt failed: {}", std::io::Error::last_os_error()));
+            }
+            let master = unsafe { File::from_raw_fd(master_fd) };
+            unsafe {
+                if libc::grantpt(master_fd) != 0 || libc::unlockpt(master_fd) != 0 {
+                    return Err("grantpt/unlockpt failed".into());
+                }
+            }
+            let name_ptr = unsafe { libc::ptsname(master_fd) };
+            if name_ptr.is_null() {
+                return Err("ptsname failed".into());
+            }
+            let slave_path = unsafe { CStr::from_ptr(name_ptr) }.to_owned();
+            let slave_fd = unsafe { libc::open(slave_path.as_ptr(), libc::O_RDWR | libc::O_NOCTTY | libc::O_CLOEXEC) };
+            if slave_fd < 0 {
+                return Err(format!("open slave pty failed: {}", std::io::Error::last_os_error()));
+            }
+            set_non_echo(slave_fd);
+
+            // Private 0700 directory for named pipes (kernel buffers only — zero data stored on disk).
+            static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+            let n = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let fifo_dir = crate::control::socket_dir().join(format!("op-pty-{}-{}", std::process::id(), n));
+            let _ = std::fs::remove_dir_all(&fifo_dir);
+            std::fs::create_dir_all(&fifo_dir).map_err(|e| format!("create fifo dir: {e}"))?;
+            unsafe {
+                let cdir = CString::new(fifo_dir.to_string_lossy().as_bytes()).map_err(|e| e.to_string())?;
+                let _ = libc::chmod(cdir.as_ptr(), 0o700);
+            }
+            let out_fifo = fifo_dir.join("out.fifo");
+            let err_fifo = fifo_dir.join("err.fifo");
+            let rc_fifo = fifo_dir.join("rc.fifo");
+            mkfifo_private(&out_fifo)?;
+            mkfifo_private(&err_fifo)?;
+            mkfifo_private(&rc_fifo)?;
+
+            let mut pipe_fds = [0 as RawFd; 2];
+            if unsafe { libc::pipe2(pipe_fds.as_mut_ptr(), libc::O_CLOEXEC) } != 0 {
+                unsafe { libc::close(slave_fd) };
+                let _ = std::fs::remove_dir_all(&fifo_dir);
+                return Err(format!("pipe2 failed: {}", std::io::Error::last_os_error()));
+            }
+            let cmd_r = pipe_fds[0];
+            let cmd_w = unsafe { File::from_raw_fd(pipe_fds[1]) };
+
+            // Spawn one persistent session leader with /dev/pts/N as its controlling TTY.
+            let loop_script = format!(
+                "while IFS= read -r cmd <&3; do eval \"$cmd\" >{} 2>{}; printf '%d\\n' \"$?\" >{}; done",
+                shell_quote(&out_fifo.to_string_lossy())?,
+                shell_quote(&err_fifo.to_string_lossy())?,
+                shell_quote(&rc_fifo.to_string_lossy())?,
+            );
+            let mut cmd = Command::new("/bin/sh");
+            cmd.args(["-c", &loop_script])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null());
+            unsafe {
+                cmd.pre_exec(move || {
+                    if libc::setsid() < 0 {
+                        return Err(std::io::Error::last_os_error());
+                    }
+                    let _ = libc::ioctl(slave_fd, libc::TIOCSCTTY as _, 0);
+                    if libc::dup2(slave_fd, 0) < 0 {
+                        return Err(std::io::Error::last_os_error());
+                    }
+                    if libc::dup2(cmd_r, 3) < 0 {
+                        return Err(std::io::Error::last_os_error());
+                    }
+                    // Clear CLOEXEC on fd 3 so /bin/sh keeps the command pipe open.
+                    let flags = libc::fcntl(3, libc::F_GETFD);
+                    if flags >= 0 {
+                        let _ = libc::fcntl(3, libc::F_SETFD, flags & !libc::FD_CLOEXEC);
+                    }
+                    if slave_fd > 3 {
+                        libc::close(slave_fd);
+                    }
+                    if cmd_r != 3 {
+                        libc::close(cmd_r);
+                    }
+                    Ok(())
+                });
+            }
+            let child = cmd.spawn();
+            unsafe {
+                libc::close(slave_fd);
+                libc::close(cmd_r);
+            }
+            let child = match child {
+                Ok(c) => c,
+                Err(e) => {
+                    let _ = std::fs::remove_dir_all(&fifo_dir);
+                    return Err(format!("spawn op pty shell failed: {e}"));
+                }
+            };
+
+            // Drain PTY master so writes to /dev/tty never block the child.
+            if let Ok(mut drain) = master.try_clone() {
+                std::thread::spawn(move || {
+                    let mut buf = [0u8; 4096];
+                    loop {
+                        match drain.read(&mut buf) {
+                            Ok(0) | Err(_) => break,
+                            Ok(_) => {}
+                        }
+                    }
+                });
+            }
+
+            Ok(Self {
+                child,
+                cmd_w,
+                _master: master,
+                fifo_dir,
+                out_fifo,
+                err_fifo,
+                rc_fifo,
+            })
+        }
+
+        fn run(&mut self, bin: &str, args: &[&str], timeout: Duration) -> Result<String, String> {
+            let mut parts = Vec::with_capacity(args.len() + 1);
+            parts.push(shell_quote(bin)?);
+            for a in args {
+                parts.push(shell_quote(a)?);
+            }
+            let line = format!("{}\n", parts.join(" "));
+
+            let out_p = self.out_fifo.clone();
+            let err_p = self.err_fifo.clone();
+            let rc_p = self.rc_fifo.clone();
+
+            let (out_tx, out_rx) = mpsc::channel::<Vec<u8>>();
+            let (err_tx, err_rx) = mpsc::channel::<Vec<u8>>();
+            let (rc_tx, rc_rx) = mpsc::channel::<String>();
+
+            std::thread::spawn(move || {
+                let mut buf = Vec::new();
+                if let Ok(mut f) = File::open(out_p) {
+                    let _ = f.read_to_end(&mut buf);
+                }
+                let _ = out_tx.send(buf);
+            });
+            std::thread::spawn(move || {
+                let mut buf = Vec::new();
+                if let Ok(mut f) = File::open(err_p) {
+                    let _ = f.read_to_end(&mut buf);
+                }
+                let _ = err_tx.send(buf);
+            });
+            std::thread::spawn(move || {
+                let mut s = String::new();
+                if let Ok(mut f) = File::open(rc_p) {
+                    let _ = f.read_to_string(&mut s);
+                }
+                let _ = rc_tx.send(s);
+            });
+
+            self.cmd_w
+                .write_all(line.as_bytes())
+                .and_then(|_| self.cmd_w.flush())
+                .map_err(|e| format!("1Password session pipe write failed: {e}"))?;
+
+            let rc_str = match rc_rx.recv_timeout(timeout) {
+                Ok(s) => s,
+                Err(_) => {
+                    let _ = unsafe { libc::kill(-(self.child.id() as i32), libc::SIGKILL) };
+                    return Err("1Password timed out (unlock 1Password desktop and try again)".into());
+                }
+            };
+            let stdout = out_rx.recv_timeout(Duration::from_secs(2)).unwrap_or_default();
+            let stderr = err_rx.recv_timeout(Duration::from_secs(2)).unwrap_or_default();
+            let code: i32 = rc_str.trim().parse().unwrap_or(1);
+            if code != 0 {
+                let err = String::from_utf8_lossy(&stderr).trim().to_string();
+                return Err(if err.is_empty() {
+                    "1Password command failed (is desktop CLI integration enabled?)".into()
+                } else {
+                    err
+                });
+            }
+            Ok(String::from_utf8_lossy(&stdout).into_owned())
+        }
+    }
+
+    fn slot() -> &'static Mutex<Option<OpPtySession>> {
+        static S: OnceLock<Mutex<Option<OpPtySession>>> = OnceLock::new();
+        S.get_or_init(|| Mutex::new(None))
+    }
+
+    pub fn run_in_pty(bin: &str, args: &[&str], timeout: Duration) -> Result<String, String> {
+        let mut guard = slot()
+            .lock()
+            .map_err(|_| "1Password session lock poisoned".to_string())?;
+        // Rebuild session if previous one exited or timed out.
+        let need_spawn = match guard.as_mut() {
+            Some(s) => !matches!(s.child.try_wait(), Ok(None)),
+            None => true,
+        };
+        if need_spawn {
+            *guard = Some(OpPtySession::spawn()?);
+        }
+        let session = guard.as_mut().unwrap();
+        let res = session.run(bin, args, timeout);
+        if matches!(&res, Err(e) if e.contains("timed out") || e.contains("pipe write failed")) {
+            *guard = None;
+        }
+        res
+    }
+}
+
+/// Direct `Command::new` fallback (used when `OP_SERVICE_ACCOUNT_TOKEN` is set, on non-Linux,
+/// or when `LITE_OP_NO_PTY=1`). Drains stdout and stderr concurrently to avoid deadlocks.
+fn run_op_direct(bin: &str, args: &[&str], timeout: Duration) -> Result<String, String> {
+    let mut child = Command::new(bin)
         .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -194,7 +495,6 @@ fn run_op(args: &[&str]) -> Result<String, String> {
     });
 
     let start = Instant::now();
-    let timeout = Duration::from_secs(25);
     let status = loop {
         match child.try_wait() {
             Ok(Some(st)) => break st,
@@ -229,6 +529,32 @@ fn run_op(args: &[&str]) -> Result<String, String> {
     Ok(String::from_utf8_lossy(&stdout).into_owned())
 }
 
+pub(crate) fn run_op_with_bin(bin: &str, args: &[&str]) -> Result<String, String> {
+    let timeout = Duration::from_secs(25);
+    #[cfg(target_os = "linux")]
+    {
+        let use_pty = std::env::var_os("OP_SERVICE_ACCOUNT_TOKEN").is_none()
+            && std::env::var("LITE_OP_NO_PTY").as_deref() != Ok("1");
+        if use_pty {
+            return match pty::run_in_pty(bin, args, timeout) {
+                Ok(out) => Ok(out),
+                Err(e) if e.contains("posix_openpt") || e.contains("grantpt") || e.contains("ptsname") || e.contains("mkfifo") => {
+                    run_op_direct(bin, args, timeout)
+                }
+                Err(e) => Err(e),
+            };
+        }
+    }
+    run_op_direct(bin, args, timeout)
+}
+
+/// Run `op` inside Lite's persistent PTY session (on Linux without service account token)
+/// so 1Password Desktop recognizes every invocation as the same authorized session.
+fn run_op(args: &[&str]) -> Result<String, String> {
+    let bin = op_bin();
+    run_op_with_bin(&bin, args)
+}
+
 pub fn host_of(url: &str) -> Option<String> {
     let s = url.trim();
     if s.is_empty() {
@@ -254,7 +580,6 @@ pub fn host_matches_url(tab_host: &str, item_url: &str) -> bool {
     if th == ih {
         return true;
     }
-    // IP addresses and localhost match strictly.
     if th == "localhost"
         || ih == "localhost"
         || th.parse::<std::net::IpAddr>().is_ok()
@@ -262,12 +587,7 @@ pub fn host_matches_url(tab_host: &str, item_url: &str) -> bool {
     {
         return false;
     }
-    let suffix_match = |a: &str, b: &str| {
-        if a.ends_with(&format!(".{b}")) && b.contains('.') {
-            return true;
-        }
-        false
-    };
+    let suffix_match = |a: &str, b: &str| a.ends_with(&format!(".{b}")) && b.contains('.');
     suffix_match(&th, &ih) || suffix_match(&ih, &th)
 }
 
@@ -295,6 +615,12 @@ pub fn parse_logins(json_text: &str, filter_host: Option<&str>) -> Result<Vec<Lo
             .and_then(|s| s.as_str())
             .unwrap_or("Untitled")
             .to_string();
+        let subtitle = x
+            .get("additional_information")
+            .and_then(|s| s.as_str())
+            .unwrap_or("")
+            .trim()
+            .to_string();
         let vault = x
             .get("vault")
             .and_then(|vv| vv.get("name").or_else(|| vv.get("id")))
@@ -319,6 +645,7 @@ pub fn parse_logins(json_text: &str, filter_host: Option<&str>) -> Result<Vec<Lo
         items.push(LoginItem {
             id: id.to_string(),
             title,
+            subtitle,
             vault,
             urls,
         });
@@ -389,6 +716,8 @@ pub fn get_credentials(id: &str, vault: Option<&str>) -> Result<Credentials, Str
 }
 
 /// Build JS to fill username, password, and optional TOTP in WebKit's isolated world.
+/// Respects `window.__lite1pActiveInput` and scopes sibling lookups to the enclosing form
+/// first so two-step login pages (like Gmail) never fill unrelated search or text boxes.
 /// Never echoes any secret value in its return value.
 pub fn build_fill_js(creds: &Credentials) -> String {
     let payload = json!({
@@ -412,28 +741,238 @@ pub fn build_fill_js(creds: &Credentials) -> String {
     el.dispatchEvent(new Event('change', {{ bubbles: true }}));
     return true;
   }}
-  const inputs = Array.from(document.querySelectorAll('input')).filter(visible);
-  const pw = inputs.find(i => (i.type || '').toLowerCase() === 'password');
-  const user = inputs.find(i => {{
-    const t = (i.type || '').toLowerCase();
+  function isUserField(i) {{
+    const t = (i.type || 'text').toLowerCase();
+    if (t === 'password' || t === 'search' || t === 'hidden' || t === 'checkbox' || t === 'radio') return false;
     const ac = (i.autocomplete || '').toLowerCase();
-    const nm = ((i.name || '') + ' ' + (i.id || '') + ' ' + (i.placeholder || '')).toLowerCase();
+    const nm = ((i.name || '') + ' ' + (i.id || '') + ' ' + (i.placeholder || '') + ' ' + (i.getAttribute('aria-label') || '')).toLowerCase();
+    if (/(^|\s)(search|filter|query)(\s|$)/.test(nm) && !/user|email|login|account/.test(nm)) return false;
     if (ac === 'username' || ac === 'email') return true;
     if (t === 'email') return true;
-    if (t === 'text' && /(user|email|login|account|identifier)/.test(nm)) return true;
+    if (t === 'text' && /\b(user(name)?|e-?mail|login|account|identifier|signin)\b|identifierid|login_field/.test(nm)) return true;
     return false;
-  }}) || inputs.find(i => (i.type || '').toLowerCase() === 'text');
-  const otp = inputs.find(i => {{
+  }}
+  function isOtpField(i) {{
     const ac = (i.autocomplete || '').toLowerCase();
-    const nm = ((i.name || '') + ' ' + (i.id || '') + ' ' + (i.placeholder || '')).toLowerCase();
+    const nm = ((i.name || '') + ' ' + (i.id || '') + ' ' + (i.placeholder || '') + ' ' + (i.getAttribute('aria-label') || '')).toLowerCase();
     return ac === 'one-time-code' || /(otp|totp|2fa|verification|auth.?code)/.test(nm);
-  }});
-  const filledUser = !!(d.u && setVal(user, d.u));
-  const filledPass = !!(d.p && setVal(pw, d.p));
-  const filledOtp = !!(d.o && setVal(otp, d.o));
+  }}
+  const active = (window.__lite1pActiveInput && window.__lite1pActiveInput.isConnected && visible(window.__lite1pActiveInput))
+    ? window.__lite1pActiveInput
+    : null;
+  const scope = (active && active.form) ? active.form : document;
+  const scopedInputs = Array.from(scope.querySelectorAll('input')).filter(visible);
+  const allInputs = (scope === document) ? scopedInputs : Array.from(document.querySelectorAll('input')).filter(visible);
+
+  let user = null;
+  let pw = null;
+  let otp = scopedInputs.find(isOtpField) || allInputs.find(isOtpField) || null;
+
+  if (active) {{
+    const at = (active.type || 'text').toLowerCase();
+    if (at === 'password') {{
+      pw = active;
+      // Only fill a sibling username if it is explicitly a login field in the same form and still empty.
+      const sib = scopedInputs.find(i => i !== active && isUserField(i) && !i.value);
+      if (sib) user = sib;
+    }} else if (isOtpField(active)) {{
+      otp = active;
+    }} else {{
+      user = active;
+      pw = scopedInputs.find(i => (i.type || '').toLowerCase() === 'password') || null;
+    }}
+  }} else {{
+    pw = scopedInputs.find(i => (i.type || '').toLowerCase() === 'password')
+      || allInputs.find(i => (i.type || '').toLowerCase() === 'password')
+      || null;
+    user = scopedInputs.find(isUserField) || allInputs.find(isUserField) || null;
+  }}
+
+  const filledUser = !!(d.u && user && setVal(user, d.u));
+  const filledPass = !!(d.p && pw && setVal(pw, d.p));
+  const filledOtp = !!(d.o && otp && setVal(otp, d.o));
+  if (active && visible(active)) active.focus();
   return JSON.stringify({{ filled_user: filledUser, filled_pass: filledPass, filled_otp: filledOtp }});
 }})({payload})"#
     )
+}
+
+/// Handle `op_query`, `op_fill`, and `op_open_menu` messages sent from `src/onepass_inline.js`
+/// inside WebKit's isolated world (`WORLD`). Strictly human-only, never agent sessions.
+pub fn handle_inline_message(
+    wv: &webkit6::WebView,
+    is_human: bool,
+    m: &Value,
+) -> bool {
+    let t = m.get("t").and_then(|x| x.as_str()).unwrap_or("");
+    if !matches!(t, "op_query" | "op_fill" | "op_open_menu") {
+        return false;
+    }
+    if !is_human || crate::signed::agent_only() {
+        return true;
+    }
+    if t == "op_open_menu" {
+        crate::ui::open_onepass_popover();
+        return true;
+    }
+    let req_id = m.get("reqId").and_then(|x| x.as_u64()).unwrap_or(0);
+    let uri = webkit6::prelude::WebViewExt::uri(wv)
+        .map(|s| s.to_string())
+        .unwrap_or_default();
+    let Some(host) = host_of(&uri) else {
+        return true;
+    };
+    let is_local = host == "localhost" || host == "127.0.0.1" || host == "[::1]";
+    if !uri.starts_with("https://") && !is_local {
+        return true;
+    }
+
+    if t == "op_query" {
+        let send_items = move |wv: &webkit6::WebView, items: &[LoginItem], h: &str, err: Option<&str>| {
+            let matched = filter_logins_for_host(items, h);
+            let rows: Vec<Value> = matched
+                .into_iter()
+                .take(8)
+                .map(|it| json!({ "id": it.id, "title": it.title, "subtitle": it.subtitle, "vault": it.vault }))
+                .collect();
+            let payload = match err {
+                Some(e) => json!({ "items": [], "error": e }),
+                None => json!({ "items": rows }),
+            };
+            let js = format!("window.__lite1p && window.__lite1p.show({req_id}, {payload});");
+            webkit6::prelude::WebViewExt::evaluate_javascript(
+                wv,
+                &js,
+                Some(crate::tabs::WORLD),
+                None,
+                None::<&gtk4::gio::Cancellable>,
+                |_| {},
+            );
+        };
+        if let Some((logins, _)) = cached_meta() {
+            send_items(wv, &logins, &host, None);
+            return true;
+        }
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(fetch_meta(false, false).0);
+        });
+        let wv_weak = gtk4::glib::object::ObjectExt::downgrade(wv);
+        gtk4::glib::timeout_add_local(Duration::from_millis(50), move || {
+            let Ok(res) = rx.try_recv() else {
+                return gtk4::glib::ControlFlow::Continue;
+            };
+            if let Some(wv) = wv_weak.upgrade() {
+                match res {
+                    Ok(logins) => send_items(&wv, &logins, &host, None),
+                    Err(e) => send_items(&wv, &[], &host, Some(&e)),
+                }
+            }
+            gtk4::glib::ControlFlow::Break
+        });
+        return true;
+    }
+
+    // t == "op_fill": verify requested item id is in cached_meta and matches THIS tab's host.
+    let item_id = m.get("id").and_then(|x| x.as_str()).unwrap_or("").trim().to_string();
+    let item_vault = m.get("vault").and_then(|x| x.as_str()).unwrap_or("").trim().to_string();
+    let allowed = cached_meta()
+        .map(|(logins, _)| {
+            logins.iter().find(|it| {
+                it.id == item_id && it.urls.iter().any(|u| host_matches_url(&host, u))
+            }).cloned()
+        })
+        .flatten();
+    let Some(matched_item) = allowed else {
+        let js = format!(
+            "window.__lite1p && window.__lite1p.filled({req_id}, false, {});",
+            json!("Login does not match this site.")
+        );
+        webkit6::prelude::WebViewExt::evaluate_javascript(
+            wv,
+            &js,
+            Some(crate::tabs::WORLD),
+            None,
+            None::<&gtk4::gio::Cancellable>,
+            |_| {},
+        );
+        return true;
+    };
+    let vault_use = if !matched_item.vault.is_empty() {
+        Some(matched_item.vault.clone())
+    } else if !item_vault.is_empty() {
+        Some(item_vault)
+    } else {
+        None
+    };
+
+    let (tx, rx) = std::sync::mpsc::channel::<Result<Credentials, String>>();
+    let id_bg = matched_item.id.clone();
+    std::thread::spawn(move || {
+        let _ = tx.send(get_credentials(&id_bg, vault_use.as_deref()));
+    });
+    let wv_weak = gtk4::glib::object::ObjectExt::downgrade(wv);
+    gtk4::glib::timeout_add_local(Duration::from_millis(40), move || {
+        let Ok(res) = rx.try_recv() else {
+            return gtk4::glib::ControlFlow::Continue;
+        };
+        if let Some(wv) = wv_weak.upgrade() {
+            match res {
+                Ok(creds) => {
+                    let js = build_fill_js(&creds);
+                    drop(creds);
+                    let wv2 = gtk4::glib::object::ObjectExt::downgrade(&wv);
+                    webkit6::prelude::WebViewExt::evaluate_javascript(
+                        &wv,
+                        &js,
+                        Some(crate::tabs::WORLD),
+                        None,
+                        None::<&gtk4::gio::Cancellable>,
+                        move |eval_res| {
+                            let Some(wv2) = wv2.upgrade() else { return };
+                            let (ok, err_msg) = match eval_res {
+                                Ok(val) => {
+                                    let p: Value = serde_json::from_str(&val.to_str()).unwrap_or(json!({}));
+                                    let any = p["filled_user"] == true || p["filled_pass"] == true || p["filled_otp"] == true;
+                                    if any {
+                                        (true, Value::Null)
+                                    } else {
+                                        (false, json!("No visible login field found."))
+                                    }
+                                }
+                                Err(e) => (false, json!(format!("Autofill failed: {e}"))),
+                            };
+                            let done_js = format!("window.__lite1p && window.__lite1p.filled({req_id}, {ok}, {err_msg});");
+                            webkit6::prelude::WebViewExt::evaluate_javascript(
+                                &wv2,
+                                &done_js,
+                                Some(crate::tabs::WORLD),
+                                None,
+                                None::<&gtk4::gio::Cancellable>,
+                                |_| {},
+                            );
+                        },
+                    );
+                }
+                Err(e) => {
+                    let done_js = format!(
+                        "window.__lite1p && window.__lite1p.filled({req_id}, false, {});",
+                        json!(e)
+                    );
+                    webkit6::prelude::WebViewExt::evaluate_javascript(
+                        &wv,
+                        &done_js,
+                        Some(crate::tabs::WORLD),
+                        None,
+                        None::<&gtk4::gio::Cancellable>,
+                        |_| {},
+                    );
+                }
+            }
+        }
+        gtk4::glib::ControlFlow::Break
+    });
+    true
 }
 
 impl crate::tabs::App {
@@ -521,7 +1060,6 @@ impl crate::tabs::App {
             return say(json!({"ok": false, "error": "1Password autofill only runs on https:// sites"}));
         }
 
-        // Run `op` on a background thread so the GTK main loop never blocks.
         let (tx, rx) = std::sync::mpsc::channel::<Result<(String, Credentials), String>>();
         let vault_bg = vault.clone();
         let host_bg = host.clone();
@@ -654,12 +1192,16 @@ mod tests {
         assert_eq!(vaults[1].name, "Lite Agents");
 
         let items_json = r#"[
-          {"id":"i1","title":"Demo App","vault":{"name":"Lite Agents"},"urls":[{"href":"https://demo.example.org/login"}]},
+          {"id":"i1","title":"Demo App","additional_information":"alice@example.org","vault":{"name":"Lite Agents"},"urls":[{"href":"https://demo.example.org/login"}]},
           {"id":"i2","title":"Other Site","vault":{"name":"Lite Agents"},"urls":[{"href":"https://other.org"}]}
         ]"#;
         let matched = parse_logins(items_json, Some("demo.example.org")).unwrap();
         assert_eq!(matched.len(), 1);
         assert_eq!(matched[0].title, "Demo App");
+        assert_eq!(matched[0].subtitle, "alice@example.org");
+        let derived = vaults_from_logins(&parse_logins(items_json, None).unwrap());
+        assert_eq!(derived.len(), 1);
+        assert_eq!(derived[0].name, "Lite Agents");
 
         let detail = r#"{
           "fields": [
@@ -694,7 +1236,6 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("lite-oppipe-{}", std::process::id()));
         let _ = std::fs::create_dir_all(&dir);
         let script = dir.join("big-op");
-        // Emit 2 MB (far beyond any Linux pipe buffer) to stdout.
         std::fs::write(
             &script,
             "#!/bin/sh\npython3 -c 'import sys; sys.stdout.write(\"0\" * 2097152)'\n",
@@ -707,11 +1248,40 @@ mod tests {
             perms.set_mode(0o755);
             std::fs::set_permissions(&script, perms).unwrap();
         }
-        std::env::set_var("LITE_OP_BIN", &script);
-        let res = run_op(&["item", "list"]);
-        std::env::remove_var("LITE_OP_BIN");
+        let res = run_op_with_bin(&script.to_string_lossy(), &["item", "list"]);
         let _ = std::fs::remove_dir_all(&dir);
         let out = res.expect("2 MB stdout must not deadlock");
         assert_eq!(out.len(), 2_097_152);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn pty_session_reuses_same_tty_and_sid() {
+        let dir = std::env::temp_dir().join(format!("lite-optty-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let script = dir.join("tty-op");
+        std::fs::write(
+            &script,
+            "#!/usr/bin/env python3\nimport json, os\nprint(json.dumps({'sid': os.getsid(0), 'tty': os.ttyname(0)}))\n",
+        )
+        .unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mut perms = std::fs::metadata(&script).unwrap().permissions();
+            perms.set_mode(0o755);
+            std::fs::set_permissions(&script, perms).unwrap();
+        }
+        let bin = script.to_string_lossy().to_string();
+        let mut seen = Vec::new();
+        for _ in 0..3 {
+            let out = run_op_with_bin(&bin, &["item", "list"]).expect("pty op call failed");
+            let v: Value = serde_json::from_str(out.trim()).expect("valid json");
+            seen.push((v["sid"].as_i64().unwrap(), v["tty"].as_str().unwrap().to_string()));
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(seen[0].1.starts_with("/dev/pts/"), "expected real /dev/pts/* tty, got {:?}", seen[0]);
+        assert_eq!(seen[0], seen[1], "second call must reuse same sid & tty");
+        assert_eq!(seen[1], seen[2], "third call must reuse same sid & tty");
     }
 }

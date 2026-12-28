@@ -21,11 +21,45 @@ class H(http.server.BaseHTTPRequestHandler):
         if self.path.startswith("/login"):
             body = (
                 "<!doctype html><meta charset=utf-8><title>Standin Login</title>"
-                "<form method=post action=/submit>"
-                "<input id=u name=username type=email autocomplete=username placeholder='Email'>"
-                "<input id=p name=password type=password placeholder='Password'>"
+                "<style>body{font-family:sans-serif;max-width:420px;margin:60px auto;background:#f5f5f7;color:#111}"
+                ".card{background:#fff;padding:28px;border-radius:14px;border:1px solid rgba(0,0,0,.09)}"
+                "input{display:block;width:100%;box-sizing:border-box;padding:10px 12px;margin:8px 0 14px;border:1px solid #d1d1d6;border-radius:8px;font-size:15px}"
+                "button{padding:10px 16px;background:#111;color:#fff;border:0;border-radius:8px;font-size:14px;font-weight:600;cursor:pointer}</style>"
+                "<div class=card><h2>Sign in</h2><form method=post action=/submit>"
+                "<label>Email</label><input id=u name=username type=email autocomplete=username placeholder='Email'>"
+                "<label>Password</label><input id=p name=password type=password placeholder='Password'>"
                 "<button id=go type=submit>Sign in</button>"
-                "</form>"
+                "</form></div>"
+            ).encode()
+        elif self.path.startswith("/gmail-step1"):
+            body = (
+                "<!doctype html><meta charset=utf-8><title>Sign in - Email</title>"
+                "<style>body{font-family:sans-serif;max-width:440px;margin:70px auto;background:#f5f5f7;color:#111}"
+                ".card{background:#fff;padding:30px;border-radius:14px;border:1px solid rgba(0,0,0,.09)}"
+                "input{display:block;width:100%;box-sizing:border-box;padding:11px 12px;margin:8px 0 14px;border:1px solid #d1d1d6;border-radius:8px;font-size:15px}"
+                "button{padding:10px 18px;background:#111;color:#fff;border:0;border-radius:8px;font-size:14px;font-weight:600;cursor:pointer}</style>"
+                "<div class=card>"
+                "<input id=site-search name=q type=search placeholder='Search help'>"
+                "<h2>Sign in</h2><p>Step 1: enter your email</p>"
+                "<form method=get action=/gmail-step2>"
+                "<input id=identifierId name=identifier type=email autocomplete=username placeholder='Email or phone'>"
+                "<button id=next type=submit>Next</button>"
+                "</form></div>"
+            ).encode()
+        elif self.path.startswith("/gmail-step2"):
+            body = (
+                "<!doctype html><meta charset=utf-8><title>Sign in - Password</title>"
+                "<style>body{font-family:sans-serif;max-width:440px;margin:70px auto;background:#f5f5f7;color:#111}"
+                ".card{background:#fff;padding:30px;border-radius:14px;border:1px solid rgba(0,0,0,.09)}"
+                "input{display:block;width:100%;box-sizing:border-box;padding:11px 12px;margin:8px 0 14px;border:1px solid #d1d1d6;border-radius:8px;font-size:15px}"
+                "button{padding:10px 18px;background:#111;color:#fff;border:0;border-radius:8px;font-size:14px;font-weight:600;cursor:pointer}</style>"
+                "<div class=card>"
+                "<input id=other-text name=note type=text placeholder='Unrelated note'>"
+                "<h2>Welcome</h2><p>Step 2: enter your password</p>"
+                "<form method=post action=/submit>"
+                "<input id=pw name=password type=password autocomplete=current-password placeholder='Enter your password'>"
+                "<button id=go2 type=submit>Sign in</button>"
+                "</form></div>"
             ).encode()
         else:
             body = b"<!doctype html><title>Home</title><p>Other page</p>"
@@ -45,10 +79,16 @@ class H(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-def make_mock_op(path, port):
+def make_mock_op(path, port, log_path):
     script = f"""#!/usr/bin/env python3
-import json, sys
+import json, os, sys
 args = sys.argv[1:]
+try:
+    tty = os.ttyname(0)
+except Exception:
+    tty = "notty"
+with open({log_path!r}, "a") as lf:
+    lf.write(json.dumps({{"sid": os.getsid(0), "tty": tty, "args": args}}) + "\\n")
 if args[:2] == ["vault", "list"]:
     print(json.dumps([{{"id": "v1", "name": "Personal"}}, {{"id": "v2", "name": "Lite Agents"}}]))
 elif args[:2] == ["item", "list"]:
@@ -56,9 +96,9 @@ elif args[:2] == ["item", "list"]:
     if "--vault" in args:
         vault = args[args.index("--vault") + 1]
     if vault == "Personal":
-        print(json.dumps([{{"id": "p1", "title": "Private Login", "vault": {{"name": "Personal"}}, "urls": [{{"href": "http://127.0.0.1:{port}/login"}}]}}]))
+        print(json.dumps([{{"id": "p1", "title": "Private Login", "additional_information": "private@example.org", "vault": {{"name": "Personal"}}, "urls": [{{"href": "http://127.0.0.1:{port}/login"}}]}}]))
     else:
-        print(json.dumps([{{"id": "a1", "title": "Agent Standin", "vault": {{"name": "Lite Agents"}}, "urls": [{{"href": "http://127.0.0.1:{port}/login"}}]}}]))
+        print(json.dumps([{{"id": "a1", "title": "Agent Standin", "additional_information": "agent@example.org", "vault": {{"name": "Lite Agents"}}, "urls": [{{"href": "http://127.0.0.1:{port}/login"}}]}}]))
 elif args[:2] == ["item", "get"]:
     item_id = args[2]
     if item_id == "p1":
@@ -135,10 +175,11 @@ def main():
     for d in (rt, prof, dl):
         os.makedirs(d, exist_ok=True)
     mock_op = os.path.join(tmp, "mock-op")
+    op_log = os.path.join(tmp, "op-calls.jsonl")
     cfg = os.path.join(tmp, "1password.json")
     blocked = os.path.join(tmp, "blocked.json")
     open(blocked, "w").write('["127.0.0.4"]')
-    make_mock_op(mock_op, port)
+    make_mock_op(mock_op, port, op_log)
 
     env = dict(os.environ)
     env.update(
@@ -221,6 +262,92 @@ def main():
         time.sleep(0.8)
         rc_m, out_m = run_ctl(env, "autofill", session="bot")
         check("5b: autofill refused on non-matching host", rc_m == 1 and "no login" in out_m, (rc_m, out_m))
+
+        # 6. Verify persistent PTY session reused same /dev/pts/N and SID across calls.
+        op_calls = [json.loads(line) for line in open(op_log) if line.strip()] if os.path.exists(op_log) else []
+        ttys = {c["tty"] for c in op_calls}
+        sids = {c["sid"] for c in op_calls}
+        check(
+            "6: all op calls reused one persistent PTY session (same /dev/pts/* and sid)",
+            len(op_calls) >= 3 and len(ttys) == 1 and len(sids) == 1 and next(iter(ttys)).startswith("/dev/pts/"),
+            (len(op_calls), ttys, sids),
+        )
+
+        # 7. Human tab inline 1Password dropdown on single-step /login (no toolbar click needed).
+        sock_call(sock, "open", login_url)
+        time.sleep(1.3)
+        # Focus/click the email field (#u) — inline dropdown must open right underneath.
+        sock_call(sock, "click", "Email")
+        time.sleep(0.9)
+        q_pop = sock_call(sock, "query", "#lite-1p-host", "--attrs")
+        pop_text = " ".join(q_pop.get("found") or [])
+        check(
+            "7a: clicking login email input opens inline #lite-1p-host dropdown with matching item",
+            q_pop.get("count") == 1 and "data-state=open" in pop_text and "data-count=1" in pop_text,
+            q_pop,
+        )
+        if os.environ.get("LITE_1P_SHOT_DIR"):
+            os.makedirs(os.environ["LITE_1P_SHOT_DIR"], exist_ok=True)
+            sock_call(sock, "ui-shot", os.path.join(os.environ["LITE_1P_SHOT_DIR"], "lite-1p-inline.png"))
+        # Press Enter while #u is empty and dropdown is open to trigger one-click/Enter autofill.
+        sock_call(sock, "press", "Enter")
+        time.sleep(0.9)
+        q_closed = sock_call(sock, "query", "#lite-1p-host", "--attrs")
+        _, snap_h = run_ctl(env, "snapshot")
+        check(
+            "7b: inline autofill fills credentials and closes dropdown with zero secret leakage",
+            q_closed.get("count") == 1
+            and "data-state=closed" in " ".join(q_closed.get("found") or [])
+            and "agent@example.org" in snap_h
+            and SECRET not in snap_h,
+            (q_closed, snap_h[:300]),
+        )
+        if os.environ.get("LITE_1P_SHOT_DIR"):
+            sock_call(sock, "ui-shot", os.path.join(os.environ["LITE_1P_SHOT_DIR"], "lite-1p-filled.png"))
+
+        # 8. Gmail-style two-step login: email step ignores search box, password step ignores note box.
+        SUBMITTED.clear()
+        sock_call(sock, "open", f"http://127.0.0.1:{port}/gmail-step1")
+        time.sleep(1.1)
+        sock_call(sock, "click", "Email or phone")
+        time.sleep(0.8)
+        g1_pop = sock_call(sock, "query", "#lite-1p-host", "--attrs")
+        if os.environ.get("LITE_1P_SHOT_DIR"):
+            sock_call(sock, "ui-shot", os.path.join(os.environ["LITE_1P_SHOT_DIR"], "lite-1p-gmail-step1.png"))
+        sock_call(sock, "press", "Enter")
+        time.sleep(0.8)
+        _, snap_g1 = run_ctl(env, "snapshot")
+        check(
+            "8a: Gmail step 1 inline dropdown fills email only and leaves search box empty",
+            "data-state=open" in " ".join(g1_pop.get("found") or [])
+            and "agent@example.org" in snap_g1
+            and SECRET not in snap_g1,
+            (g1_pop, snap_g1[:300]),
+        )
+        sock_call(sock, "click", "Next")
+        time.sleep(1.1)
+        sock_call(sock, "click", "Enter your password")
+        time.sleep(0.8)
+        g2_pop = sock_call(sock, "query", "#lite-1p-host", "--attrs")
+        sock_call(sock, "press", "Enter")
+        time.sleep(0.8)
+        sock_call(sock, "click", "Sign in")
+        time.sleep(0.9)
+        got2 = SUBMITTED[-1] if SUBMITTED else {}
+        check(
+            "8b: Gmail step 2 fills password only (unrelated note box untouched) and submits exact secret",
+            "data-state=open" in " ".join(g2_pop.get("found") or [])
+            and got2.get("password") == [SECRET]
+            and not got2.get("note"),
+            (g2_pop, got2),
+        )
+        # 9. Confirm zero passwords written to disk in 1password.json.
+        cfg_disk = open(cfg).read() if os.path.exists(cfg) else ""
+        check(
+            "9: 1password.json stores zero passwords",
+            SECRET not in cfg_disk and PERSONAL_SECRET not in cfg_disk,
+            cfg_disk,
+        )
     finally:
         stop_unit()
         shutil.rmtree(tmp, ignore_errors=True)

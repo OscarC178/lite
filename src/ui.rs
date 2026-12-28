@@ -2121,13 +2121,35 @@ pub fn toggle_split(a: &App, url: Option<&str>) {
     sbar.append(&close);
 
     let ucm = webkit6::UserContentManager::new();
-    crate::plugins::apply_to_ucm(&ucm, !crate::signed::agent_only());
+    let split_human = !crate::signed::agent_only();
+    crate::plugins::apply_to_ucm(&ucm, split_human);
+    if split_human {
+        ucm.register_script_message_handler("lite", Some(crate::tabs::WORLD));
+        ucm.add_script(&webkit6::UserScript::for_world(
+            crate::onepass::INLINE_JS,
+            webkit6::UserContentInjectedFrames::AllFrames,
+            webkit6::UserScriptInjectionTime::End,
+            crate::tabs::WORLD,
+            &[],
+            &[],
+        ));
+    }
     let wv = webkit6::WebView::builder()
         .web_context(&a.ctx)
         .network_session(&a.ses)
         .settings(&a.settings)
         .user_content_manager(&ucm)
         .build();
+    if split_human {
+        let wv_weak = wv.downgrade();
+        ucm.connect_script_message_received(Some("lite"), move |_, v| {
+            let s = v.to_str().to_string();
+            let m: serde_json::Value = serde_json::from_str(&s).unwrap_or_default();
+            if let Some(wv) = wv_weak.upgrade() {
+                let _ = crate::onepass::handle_inline_message(&wv, true, &m);
+            }
+        });
+    }
     wv.set_vexpand(true);
     wv.set_hexpand(true);
     wv.set_can_focus(true);
@@ -3109,7 +3131,7 @@ thread_local! {
     static ONEPASS_BTN: std::cell::RefCell<Option<(gtk4::MenuButton, gtk4::Popover)>> = const { std::cell::RefCell::new(None) };
 }
 
-fn open_onepass_popover() {
+pub(crate) fn open_onepass_popover() {
     ONEPASS_BTN.with(|o| {
         if let Some((_, pop)) = o.borrow().as_ref() {
             pop.popup();
@@ -3127,6 +3149,10 @@ fn active_target_view(a: &App) -> Option<webkit6::WebView> {
 }
 
 fn populate_onepass_popover(a: &Rc<App>, pop: &gtk4::Popover, force: bool) {
+    populate_onepass_popover_opts(a, pop, force, false);
+}
+
+fn populate_onepass_popover_opts(a: &Rc<App>, pop: &gtk4::Popover, force: bool, include_all_vaults: bool) {
     let col = gtk4::Box::new(gtk4::Orientation::Vertical, 8);
     col.set_width_request(340);
     for set in [gtk4::Widget::set_margin_top, gtk4::Widget::set_margin_bottom, gtk4::Widget::set_margin_start, gtk4::Widget::set_margin_end] {
@@ -3145,12 +3171,17 @@ fn populate_onepass_popover(a: &Rc<App>, pop: &gtk4::Popover, force: bool) {
     hdr.append(&refresh);
     col.append(&hdr);
 
+    let local_note = gtk4::Label::new(Some("Zero passwords saved locally or shown to AI."));
+    local_note.set_xalign(0.0);
+    local_note.add_css_class("menu-sub");
+    col.append(&local_note);
+
     let me_ref = a.me.clone();
     let pw_ref = pop.downgrade();
     refresh.connect_clicked(move |_| {
         crate::onepass::invalidate_meta_cache();
         if let (Some(a), Some(pop)) = (me_ref.upgrade(), pw_ref.upgrade()) {
-            populate_onepass_popover(&a, &pop, true);
+            populate_onepass_popover_opts(&a, &pop, true, true);
         }
     });
 
@@ -3187,6 +3218,14 @@ fn populate_onepass_popover(a: &Rc<App>, pop: &gtk4::Popover, force: bool) {
     vh.set_xalign(0.0);
     vh.add_css_class("menu-section");
     col.append(&vh);
+    if matches!(cur_saved.as_deref().map(|s| s.to_ascii_lowercase()).as_deref(), Some("personal" | "private")) {
+        let warn = gtk4::Label::new(Some("Warning: Personal vault selected for AI agents — use a separate Agents vault or turn Off."));
+        warn.set_xalign(0.0);
+        warn.set_wrap(true);
+        warn.set_max_width_chars(38);
+        warn.add_css_class("menu-sub");
+        col.append(&warn);
+    }
     let vnote = gtk4::Label::new(Some("Agents can autofill logins only from the vault you pick here — they never see passwords."));
     vnote.set_xalign(0.0);
     vnote.set_wrap(true);
@@ -3195,6 +3234,23 @@ fn populate_onepass_popover(a: &Rc<App>, pop: &gtk4::Popover, force: bool) {
     col.append(&vnote);
     let vault_box = gtk4::Box::new(gtk4::Orientation::Vertical, 2);
     col.append(&vault_box);
+
+    if !include_all_vaults {
+        let all_v_btn = gtk4::Button::with_label("Load all vaults…");
+        all_v_btn.add_css_class("flat");
+        all_v_btn.add_css_class("menu-item");
+        if let Some(l) = all_v_btn.child().and_then(|c| c.downcast::<gtk4::Label>().ok()) {
+            l.set_xalign(0.0);
+        }
+        let me_v = a.me.clone();
+        let pw_v = pop.downgrade();
+        all_v_btn.connect_clicked(move |_| {
+            if let (Some(a), Some(pop)) = (me_v.upgrade(), pw_v.upgrade()) {
+                populate_onepass_popover_opts(&a, &pop, true, true);
+            }
+        });
+        col.append(&all_v_btn);
+    }
 
     pop.set_child(Some(&col));
 
@@ -3239,7 +3295,12 @@ fn populate_onepass_popover(a: &Rc<App>, pop: &gtk4::Popover, force: bool) {
             }
             status.set_visible(false);
             for it in shown {
-                let b = gtk4::Button::with_label(&format!("{}  ({})", it.title, it.vault));
+                let row_label = if !it.subtitle.is_empty() {
+                    format!("{} · {}  ({})", it.title, it.subtitle, it.vault)
+                } else {
+                    format!("{}  ({})", it.title, it.vault)
+                };
+                let b = gtk4::Button::with_label(&row_label);
                 b.add_css_class("flat");
                 b.add_css_class("menu-item");
                 if let Some(l) = b.child().and_then(|c| c.downcast::<gtk4::Label>().ok()) {
@@ -3335,8 +3396,8 @@ fn populate_onepass_popover(a: &Rc<App>, pop: &gtk4::Popover, force: bool) {
         });
     }
 
-    // Fast path: warm 5-minute metadata cache renders instantaneously.
-    if !force {
+    // Fast path: warm 15-minute metadata cache renders instantaneously.
+    if !force && !include_all_vaults {
         if let Some((logins, vaults)) = crate::onepass::cached_meta() {
             *cached_items.borrow_mut() = logins;
             fill_list(&cached_items.borrow(), &search.text());
@@ -3345,10 +3406,10 @@ fn populate_onepass_popover(a: &Rc<App>, pop: &gtk4::Popover, force: bool) {
         }
     }
 
-    // Cold path: fetch logins + vaults in parallel with concurrent pipe draining.
+    // Single-call path: derive vaults from login items unless user explicitly asks for all vaults.
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
-        let _ = tx.send(crate::onepass::fetch_meta_parallel(force));
+        let _ = tx.send(crate::onepass::fetch_meta(force, include_all_vaults));
     });
 
     let st_w = status.downgrade();

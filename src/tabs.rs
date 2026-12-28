@@ -2290,6 +2290,13 @@ impl App {
                 a.with(id, |t| t.opener_asked = Some(Instant::now()));
                 return;
             }
+            if matches!(m["t"].as_str(), Some("op_query" | "op_fill" | "op_open_menu")) {
+                let is_human = a.with(id, |t| t.owner.is_none() && t.signin.is_none()).unwrap_or(false);
+                if let Some(wv) = a.view_of(id) {
+                    let _ = crate::onepass::handle_inline_message(&wv, is_human, &m);
+                }
+                return;
+            }
             if m["t"] == "blocked" {
                 let is_human = a.with(id, |t| t.owner.is_none() && t.signin.is_none()).unwrap_or(false);
                 if is_human {
@@ -2374,6 +2381,17 @@ impl App {
         // Plugins (Anti-Slop + ~/.config/lite/plugins/): human tabs only, never agent sessions.
         let is_human = self.with(id, |t| t.owner.is_none() && t.signin.is_none()).unwrap_or(false);
         crate::plugins::apply_to_ucm(&ucm, is_human);
+        // Inline Chromium-like 1Password autofill dropdown (isolated WORLD, human tabs only).
+        if is_human && !crate::signed::agent_only() {
+            ucm.add_script(&UserScript::for_world(
+                crate::onepass::INLINE_JS,
+                UserContentInjectedFrames::AllFrames,
+                UserScriptInjectionTime::End,
+                WORLD,
+                &[],
+                &[],
+            ));
+        }
         // The tab's store is settled here, from its address, for the life of the view.
         let ses = self.store_for(id, &match &load { Load::Uri(u) => u.clone(), _ => self.pending_uri(id) });
         // Round 3: each view has its own Settings, so No scripts can be set per tab.
