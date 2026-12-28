@@ -70,23 +70,33 @@
   // row that turned green, a face that changed) with no new text: such a change read as
   // "no visible change". At most 200 are kept.
   const looks = new Set();
-  new MutationObserver((ms) => {
-    lastMut = performance.now();
-    for (const m of ms) {
-      if (looks.size >= 200) break;
-      if (m.type !== 'attributes' || !/^(class|style|src|hidden|checked|aria-(checked|selected|pressed|current|invalid))$/.test(m.attributeName || '')) continue;
-      const e = m.target;
-      if (e.nodeType === 1 && !(e.hasAttribute && e.hasAttribute('data-lite'))) looks.add(e);
-    }
-    if (!noteTouched) return;
-    for (const m of ms) {
-      if (touched.size >= 200) break;
-      if (m.type === 'attributes') continue;
-      const e = m.target.nodeType === 1 ? m.target : m.target.parentElement;
-      if (e) touched.add(e);
-    }
-  })
-    .observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
+  // Lazy: document-start observation adds ~750 MB on heavy SPAs (e.g. heavy feeds) and crashes
+  // a person's own tab before any agent ever runs. Attach on the first agent call instead.
+  let mutOn = false;
+  const ensureMut = () => {
+    if (mutOn) return;
+    mutOn = true;
+    // Reset lastMut only if the page is still loading or just finished loading, so an
+    // agent's first idle() waits one quiet window without slowing already-settled pages.
+    const sl = sinceLoad();
+    if (sl < 0 || sl < 150) lastMut = performance.now();
+    new MutationObserver((ms) => {
+      lastMut = performance.now();
+      for (const m of ms) {
+        if (looks.size >= 200) break;
+        if (m.type !== 'attributes' || !/^(class|style|src|hidden|checked|aria-(checked|selected|pressed|current|invalid))$/.test(m.attributeName || '')) continue;
+        const e = m.target;
+        if (e.nodeType === 1 && !(e.hasAttribute && e.hasAttribute('data-lite'))) looks.add(e);
+      }
+      if (!noteTouched) return;
+      for (const m of ms) {
+        if (touched.size >= 200) break;
+        if (m.type === 'attributes') continue;
+        const e = m.target.nodeType === 1 ? m.target : m.target.parentElement;
+        if (e) touched.add(e);
+      }
+    }).observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
+  };
   // Web test 18: a script-driven fade (jQuery's: inline opacity stepping between 0 and 1)
   // is under way when that opacity differs from the last time lite asked. A tab's words
   // that fade in were not yet shown when the click's reply was made.
@@ -166,10 +176,10 @@
   // it waits for no quiet time.
   const noScripts = () => document.readyState === 'complete' && !document.scripts.length && !document.querySelector('iframe,frame,object,embed,meta[http-equiv=refresh i]')
     && !performance.getEntriesByType('resource').some((r) => r.initiatorType === 'script');
-  lite.idle = () => ({ doc: lite.doc, href: location.href.split('#')[0], ms: Math.round(performance.now() - lastMut), ready: document.readyState, sl: sinceLoad(), fade: fadeNow(), moving: movingNow(),
+  lite.idle = () => { ensureMut(); return ({ doc: lite.doc, href: location.href.split('#')[0], ms: Math.round(performance.now() - lastMut), ready: document.readyState, sl: sinceLoad(), fade: fadeNow(), moving: movingNow(),
     pt: Math.max(pendT, 0), pn: Math.max(pendN, 0), pf: Math.max(pendF, 0), plain: noScripts(),
     blank: /^http/.test(location.protocol) && !!document.body && !document.querySelector('a[href],button,input,img,canvas,video,svg,iframe')
-      && !document.body.innerText.trim() });
+      && !document.body.innerText.trim() }); };
   // Round 5 (LITE_SMART_WAIT): counts of timers/frames (pendT) and requests (pendN)
   // that the last action started, reported by track.js in the page's world.
   let pendT = 0, pendN = 0, longT = 0; // longT: timers too long to wait for
@@ -178,6 +188,7 @@
   // and the page has been still for q ms, or after ms at the latest.
   // prod7: noFrames (a tab that cannot draw) leaves pending animation frames out.
   lite.calm = (q, ms, noFrames) => new Promise((done) => {
+    ensureMut();
     const t0 = performance.now();
     const look = () => {
       const now = performance.now(), still = now - lastMut;
@@ -858,6 +869,7 @@
 
   // snapshot: lines from `from` (a 1-based line number) until about 2,000 characters.
   lite.snap = (from, F, ids) => {
+    ensureMut();
     from = Math.max(1, from | 0);
     showIds = !!ids;
     let all;
@@ -933,6 +945,7 @@
     return null;
   };
   lite.read = (n, all, from, doc, F) => {
+    ensureMut();
     let el;
     if (n) {
       const bad = check(n, doc, false);
@@ -1208,6 +1221,7 @@
     return out;
   };
   lite.find = (q, from, F) => {
+    ensureMut();
     if (!RJ) return off();
     const I = pageIndex(F || null);
     const want = norm(q).toLowerCase();
@@ -1427,6 +1441,7 @@
     return out;
   };
   lite.query = (sel, attrs) => {
+    ensureMut();
     let list;
     try { list = qsa(String(sel)); } catch (_) {
       return { ok: false, error: 'not a valid CSS selector; nothing was searched', next: "litectl query 'li:nth-child(3) a' # an example of the form; also a[href*=\"2027\"], input#entries" };
@@ -2118,6 +2133,7 @@
 
   // outline: headings with the size of their sections.
   lite.outline = (from, F) => {
+    ensureMut();
     if (!RJ) return off();
     const I = pageIndex(F || null);
     const all = [];
@@ -2176,6 +2192,7 @@
   // starting with it, then holding it; letter case ignored). A ref that is not a
   // heading reads the section it is in, and says so.
   lite.section = (n, from, doc, F, name) => {
+    ensureMut();
     if (!RJ) return off();
     const I = pageIndex(F || null);
     let i = -1, note = null;
@@ -2970,11 +2987,12 @@
   lite.cancelWaits = () => { for (const f of [...watches]) f(false); return { ok: true }; };
   // r9t frames: lite calls this in every frame when an action starts elsewhere, so a
   // later wait here counts only text that appears after it (as for the frame's own actions).
-  lite.mark = () => { actText = visText(); replyText = null; touched.clear(); noteTouched = !!TRK; return { ok: true }; };
+  lite.mark = () => { ensureMut(); actText = visText(); replyText = null; touched.clear(); noteTouched = !!TRK; return { ok: true }; };
 
   // Stand-alone wait. mode: 'after' (default: ignore text that was there before the
   // last action), 'now' (any visible copy counts), 'new' (a new page: any copy counts).
   lite.wait = (text, gone, mode, ms, exact) => {
+    ensureMut();
     const t = fold(norm(text), exact);
     const vt = fold(visText(), exact);
     let base = 0;
@@ -3290,13 +3308,14 @@
     }
     return { ok: true, info: out };
   };
-  lite.names = (arg) => { const { hits, near, hidden, loose, risky } = nameHits(arg); return { hits: hits.map((x) => ({ ref: x.ref, line: x.line, loose: !!loose })), near: near.slice(0, 8).map((x) => x.line).concat(hidden), risky: risky ? risky.word : undefined }; };
+  lite.names = (arg) => { ensureMut(); const { hits, near, hidden, loose, risky } = nameHits(arg); return { hits: hits.map((x) => ({ ref: x.ref, line: x.line, loose: !!loose })), near: near.slice(0, 8).map((x) => x.line).concat(hidden), risky: risky ? risky.word : undefined }; };
 
   // One action. Checks the target, records the "before" state, then acts. lite then
   // waits for the page to settle and calls lite.changes().
   // prod3 (fault D2): while lite itself types or clicks, the edit watcher (FRAME_WATCH_JS,
   // same isolated world) does not take the page's trusted input events for the owner's.
   lite.act = (...a) => {
+    ensureMut();
     if (P3) window.__liteAgentTyping = true;
     try { return actInner(...a); } finally { window.__liteAgentTyping = false; syncFocus(); }
   };
@@ -3877,6 +3896,7 @@
 
   // What changed since lite.act. Lists are cut to keep replies short.
   lite.changes = (fast) => {
+    ensureMut();
     if (!before) return {};
     replyText = visText();
     const b = before, a = state();
@@ -4069,6 +4089,7 @@
   // snapshot lines, with {f: j} where its own child frame j sits. At most 200,000
   // characters of text.
   lite.frameDump = (ids) => {
+    ensureMut();
     const I = pageIndex(null);
     const blocks = [], slots = I.slots || [];
     let si = 0, size = 0;

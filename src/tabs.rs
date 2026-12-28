@@ -1039,6 +1039,23 @@ impl App {
     /// URL and filled the opened page instead. Such a tab's queued load is replaced by
     /// `u`, so the queue loads `u` and nothing loads over it later.
     pub(crate) fn load_in(&self, id: u32, v: &WebView, u: &str) {
+        // Navigating from a crashed tab replaces the dead view and clears the crash overlay.
+        if self.with(id, |t| t.state == State::Crashed).unwrap_or(false) {
+            self.with(id, |t| {
+                t.crash_note = None;
+                t.crash_why = None;
+                t.held_post = false;
+                t.session = None;
+                t.reloading = false;
+                t.committed_uri.clear();
+                t.uri = u.to_string();
+                t.state = State::Asleep;
+                t.crash_box.set_visible(false);
+            });
+            self.spawn_view(id, Load::Uri(u.to_string()));
+            self.refresh_chrome();
+            return;
+        }
         {
             let queued = self.with(id, |t| {
                 if t.pending.is_some() {
@@ -1651,6 +1668,23 @@ impl App {
 
     /// Load `u` in the shown tab `id` if it is still the empty one of `show_unloaded`.
     pub fn load_unloaded(&self, id: u32, u: &str) -> bool {
+        let crashed = self.with(id, |t| t.state == State::Crashed && t.view.is_none()).unwrap_or(false);
+        if crashed {
+            self.with(id, |t| {
+                t.crash_note = None;
+                t.crash_why = None;
+                t.held_post = false;
+                t.session = None;
+                t.reloading = false;
+                t.committed_uri.clear();
+                t.uri = u.to_string();
+                t.state = State::Asleep;
+                t.crash_box.set_visible(false);
+            });
+            self.spawn_view(id, Load::Uri(u.to_string()));
+            self.refresh_chrome();
+            return true;
+        }
         let empty = self.with(id, |t| t.state == State::Asleep && t.view.is_none() && t.session.is_none() && t.uri == "about:blank").unwrap_or(false);
         if empty {
             self.with(id, |t| t.uri = u.to_string());

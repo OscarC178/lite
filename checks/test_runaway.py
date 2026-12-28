@@ -313,7 +313,18 @@ def peak():
             n = loads("/run"); x, y = m["buttons"][0]["at"]; IN.click(x + 1, y + 26); wait(lambda: loads("/run") > n, 5); wait(lambda: l.crash().get("open"), 15); time.sleep(.5)
 
 
-ALL = ["person", "agent", "loop", "heal", "two", "calm", "picture", "png", "peak"]
+def nav_after_crash():
+    """Typing a new address into the bar on a crashed tab clears the crash card and loads the new page."""
+    with Lite("navcrash", **guard()) as l:
+        l("look", C + "/tag"); SEEN.clear(); l("open", A + "/run")
+        wait(lambda: loads("/run") == 2 and l.crash().get("open"), 20); time.sleep(.3)
+        check("nav_after_crash: crashed tab shows the crash card first", l.crash().get("open") is True, l.crash())
+        l.ui("ui-type", A + "/tag"); l.ui("ui-key", "Return")
+        ok = wait(lambda: not l.crash().get("open") and loads("/tag") >= 1 and "crashed" not in (l.all()[l.shown()].get("state", "") if l.all() else ""), 8)
+        check("nav_after_crash: typing a new URL hides the crash card and loads it", ok, (l.crash(), l.all(), loads("/tag")))
+
+
+ALL = ["person", "agent", "loop", "heal", "two", "calm", "picture", "png", "peak", "nav_after_crash"]
 if __name__ == "__main__":
     for n in (1, 2, 3):
         s = http.server.ThreadingHTTPServer((f"127.0.0.{n}", PORT), H); s.daemon_threads = True; threading.Thread(target=s.serve_forever, daemon=True).start()
