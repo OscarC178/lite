@@ -226,8 +226,15 @@ pub fn build() -> Ui {
     bmbar.set_visible(false);
     BMBAR.with(|b| *b.borrow_mut() = Some(bmbar.clone()));
 
-    let top_strip_slot = gtk4::Box::new(gtk4::Orientation::Horizontal, 0);
+    let top_strip_slot = gtk4::Box::new(gtk4::Orientation::Horizontal, 2);
     top_strip_slot.append(&strip_scroll);
+    let strip_new = gtk4::Button::from_icon_name("list-add-symbolic");
+    strip_new.add_css_class("flat");
+    strip_new.add_css_class("sidebar-btn");
+    strip_new.set_tooltip_text(Some("New tab (Ctrl+T)"));
+    strip_new.set_valign(gtk4::Align::Center);
+    strip_new.set_margin_end(6);
+    top_strip_slot.append(&strip_new);
 
     // Phase 2 (#28): Vertical sidebar container (hidden in horizontal mode).
     let sidebar = gtk4::Box::new(gtk4::Orientation::Vertical, 4);
@@ -292,6 +299,7 @@ pub fn build() -> Ui {
             strip_scroll,
             strip: strip.clone(),
             top_slot: top_strip_slot,
+            strip_new,
             side_slot,
             sidebar: sidebar.clone(),
             side_title,
@@ -314,6 +322,7 @@ struct LayoutUi {
     strip_scroll: gtk4::ScrolledWindow,
     strip: gtk4::Box,
     top_slot: gtk4::Box,
+    strip_new: gtk4::Button,
     side_slot: gtk4::Box,
     sidebar: gtk4::Box,
     side_title: gtk4::Label,
@@ -932,7 +941,7 @@ pub fn connect(app: &Rc<App>, ui_reload: &gtk4::Button, new_tab: &gtk4::Button) 
     });
 }
 
-fn open_new_tab(a: &App) {
+pub fn open_new_tab(a: &App) {
     let u = crate::home::new_tab_url();
     let id = a.open(&u);
     if crate::home::enabled() && crate::prefs::focus_main_search() && u != "about:blank" {
@@ -2243,6 +2252,10 @@ fn sidebar_controls(app: &Rc<App>) {
 
     let Some(lui) = LAYOUT_UI.with(|l| l.borrow().clone()) else { return };
     let me = app.me.clone();
+    lui.strip_new.connect_clicked(move |_| {
+        if let Some(a) = me.upgrade() { open_new_tab(&a); }
+    });
+    let me = app.me.clone();
     lui.side_new.connect_clicked(move |_| {
         if let Some(a) = me.upgrade() { open_new_tab(&a); }
     });
@@ -2322,7 +2335,7 @@ pub fn apply_tab_layout(a: &App) {
         apply_sidebar_width(a);
     } else {
         if lui.strip_scroll.parent().is_none() {
-            lui.top_slot.append(&lui.strip_scroll);
+            lui.top_slot.prepend(&lui.strip_scroll);
         }
         lui.strip.set_orientation(gtk4::Orientation::Horizontal);
         lui.strip.remove_css_class("vertical");

@@ -292,6 +292,33 @@ def main():
         )
         sp_closed = sock_call(sock, "ui-split-ping", "close")
         check("16: Split View closes cleanly", sp_closed.get("open") is False, sp_closed)
+
+        # Test new tab opens Lite Home page, and closing all tabs opens Home screen view.
+        nt = sock_call(sock, "ui-new-tab")
+        time.sleep(1.5)
+        nt_q = sock_call(sock, "query", "#q", "--attrs")
+        nt_sp = sock_call(sock, "query", ".split-card", "--attrs")
+        nt_sc = sock_call(sock, "query", "#sc-trackers", "--attrs")
+        check(
+            "17: New tab (ui-new-tab) opens Home page with #q, Split Workspaces, and Scorecard",
+            nt.get("ok") is True and nt_q.get("count") == 1 and nt_sp.get("count", 0) >= 1 and nt_sc.get("count") == 1,
+            (nt, nt_q, nt_sp, nt_sc),
+        )
+
+        # Close every open tab down to zero and confirm Home opens automatically.
+        all_tabs = sock_call(sock, "tabs").get("tabs", [])
+        for t in all_tabs:
+            sock_call(sock, "close", str(t["id"]))
+        time.sleep(1.5)
+        after_tabs = sock_call(sock, "tabs").get("tabs", [])
+        last_q = sock_call(sock, "query", "#q", "--attrs")
+        check(
+            "18: Closing all tabs to final tab automatically opens Home screen view",
+            len(after_tabs) == 1
+            and "home.html" in (after_tabs[0].get("uri") or after_tabs[0].get("title") or "").lower()
+            or (len(after_tabs) == 1 and last_q.get("count") == 1),
+            (after_tabs, last_q),
+        )
     finally:
         stop_unit()
         shutil.rmtree(tmp, ignore_errors=True)

@@ -2624,6 +2624,9 @@ impl App {
                     if a.current.get() == Some(id) {
                         a.refresh_chrome();
                         let u = v.uri().map(|s| s.to_string()).unwrap_or_default();
+                        if crate::home::is_home_url(&u) {
+                            crate::ui::push_home_update(&a);
+                        }
                         let should_focus_q = crate::home::is_home_url(&u)
                             && crate::prefs::focus_main_search()
                             && a.with(id, |t| std::mem::take(&mut t.focus_home_search)).unwrap_or(false)
@@ -2677,6 +2680,9 @@ impl App {
                     if a.current.get() == Some(id) {
                         a.refresh_chrome();
                         let u = v.uri().map(|s| s.to_string()).unwrap_or_default();
+                        if crate::home::is_home_url(&u) {
+                            crate::ui::push_home_update(&a);
+                        }
                         let should_focus_q = crate::home::is_home_url(&u)
                             && crate::prefs::focus_main_search()
                             && a.with(id, |t| std::mem::take(&mut t.focus_home_search)).unwrap_or(false)
@@ -4058,6 +4064,7 @@ const SPLIT_PING_ID: u32 = u32::MAX - 1;
         let back = t.opener.filter(|_| t.popup);
         self.stack.remove(&t.page);
         self.strip.remove(&t.button);
+        let had_owner = t.owner.is_some();
         let gate_why = if t.view.is_some() { self.end_blocked_tab(&t) } else { None };
         if let Some(why) = gate_why.filter(|_| !self.quitting.get()) {
             // prod6 (priority 1): the tab disappears now; its process is stopped only once
@@ -4092,6 +4099,21 @@ const SPLIT_PING_ID: u32 = u32::MAX - 1;
             };
             if let Some(n) = next {
                 self.show(n, None);
+            } else if !self.quitting.get()
+                && self.tabs.borrow().is_empty()
+                && !crate::signed::agent_only()
+                && !crate::ui::is_incognito()
+                && crate::home::enabled()
+                && !had_owner
+            {
+                let me = self.me.clone();
+                glib::idle_add_local_once(crate::control::g0("tabs.rs close_last_home", move || {
+                    if let Some(a) = me.upgrade() {
+                        if !a.quitting.get() && a.tabs.borrow().is_empty() {
+                            crate::ui::open_new_tab(&a);
+                        }
+                    }
+                }));
             }
         }
         true
@@ -5739,7 +5761,13 @@ const SPLIT_PING_ID: u32 = u32::MAX - 1;
         }
         match r.cmd.as_str() {
             "open" => {
-                let u = r.args.first().cloned().unwrap_or_else(|| "about:blank".into());
+                let u = r.args.first().cloned().unwrap_or_else(|| {
+                    if r.session.is_none() {
+                        crate::home::new_tab_url()
+                    } else {
+                        "about:blank".into()
+                    }
+                });
                 record_agent_search(&u);
                 // prod8: room first, under the default session's cap.
                 let room = if r.session.is_none() { self.default_room() } else { None };
@@ -6210,6 +6238,11 @@ const SPLIT_PING_ID: u32 = u32::MAX - 1;
             }
             "ui-palette" if r.session.is_none() => reply(crate::ui::test_palette(self, &r.args)),
             "ui-layout" if r.session.is_none() => reply(crate::ui::test_layout(self, &r.args)),
+            "ui-new-tab" if r.session.is_none() => {
+                crate::ui::open_new_tab(self);
+                let id = self.current.get();
+                reply(serde_json::json!({"ok": true, "tab": id}))
+            }
             "ui-split-ping" if r.session.is_none() => {
                 if let Some(u) = r.args.first().map(|s| s.as_str()) {
                     if u == "close" {
