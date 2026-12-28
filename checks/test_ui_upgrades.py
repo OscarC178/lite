@@ -277,6 +277,21 @@ def main():
             and lay_h.get("stack_headers", 0) == 0,
             lay_h,
         )
+
+        # Test Split View web process survives sweep past the 8-second window!
+        sock_call(sock, "ui-split-ping", article_url)
+        time.sleep(2.0)
+        # Navigate main tab to trigger sweep_soon().
+        sock_call(sock, "go", article_url_2)
+        time.sleep(9.0)
+        sp_alive = sock_call(sock, "ui-split-ping")
+        check(
+            "15: Split View web process stays alive & responsive past sweep window",
+            sp_alive.get("ok") is True and sp_alive.get("open") is True and sp_alive.get("alive") is True,
+            sp_alive,
+        )
+        sp_closed = sock_call(sock, "ui-split-ping", "close")
+        check("16: Split View closes cleanly", sp_closed.get("open") is False, sp_closed)
     finally:
         stop_unit()
         shutil.rmtree(tmp, ignore_errors=True)

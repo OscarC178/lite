@@ -3346,14 +3346,24 @@ impl App {
         }
     }
 
-    /// Awake, connected tabs other than `id`, with their views (to be pinged).
+/// Synthetic ID representing the Split View secondary WebView during sweep/recheck pings.
+const SPLIT_PING_ID: u32 = u32::MAX - 1;
+
+/// Awake, connected tabs other than `id`, with their views (to be pinged).
     fn others_awake(&self, id: u32) -> Vec<(u32, WebView)> {
-        self.tabs
+        let mut out: Vec<(u32, WebView)> = self
+            .tabs
             .borrow()
             .iter()
             .filter(|t| t.id != id && t.state == State::Awake && t.connected)
             .filter_map(|t| t.view.clone().map(|v| (t.id, v)))
-            .collect()
+            .collect();
+        if id != Self::SPLIT_PING_ID {
+            if let Some(sv) = crate::ui::split_web_view() {
+                out.push((Self::SPLIT_PING_ID, sv));
+            }
+        }
+        out
     }
 
     /// Ask every tab in `asks` to run "1"; call `done` with the ids that answered
@@ -3515,12 +3525,19 @@ impl App {
     /// answered both times.
     fn recheck(&self, ids: Vec<u32>, done: impl FnOnce(Vec<u32>) + 'static) {
         let views = |a: &Self, ids: &[u32]| -> Vec<(u32, WebView)> {
-            a.tabs
+            let mut out: Vec<(u32, WebView)> = a
+                .tabs
                 .borrow()
                 .iter()
                 .filter(|t| ids.contains(&t.id) && t.state == State::Awake && t.connected)
                 .filter_map(|t| t.view.clone().map(|v| (t.id, v)))
-                .collect()
+                .collect();
+            if ids.contains(&Self::SPLIT_PING_ID) {
+                if let Some(sv) = crate::ui::split_web_view() {
+                    out.push((Self::SPLIT_PING_ID, sv));
+                }
+            }
+            out
         };
         let first = views(self, &ids);
         if first.is_empty() {
@@ -4428,7 +4445,7 @@ impl App {
             return;
         }
         let busy = self.tabs.borrow().iter().any(|t| t.view.as_ref().map(|v| v.is_loading()).unwrap_or(false) || (t.state == State::Awake && !t.confirmed));
-        if busy || self.placing.borrow().is_some() {
+        if busy || self.placing.borrow().is_some() || crate::ui::split_web_view().is_some() {
             return;
         }
         self.quiet_done.set(true);
@@ -4485,11 +4502,19 @@ impl App {
         }));
     }
 
+    /// Drop any sweep ownership entry belonging to the closed Split View pane so its
+    /// web process can be reclaimed cleanly.
+    pub fn clear_split_sweep(&self) {
+        self.sweep_used.borrow_mut().retain(|_, (t, _)| *t != Self::SPLIT_PING_ID);
+        self.sweep_soon(1000, 0);
+    }
+
     /// Is any tab between two pages, starting or closing?
     fn sweep_blocked(&self) -> bool {
         self.placing.borrow().is_some()
             || !self.queue.borrow().is_empty()
             || !self.closing.borrow().is_empty()
+            || crate::ui::split_web_view().map(|v| v.is_loading()).unwrap_or(false)
             || self.tabs.borrow().iter().any(|t| {
                 // A tab can be frozen while its next page is on the way in another process,
                 // and for 400 ms after freezing lite is still checking that it froze the
@@ -4575,7 +4600,17 @@ impl App {
         all.pop(); // the youngest: WebKit's spare process, or the page that just arrived
         let claimed: Vec<i32> = self.tabs.borrow().iter().filter(|t| t.confirmed).flat_map(|t| t.web_pids.clone()).collect();
         let used = self.sweep_used.borrow().clone();
-        let holds = |p: i32| used.get(&p).map(|(t, g)| self.with(*t, |x| x.nav_gen as u64 == *g && x.state == State::Awake).unwrap_or(false)).unwrap_or(false);
+        let holds = |p: i32| {
+            used.get(&p)
+                .map(|(t, g)| {
+                    if *t == Self::SPLIT_PING_ID {
+                        crate::ui::split_web_view().is_some()
+                    } else {
+                        self.with(*t, |x| x.nav_gen as u64 == *g && x.state == State::Awake).unwrap_or(false)
+                    }
+                })
+                .unwrap_or(false)
+        };
         let known: Vec<u32> = used.iter().filter(|(p, _)| holds(**p)).map(|(_, (t, _))| *t).collect();
         let mut cand: Vec<i32> = all.into_iter().filter(|p| !claimed.contains(p) && !holds(*p)).collect();
         // A process in a tprobeN group is frozen there by another check that is waiting for
@@ -4670,7 +4705,9 @@ impl App {
                     // Answers again now that it runs: that tab uses it. Otherwise the page
                     // was only busy, and the process is looked at again later.
                     if let Some(t) = back.first() {
-                        if let Some(g) = a.with(*t, |x| x.nav_gen as u64) {
+                        if *t == Self::SPLIT_PING_ID {
+                            a.sweep_used.borrow_mut().insert(pid, (Self::SPLIT_PING_ID, 0));
+                        } else if let Some(g) = a.with(*t, |x| x.nav_gen as u64) {
                             a.sweep_used.borrow_mut().insert(pid, (*t, g));
                         }
                         a.sweep_step(tries, seen);
@@ -6173,6 +6210,44 @@ impl App {
             }
             "ui-palette" if r.session.is_none() => reply(crate::ui::test_palette(self, &r.args)),
             "ui-layout" if r.session.is_none() => reply(crate::ui::test_layout(self, &r.args)),
+            "ui-split-ping" if r.session.is_none() => {
+                if let Some(u) = r.args.first().map(|s| s.as_str()) {
+                    if u == "close" {
+                        if crate::ui::split_web_view().is_some() {
+                            crate::ui::toggle_split(self, None);
+                        }
+                        return reply(serde_json::json!({"ok": true, "open": false}));
+                    }
+                    crate::ui::toggle_split(self, Some(u));
+                    return reply(serde_json::json!({"ok": true, "open": true, "uri": u}));
+                }
+                let Some(sv) = crate::ui::split_web_view() else {
+                    return reply(serde_json::json!({"ok": true, "open": false, "alive": false}));
+                };
+                let uri = sv.uri().map(|s| s.to_string()).unwrap_or_default();
+                let done = Rc::new(Cell::new(false));
+                let d2 = done.clone();
+                let r_ok = r.reply.clone();
+                let uri_ok = uri.clone();
+                sv.evaluate_javascript(
+                    "1+1",
+                    Some(WORLD),
+                    None,
+                    None::<&gio::Cancellable>,
+                    move |res| {
+                        if !d2.replace(true) {
+                            let alive = res.is_ok();
+                            let _ = r_ok.send(serde_json::json!({"ok": true, "open": true, "alive": alive, "uri": uri_ok}));
+                        }
+                    },
+                );
+                let r_to = r.reply.clone();
+                glib::timeout_add_local_once(Duration::from_millis(1500), move || {
+                    if !done.replace(true) {
+                        let _ = r_to.send(serde_json::json!({"ok": true, "open": true, "alive": false, "uri": uri, "timeout": true}));
+                    }
+                });
+            }
             // Tests only: what the profile button's menu shows. It opens nothing.
             "ui-profile" if r.session.is_none() || crate::signed::agent_only() => reply(crate::ui::test_profile(self)),
             "ui-shot" => reply(crate::ui::test_shot(self, r.args.first().map(|s| s.as_str()).unwrap_or(""))),

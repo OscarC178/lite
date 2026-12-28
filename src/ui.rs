@@ -1959,6 +1959,11 @@ pub fn launch_incognito() {
         .spawn();
 }
 
+/// Current Split View secondary WebView, if Split View is open.
+pub fn split_web_view() -> Option<webkit6::WebView> {
+    SPLIT_VIEW.with(|s| s.borrow().as_ref().map(|x| x.1.clone()))
+}
+
 /// Toggle side-by-side split pane using a secondary WebView that shares the window's session.
 /// Closing destroys the WebView and frees its memory immediately.
 pub fn toggle_split(a: &App, url: Option<&str>) {
@@ -1974,6 +1979,7 @@ pub fn toggle_split(a: &App, url: Option<&str>) {
         paned.set_end_child(None::<&gtk4::Widget>);
         let _ = box_w;
         SPLIT_VIEW.with(|s| *s.borrow_mut() = None);
+        a.clear_split_sweep();
         return;
     }
     let start_url = url.map(to_url).unwrap_or_else(|| crate::bookmarks::split_preset()[1].clone());
@@ -2047,7 +2053,9 @@ pub fn toggle_split(a: &App, url: Option<&str>) {
     wv.connect_uri_notify(move |w| {
         if let (Some(e), Some(u)) = (e2.upgrade(), w.uri()) {
             let shown = crate::localmedia::display_uri(&u).unwrap_or_else(|| u.to_string());
-            e.set_text(&shown);
+            if !shown.is_empty() {
+                e.set_text(&shown);
+            }
         }
     });
     let wv2 = wv.downgrade();
@@ -2124,8 +2132,40 @@ pub fn toggle_split(a: &App, url: Option<&str>) {
             toggle_split(&a, None);
         }
     });
+    let overlay = gtk4::Overlay::new();
+    overlay.set_child(Some(&wv));
+    overlay.set_vexpand(true);
+    overlay.set_hexpand(true);
+
+    let crash_box = gtk4::Box::new(gtk4::Orientation::Vertical, 10);
+    crash_box.add_css_class("crash");
+    crash_box.set_halign(gtk4::Align::Center);
+    crash_box.set_valign(gtk4::Align::Center);
+    crash_box.append(&gtk4::Label::new(Some("This split pane stopped responding.")));
+    let crash_reload = gtk4::Button::with_label("Reload");
+    let wv_cr = wv.downgrade();
+    let cb_cr = crash_box.downgrade();
+    crash_reload.connect_clicked(move |_| {
+        if let Some(cb) = cb_cr.upgrade() { cb.set_visible(false); }
+        if let Some(w) = wv_cr.upgrade() { w.reload(); }
+    });
+    crash_box.append(&crash_reload);
+    crash_box.set_visible(false);
+    overlay.add_overlay(&crash_box);
+
+    let cb_term = crash_box.downgrade();
+    wv.connect_web_process_terminated(move |_, _| {
+        if let Some(cb) = cb_term.upgrade() { cb.set_visible(true); }
+    });
+    let cb_load = crash_box.downgrade();
+    wv.connect_load_changed(move |_, ev| {
+        if matches!(ev, webkit6::LoadEvent::Started | webkit6::LoadEvent::Committed) {
+            if let Some(cb) = cb_load.upgrade() { cb.set_visible(false); }
+        }
+    });
+
     right.append(&sbar);
-    right.append(&wv);
+    right.append(&overlay);
     paned.set_end_child(Some(&right));
     let width = a.win.width();
     if width > 200 {
