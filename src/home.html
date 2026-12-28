@@ -213,21 +213,63 @@ function go(url) {
   window.location.href = url;
 }
 
+function encodeFilePath(p) {
+  return p.split('/').map(encodeURIComponent).join('/');
+}
+function localFileTarget(raw) {
+  let s = raw.trim();
+  if (s.length >= 2 && ((s.startsWith('"') && s.endsWith('"')) || (s.startsWith("'") && s.endsWith("'")))) {
+    const inner = s.slice(1, -1).trim();
+    if (/^(\/|~\/?|file:)/i.test(inner)) s = inner;
+  }
+  if (/^file:/i.test(s)) {
+    const after = s.slice(5);
+    if (after.startsWith('//') && !after.startsWith('///')) {
+      const rest = after.slice(2);
+      const slash = rest.indexOf('/');
+      const host = slash === -1 ? rest : rest.slice(0, slash);
+      const tail = slash === -1 ? '' : rest.slice(slash + 1);
+      if (host && host.toLowerCase() !== 'localhost') {
+        const cand = tail ? '/' + host + '/' + tail : '/' + host;
+        return 'file://' + encodeFilePath(cand);
+      }
+    }
+    if (after.startsWith('///')) {
+      return 'file://' + encodeFilePath('/' + after.slice(3));
+    }
+    return s;
+  }
+  if (s.startsWith('/') && !s.startsWith('//')) {
+    return 'file://' + encodeFilePath(s);
+  }
+  if ((s === '~' || s.startsWith('~/')) && data.home) {
+    const rest = s === '~' ? '' : s.slice(2);
+    const base = String(data.home).replace(/\/+$/, '');
+    const full = rest ? base + '/' + rest : base;
+    return 'file://' + encodeFilePath(full);
+  }
+  return null;
+}
+
 function buildActions(term) {
   const t = term.trim();
   const tl = t.toLowerCase();
   const list = [];
 
   if (t) {
-    const looksUrl = /^https?:\/\//i.test(t) || (/^[^\s]+\.[^\s]{2,}$/.test(t) && !t.includes(' '));
-    if (looksUrl) {
+    const localTarget = localFileTarget(t);
+    const looksUrl = !localTarget && (/^https?:\/\//i.test(t) || (/^[^\s]+\.[^\s]{2,}$/.test(t) && !t.includes(' ')));
+    if (localTarget) {
+      list.push({ ico: '📄', pin: true, title: 'Open file ' + t, sub: localTarget, end: 'Enter', run: () => go(localTarget) });
+    } else if (looksUrl) {
       const target = /^https?:\/\//i.test(t) ? t : 'https://' + t;
-      list.push({ ico: '↗', title: 'Open ' + t, sub: target, end: 'Enter', run: () => go(target) });
+      list.push({ ico: '↗', pin: true, title: 'Open ' + t, sub: target, end: 'Enter', run: () => go(target) });
     }
-    list.push({ ico: '⌕', title: 'Search DuckDuckGo for “' + t + '”', sub: 'Private web search', end: looksUrl ? 'Search' : 'Enter', run: () => go('https://duckduckgo.com/?q=' + encodeURIComponent(t)) });
+    list.push({ ico: '⌕', pin: true, title: 'Search DuckDuckGo for “' + t + '”', sub: 'Private web search', end: (localTarget || looksUrl) ? 'Search' : 'Enter', run: () => go('https://duckduckgo.com/?q=' + encodeURIComponent(t)) });
   }
 
   const splitPair = (data.split || ['https://x.com', 'https://claude.ai']).map(hostOf).join(' + ');
+  list.push({ ico: '📄', title: 'Open local file…', sub: 'HTML, video, image, or PDF from disk', end: 'Ctrl+O', run: () => go('lite-action://open-file') });
   list.push({ ico: '▥', title: 'Open split view (' + splitPair + ')', sub: 'Side-by-side workspace preset', end: 'Ctrl+Shift+S', run: () => go('lite-action://split-preset') });
   list.push({ ico: '◫', title: 'New Incognito window', sub: 'Zero history, cookies, or cache saved', end: 'Ctrl+Shift+N', run: () => go('lite-action://incognito') });
   list.push({ ico: '⏱', title: 'Open full history', sub: (data.historyCount || 0) + ' saved pages', end: 'Ctrl+H', run: () => go('lite-action://history') });
@@ -241,7 +283,7 @@ function buildActions(term) {
   });
 
   if (!tl) return list.slice(0, 7);
-  return list.filter(x => x.ico === '↗' || x.ico === '⌕' || x.title.toLowerCase().includes(tl) || x.sub.toLowerCase().includes(tl)).slice(0, 9);
+  return list.filter(x => x.pin || x.title.toLowerCase().includes(tl) || x.sub.toLowerCase().includes(tl)).slice(0, 9);
 }
 
 function renderActions() {

@@ -70,6 +70,7 @@ pub fn data_script() -> String {
         "history": hist,
         "historyCount": total_hist,
         "split": split,
+        "home": std::env::var("HOME").unwrap_or_default(),
     });
     format!("window.__LITE_HOME__ = {payload};")
 }

@@ -2878,6 +2878,7 @@ impl App {
                             d.ignore();
                             if crate::home::is_home_url(&from) {
                                 match u.trim() {
+                                    "lite-action://open-file" => crate::ui::open_file_dialog(&a),
                                     "lite-action://split-preset" => crate::ui::open_split_preset(&a),
                                     "lite-action://incognito" => crate::ui::launch_incognito(),
                                     "lite-action://history" => if crate::history::enabled() { crate::ui::history_window(&a) },

@@ -310,11 +310,95 @@ fn close(a: &str, b: &str) -> bool {
     d + (x.len() - i) + (y.len() - j) <= 1
 }
 
-/// Turn what the user typed into a URL: keep URLs, add https:// to bare hosts,
-/// send everything else to a search page.
+/// Convert a local filesystem path into a properly percent-encoded `file:///` URI.
+fn path_to_file_uri(path: &std::path::Path) -> String {
+    gtk4::gio::File::for_path(path).uri().to_string()
+}
+
+/// Resolve a local path or `file:` reference into a `file:///` URI when `s` refers to one.
+/// Strips one pair of matching outer quotes only if the inner text looks like a local path or `file:`.
+fn local_file_url(s: &str) -> Option<String> {
+    let mut s = s.trim();
+    if s.len() >= 2
+        && ((s.starts_with('"') && s.ends_with('"')) || (s.starts_with('\'') && s.ends_with('\'')))
+    {
+        let inner = s[1..s.len() - 1].trim();
+        let inner_file = inner.len() >= 5
+            && inner.as_bytes()[..5].eq_ignore_ascii_case(b"file:");
+        if inner.starts_with('/')
+            || inner.starts_with("~/")
+            || inner == "~"
+            || inner.starts_with("./")
+            || inner.starts_with("../")
+            || inner_file
+        {
+            s = inner;
+        }
+    }
+
+    // Case 1: explicit `file:` scheme (including accidental 2-slash `file://home/...`).
+    if s.len() >= 5 && s.as_bytes()[..5].eq_ignore_ascii_case(b"file:") {
+        let after = &s[5..];
+        if let Some(rest) = after.strip_prefix("//") {
+            if !rest.starts_with('/') {
+                let (host, tail) = rest.split_once('/').unwrap_or((rest, ""));
+                if !host.is_empty() && !host.eq_ignore_ascii_case("localhost") {
+                    let cand = if tail.is_empty() {
+                        format!("/{host}")
+                    } else {
+                        format!("/{host}/{tail}")
+                    };
+                    return Some(path_to_file_uri(std::path::Path::new(&cand)));
+                }
+            }
+        }
+        if !s.chars().any(char::is_whitespace) && glib::Uri::parse(s, glib::UriFlags::NONE).is_ok() {
+            return Some(s.to_string());
+        }
+        if after.starts_with("///") {
+            return Some(path_to_file_uri(std::path::Path::new(&s[7..])));
+        }
+        return Some(s.to_string());
+    }
+
+    // Case 2: absolute filesystem path (ignore protocol-relative `//host`).
+    if s.starts_with('/') && !s.starts_with("//") {
+        return Some(path_to_file_uri(std::path::Path::new(s)));
+    }
+
+    // Case 3: home-relative path (`~` or `~/...`).
+    if s == "~" || s.starts_with("~/") {
+        if let Some(home) = std::env::var_os("HOME") {
+            let mut p = std::path::PathBuf::from(home);
+            if let Some(rest) = s.strip_prefix("~/") {
+                if !rest.is_empty() {
+                    p.push(rest);
+                }
+            }
+            return Some(path_to_file_uri(&p));
+        }
+    }
+
+    // Case 4: explicit relative path (`./...` or `../...`).
+    if s.starts_with("./") || s.starts_with("../") {
+        if let Ok(cwd) = std::env::current_dir() {
+            let joined = cwd.join(s);
+            let abs = std::fs::canonicalize(&joined).unwrap_or(joined);
+            return Some(path_to_file_uri(&abs));
+        }
+    }
+
+    None
+}
+
+/// Turn what the user typed into a URL: resolve local file paths, keep URLs,
+/// add https:// to bare hosts, send everything else to a search page.
 pub fn to_url(s: &str) -> String {
     let s = s.trim();
-    if s.contains("://") || s.starts_with("about:") || s.starts_with("file:") {
+    if let Some(u) = local_file_url(s) {
+        return u;
+    }
+    if s.contains("://") || s.starts_with("about:") {
         return s.to_string();
     }
     if !s.contains(' ') && (s.contains('.') || s.starts_with("localhost")) {
@@ -322,6 +406,24 @@ pub fn to_url(s: &str) -> String {
         return format!("{scheme}://{s}");
     }
     format!("https://duckduckgo.com/html/?q={}", glib::Uri::escape_string(s, None, false))
+}
+
+/// Resolve a CLI argument into a URL, also treating an existing relative path as a local file.
+pub fn cli_to_url(s: &str) -> String {
+    let t = s.trim();
+    if let Some(u) = local_file_url(t) {
+        return u;
+    }
+    if !t.is_empty() && !t.contains("://") && !t.starts_with("about:") {
+        let p = std::path::Path::new(t);
+        if p.exists() {
+            let abs = std::fs::canonicalize(p)
+                .or_else(|_| std::env::current_dir().map(|cwd| cwd.join(p)))
+                .unwrap_or_else(|_| p.to_path_buf());
+            return path_to_file_uri(&abs);
+        }
+    }
+    to_url(t)
 }
 
 /// Widgets for one tab: stack page (overlay with crash box) and strip button.
@@ -636,7 +738,7 @@ pub fn connect(app: &Rc<App>, ui_reload: &gtk4::Button, new_tab: &gtk4::Button) 
     }
     refresh_bookmarks_bar(app);
     click_selects_all(app);
-    // Keys: Ctrl+T new tab, Ctrl+W close, Ctrl+L address, Ctrl+Tab next tab, Ctrl+M mute,
+    // Keys: Ctrl+T new tab, Ctrl+W close, Ctrl+L address, Ctrl+O open file, Ctrl+Tab next tab, Ctrl+M mute,
     // Ctrl+R and F5 reload, Alt+Left/Right. Taken before the page or the address bar sees them.
     let keys = gtk4::EventControllerKey::new();
     keys.set_propagation_phase(gtk4::PropagationPhase::Capture);
@@ -683,6 +785,7 @@ pub fn connect(app: &Rc<App>, ui_reload: &gtk4::Button, new_tab: &gtk4::Button) 
             }
             // prod1 (problem 2): Ctrl+H opens the history window.
             gdk::Key::h if ctrl && crate::history::enabled() => history_window(&a),
+            gdk::Key::o if ctrl && !shift => open_file_dialog(&a),
             gdk::Key::d if ctrl && !shift && !is_incognito() => toggle_current_bookmark(&a),
             gdk::Key::n | gdk::Key::N if ctrl && shift => launch_incognito(),
             gdk::Key::s | gdk::Key::S if ctrl && shift => toggle_split(&a, None),
@@ -719,6 +822,23 @@ fn select_bar(a: &App) {
     a.addr.grab_focus();
     addr_fresh();
     a.addr.select_region(0, -1);
+}
+
+/// Open a native file picker and load the chosen file in the current tab.
+pub fn open_file_dialog(a: &App) {
+    let dialog = gtk4::FileDialog::builder()
+        .title("Open local file")
+        .modal(true)
+        .build();
+    let me = a.me.clone();
+    dialog.open(Some(&a.win), None::<&gtk4::gio::Cancellable>, move |res| {
+        if let Ok(file) = res {
+            let uri = file.uri().to_string();
+            if let Some(a) = me.upgrade() {
+                submit(&a, &uri);
+            }
+        }
+    });
 }
 
 thread_local! {
@@ -1320,6 +1440,10 @@ fn menu_button(app: &Rc<App>) {
             col.append(&b);
         };
 
+        let m = a.me.clone();
+        add_btn(&col, "Open file… (Ctrl+O)", Box::new(move || {
+            if let Some(a) = m.upgrade() { open_file_dialog(&a); }
+        }));
         if crate::history::enabled() {
             let m = a.me.clone();
             add_btn(&col, "History (Ctrl+H)", Box::new(move || {
@@ -1930,7 +2054,7 @@ pub fn test_click(a: &App, which: &str) -> serde_json::Value {
 
 #[cfg(test)]
 mod prod6_addr {
-    use super::bad_address;
+    use super::{bad_address, search_words, to_url};
     #[test]
     fn addresses() {
         assert!(bad_address("htp:/broken").is_some());
@@ -1942,6 +2066,33 @@ mod prod6_addr {
         assert!(bad_address("127.0.0.1:18861/a").is_none());
         assert!(bad_address("weather leeds").is_none());
         assert!(bad_address("about:blank").is_none());
+    }
+
+    #[test]
+    fn local_file_urls() {
+        assert_eq!(to_url("/tmp/video.mp4"), "file:///tmp/video.mp4");
+        assert_eq!(to_url("/tmp/my video #1.mp4"), "file:///tmp/my%20video%20%231.mp4");
+        assert_eq!(to_url("\"/tmp/my video.mp4\""), "file:///tmp/my%20video.mp4");
+        assert_eq!(to_url("'/tmp/clip.mp4'"), "file:///tmp/clip.mp4");
+        if std::env::var_os("HOME").is_some() {
+            let h = to_url("~/notes/demo.html");
+            assert!(h.starts_with("file:///"), "expected file:/// URI, got {h}");
+            assert!(h.ends_with("/notes/demo.html"), "expected /notes/demo.html suffix, got {h}");
+        }
+        assert_eq!(to_url("file://home/user/demo.mp4"), "file:///home/user/demo.mp4");
+        assert_eq!(to_url("file://tmp/a b.html"), "file:///tmp/a%20b.html");
+        assert_eq!(to_url("file:///tmp/a.html#sec"), "file:///tmp/a.html#sec");
+        assert_eq!(to_url("file:///tmp/my clip.mp4"), "file:///tmp/my%20clip.mp4");
+
+        // Existing web and search behaviour stays unchanged.
+        assert_eq!(to_url("example.com"), "https://example.com");
+        assert_eq!(to_url("localhost:8080"), "http://localhost:8080");
+        assert_eq!(to_url("127.0.0.1:8000/a"), "http://127.0.0.1:8000/a");
+        assert!(to_url("weather leeds").starts_with("https://duckduckgo.com/html/?q="));
+        assert_eq!(to_url("about:blank"), "about:blank");
+        assert!(bad_address("/tmp/file:1.mp4").is_none());
+        assert!(bad_address("~/file.mp4").is_none());
+        assert!(search_words("/tmp/my video.mp4").is_none());
     }
 }
 

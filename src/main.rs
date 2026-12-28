@@ -287,7 +287,7 @@ fn main() {
         }
     }
     for u in &urls {
-        app.open(&ui::to_url(u));
+        app.open(&ui::cli_to_url(u));
     }
     // prod3 (fault B2): last session's tabs, asleep behind the first tab.
     if !restore.is_empty() {
