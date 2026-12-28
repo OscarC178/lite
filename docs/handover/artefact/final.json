@@ -1,0 +1,1 @@
+[{"key": "click", "name": "Reply after a click", "unit": "ms", "before": 311, "after": 39, "runs": "3 runs each"}, {"key": "repeat", "name": "Opening a page again", "unit": "ms", "before": 609, "after": 372, "runs": "3 runs each"}, {"key": "tabs15", "name": "15 tabs, Wikipedia in front", "unit": "MB", "before": 584, "after": 556, "runs": "5 runs each, in two blind tests"}]

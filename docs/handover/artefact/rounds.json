@@ -1,0 +1,72 @@
+[
+{
+"round": 1,
+"focus": "First working version",
+"state": "passed",
+"finish": "Done",
+"result": "Works, but 15 tabs missed the 500 MB target"
+},
+{
+"round": 2,
+"focus": "Safety faults and wait-for-text",
+"state": "passed",
+"finish": "Done",
+"result": "Safer, but memory went up"
+},
+{
+"round": 3,
+"focus": "Light mode per site and loading peak",
+"state": "passed",
+"finish": "Done",
+"result": "Memory back down; light mode saved nothing proven"
+},
+{
+"round": 4,
+"focus": "Smoothness and speed",
+"state": "passed",
+"finish": "Done",
+"result": "Tab crash fixed; no faster and no lighter"
+},
+{
+"round": 5,
+"focus": "AI control, tested with a real AI",
+"state": "passed",
+"finish": "Done",
+"result": "Freezing fault fixed and waiting got faster, but a real AI is still slower with ours"
+},
+{
+"round": 6,
+"focus": "Safer AI control and 30 real sites",
+"state": "passed",
+"finish": "Done",
+"result": "28 of 30 sites opened. Dangerous click fixed, but four serious faults remain"
+},
+{
+"round": 7,
+"focus": "Serious faults first, then tracker blocking and your extensions",
+"state": "passed",
+"finish": "Done",
+"result": "Wrong-tab clicks fixed. Not approved for use: memory unclear and a password fault"
+},
+{
+"round": 8,
+"focus": "Memory, YouTube, fewer AI turns, and four AI tools compared",
+"state": "passed",
+"finish": "Done",
+"result": "Lighter than round 7, but not approved: 15 tabs at 541 MB, and a new click rule could press Pay twice"
+},
+{
+"round": 9,
+"focus": "Pay button fault and lost memory first, then fewer AI turns and the waiting test, with the four-tool race again",
+"state": "passed",
+"finish": "Done",
+"result": "Pay button fixed and level with agent-browser for AI use. Not approved: 15 tabs at 591 MB"
+},
+{
+"round": 10,
+"focus": "Crash safeguards, then a full retest against Chromium",
+"state": "On hold",
+"finish": "Your decision",
+"result": "Planned and ready to start"
+}
+]

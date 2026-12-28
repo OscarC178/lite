@@ -1,0 +1,122 @@
+{
+ "rows": [
+  {
+   "key": "click_s",
+   "name": "Reply to a click, small page",
+   "unit": "ms",
+   "linux": 54,
+   "mac": 62,
+   "note": "Median of repeated clicks, no AI in the loop. Linux was 310 before the click fixes."
+  },
+  {
+   "key": "steps5_s",
+   "name": "Five clicks in one command, small page",
+   "unit": "ms",
+   "linux": 254,
+   "mac": 280,
+   "note": "Linux was 1,531."
+  },
+  {
+   "key": "look_s",
+   "name": "Open and read a page, small page",
+   "unit": "ms",
+   "linux": 164,
+   "mac": 185,
+   "note": ""
+  },
+  {
+   "key": "snap_s",
+   "name": "List the controls, small page",
+   "unit": "ms",
+   "linux": 4,
+   "mac": 11,
+   "note": ""
+  },
+  {
+   "key": "click_b",
+   "name": "Reply to a click, 6,000-element page",
+   "unit": "ms",
+   "linux": 117,
+   "mac": 122,
+   "note": "Linux was 545."
+  },
+  {
+   "key": "snap_b",
+   "name": "List the controls, 6,000-element page",
+   "unit": "ms",
+   "linux": 30,
+   "mac": 35,
+   "note": "Linux was 252."
+  },
+  {
+   "key": "look_b",
+   "name": "Open and read a page, 6,000-element page",
+   "unit": "ms",
+   "linux": 234,
+   "mac": 308,
+   "note": ""
+  },
+  {
+   "key": "recipes",
+   "name": "Fixed-command tasks done, of 16",
+   "unit": "",
+   "linux": 16,
+   "mac": 16,
+   "note": "Games, forms, frames, dialogs, hover, drag, tabs; no AI."
+  },
+  {
+   "key": "recipes_s",
+   "name": "Time for those 16 tasks",
+   "unit": "s",
+   "linux": 33,
+   "mac": 41,
+   "note": ""
+  },
+  {
+   "key": "checks",
+   "name": "Functional checks passed",
+   "unit": "",
+   "linux": 371,
+   "mac": 371,
+   "note": "Linux: of 382. Mac: of 385, on the build of 13:25 UTC; five of its seven new failures were one fault, fixed since, and the rerun is under way."
+  },
+  {
+   "key": "unit",
+   "name": "Unit tests passed, of 38",
+   "unit": "",
+   "linux": 38,
+   "mac": 39,
+   "note": "The Mac build has one more test of its own."
+  },
+  {
+   "key": "ai_tasks",
+   "name": "Unseen tasks done by an AI, of 16",
+   "unit": "",
+   "linux": 16,
+   "mac": null,
+   "note": "Two task sets, one run each. Not run on the Mac."
+  },
+  {
+   "key": "sites",
+   "name": "Tasks an AI finished on public sites, of 264",
+   "unit": "",
+   "linux": 247,
+   "mac": null,
+   "note": "19 sites, tests 15 to 34; a 20th was void (a bot check, not passed). Two tests found no fault that blocked or misled; every fault found is fixed. Not run on the Mac."
+  }
+ ],
+ "meta": [
+  {
+   "label": "Linux",
+   "value": "A cloud container, x86-64, software rendering, 26 December."
+  },
+  {
+   "label": "Mac",
+   "value": "GitHub Actions run 51881742804, Apple M2 virtual machine, macOS 15.8, commit 350d832, second of two timing runs."
+  },
+  {
+   "label": "Timing script",
+   "value": "cloud/evals/bench.py on branch prod9"
+  }
+ ]
+}

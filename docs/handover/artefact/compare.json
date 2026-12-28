@@ -1,0 +1,172 @@
+[
+{
+"metric": "Memory, 1 tab",
+"unit": "MB",
+"before": 1028,
+"after": 422,
+"winner": "Ours",
+"from_round": 2,
+"note": "Leaves out some graphics memory",
+"group": "Memory"
+},
+{
+"metric": "Memory, 5 tabs",
+"unit": "MB",
+"before": 1293,
+"after": 486,
+"winner": "Ours",
+"from_round": 2,
+"note": "Leaves out some graphics memory",
+"group": "Memory"
+},
+{
+"metric": "Peak while loading 15 tabs",
+"unit": "MB",
+"before": 1724,
+"after": 841,
+"winner": "Ours",
+"from_round": 3,
+"note": "Leaves out some graphics memory. Chromium hit the low-memory stop, so its true peak may be higher. Tab spacing differed",
+"group": "Memory"
+},
+{
+"metric": "Start-up",
+"unit": "seconds",
+"before": 0.39,
+"after": 0.44,
+"winner": "Chromium",
+"from_round": 1,
+"note": "To a loaded local page",
+"group": "Speed"
+},
+{
+"metric": "Wikipedia page load",
+"unit": "ms",
+"before": 539,
+"after": 975,
+"winner": "Chromium",
+"from_round": 1,
+"note": "",
+"group": "Speed"
+},
+{
+"metric": "Hacker News page load",
+"unit": "ms",
+"before": 956,
+"after": 1164,
+"winner": "Chromium",
+"from_round": 1,
+"note": "Varies a lot between runs",
+"group": "Speed"
+},
+{
+"metric": "Scrolling Wikipedia, slow frames",
+"unit": "ms",
+"before": 33.4,
+"after": 36,
+"winner": "About even",
+"from_round": 1,
+"note": "95 in 100 frames were faster than this",
+"group": "Speed"
+},
+{
+"metric": "Five AI tasks",
+"unit": "seconds",
+"before": 3.7,
+"after": 7.8,
+"winner": "Chromium",
+"from_round": 5,
+"note": "Total for all five tasks, from a fixed script with no AI thinking time. Chromium driven by Vercel agent-browser. Ours waits about 0.3 seconds after each action. Smarter waiting cuts our total to 4.7 seconds, but it stays off until it is tested on real pages",
+"group": "AI use"
+},
+{
+"metric": "Ten tasks by a real AI, time",
+"unit": "seconds",
+"before": 95.7,
+"after": 105,
+"winner": "About even",
+"from_round": 9,
+"note": "Claude Sonnet, middle of three runs each, round 9. Chromium driven by Vercel agent-browser. The runs overlap, so this gap is uncertain. One of our runs broke a small test rule; without it, ours took 82 seconds over two runs",
+"group": "AI use"
+},
+{
+"metric": "Ten tasks by a real AI, right answers",
+"unit": "out of 10",
+"before": 10,
+"after": 10,
+"winner": "About even",
+"from_round": 9,
+"note": "Claude Sonnet, middle of three runs each, round 9. Chromium driven by Vercel agent-browser. On a stricter reading ours scores 9: it found why a button was broken but missed the misspelt name behind it",
+"group": "AI use"
+},
+{
+"metric": "Text handed to the AI, Wikipedia",
+"unit": "characters",
+"before": 123534,
+"after": 3437,
+"winner": "Ours",
+"from_round": 1,
+"note": "Ours sends the first part only; agent-browser sends the whole page",
+"group": "AI use"
+},
+{
+"metric": "Ten tasks by a real AI, turns",
+"unit": "turns",
+"before": 25,
+"after": 24,
+"winner": "About even",
+"from_round": 9,
+"note": "Claude Sonnet, middle of three runs each, round 9. Chromium driven by Vercel agent-browser. Puppeteer needed 19",
+"group": "AI use"
+},
+{
+"metric": "Ten tasks by a real AI, tokens read",
+"unit": "tokens",
+"before": 1726167,
+"after": 1652541,
+"winner": "About even",
+"from_round": 9,
+"note": "Claude Sonnet, middle of three runs each, round 9. Chromium driven by Vercel agent-browser. Puppeteer read 1.18 million",
+"group": "AI use"
+},
+{
+"metric": "Ten tasks by a real AI, tokens written",
+"unit": "tokens",
+"before": 6575,
+"after": 5797,
+"winner": "About even",
+"from_round": 9,
+"note": "Claude Sonnet, middle of three runs each, round 9. Chromium driven by Vercel agent-browser.",
+"group": "AI use"
+},
+{
+"metric": "Four clicking jobs, time",
+"unit": "seconds",
+"before": 7.1,
+"after": 13.3,
+"winner": "Chromium",
+"from_round": 7,
+"note": "One run each, so a hint only. Chromium driven by Vercel agent-browser",
+"group": "AI use"
+},
+{
+"metric": "Four clicking jobs, text sent to the AI",
+"unit": "characters",
+"before": 100900,
+"after": 23900,
+"winner": "Ours",
+"from_round": 7,
+"note": "One run each, so a hint only. Chromium driven by Vercel agent-browser",
+"group": "AI use"
+},
+{
+"metric": "Browser memory after the ten tasks",
+"unit": "MB",
+"before": 506,
+"after": 565,
+"winner": "Chromium",
+"from_round": 9,
+"note": "Middle of three runs each. Chromium ran without a window, which saves memory",
+"group": "AI use"
+}
+]

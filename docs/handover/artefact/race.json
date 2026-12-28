@@ -1,0 +1,72 @@
+[
+ {
+  "key": "right",
+  "name": "Right answers",
+  "ours": 30,
+  "puppeteer": 29,
+  "vercel": 30,
+  "chrome": 30,
+  "unit": "of 30",
+  "better": "Even"
+ },
+ {
+  "key": "time",
+  "name": "Time",
+  "ours": 79,
+  "puppeteer": 249,
+  "vercel": 60,
+  "chrome": 98,
+  "unit": "s",
+  "better": "Vercel"
+ },
+ {
+  "key": "time_no_menu",
+  "name": "Time without the menu task",
+  "ours": 63,
+  "puppeteer": 89,
+  "vercel": 50,
+  "chrome": 82,
+  "unit": "s",
+  "better": "Vercel"
+ },
+ {
+  "key": "in_browser",
+  "name": "Time spent inside the browser",
+  "ours": 15,
+  "puppeteer": 115,
+  "vercel": 8,
+  "chrome": 32,
+  "unit": "s",
+  "better": "Vercel"
+ },
+ {
+  "key": "turns",
+  "name": "AI turns",
+  "ours": 26,
+  "puppeteer": 18,
+  "vercel": 22,
+  "chrome": 29.5,
+  "unit": "",
+  "better": "Puppeteer"
+ },
+ {
+  "key": "tokens",
+  "name": "Tokens, millions",
+  "ours": 1.97,
+  "puppeteer": 1.21,
+  "vercel": 1.62,
+  "chrome": 2.23,
+  "unit": "",
+  "better": "Puppeteer"
+ },
+ {
+  "key": "memory",
+  "name": "Browser memory",
+  "ours": 618,
+  "puppeteer": 1017,
+  "vercel": 588,
+  "chrome": 1028,
+  "unit": "MB",
+  "better": "Vercel"
+ }
+]

@@ -1,0 +1,72 @@
+[
+ {
+  "problem": "With four or more agents on heavy sites, the browser sits at its 2 GB memory limit about 8% of the time. One page process was killed for memory in the last blind test",
+  "severity": "High",
+  "state": "Page processes waiting to be closed safely hold most of it. Up to three agents is comfortable"
+ },
+ {
+  "problem": "15 tabs use about 560 MB, not the 500 MB target. Newer versions read 20 to 40 MB higher than the morning one, but repeat runs of one version differ by up to 50 MB",
+  "severity": "High",
+  "state": "Embedded frames were tested and are not the cause. Needs many more repeats to find a real owner"
+ },
+ {
+  "problem": "One agent action landed on another agent's page in about 3,500 shared commands on the newest version. Cause unknown; three later runs were clean",
+  "severity": "Medium",
+  "state": "Keep the command trail on every shared run and repeat until it shows again"
+ },
+ {
+  "problem": "Scrolling by hand and typed searches have been measured by tools only, never judged by a person",
+  "severity": "Medium",
+  "state": "The owner tries the installed copy on real sites"
+ },
+ {
+  "problem": "The newest version has passed its builder's tests and our reruns, but not a blind test of its own",
+  "severity": "Medium",
+  "state": "A sixth blind test, and the cloud crash test when the free allowance returns in January"
+ },
+ {
+  "problem": "Against Vercel's agent-browser ours now uses fewer AI turns and tokens and less memory, and was quicker in two of the last three races, but it spends 12 to 20 seconds inside browser commands against about 8",
+  "severity": "Medium",
+  "state": "Cut the cost of each scroll round and form step. Run more repeats per race, because three runs each leaves most gaps inside the spread"
+ },
+ {
+  "problem": "Opening 15 sites at once peaks near 1 GB",
+  "severity": "Medium",
+  "state": "A memory limit for each tab and an early warning"
+ },
+ {
+  "problem": "Page speed was last compared with Chromium in round 1",
+  "severity": "Medium",
+  "state": "Repeat the speed and memory comparison on the final version"
+ },
+ {
+  "problem": "1Password filling is unproven, so it stays switched off",
+  "severity": "Medium",
+  "state": "Blind test it with a test vault"
+ },
+ {
+  "problem": "Files that a page makes itself, such as CSV exports, don't save",
+  "severity": "Medium",
+  "state": "Cause found, not fixed"
+ },
+ {
+  "problem": "Sound, pop-up windows and permissions are untested",
+  "severity": "Medium",
+  "state": "Test on real sites"
+ },
+ {
+  "problem": "28 of 30 real sites opened, but that was one pass, in round 6",
+  "severity": "Medium",
+  "state": "Repeat on the final version"
+ },
+ {
+  "problem": "Some buttons under a see-through layer are refused, which is the price of never pressing Pay twice",
+  "severity": "Low",
+  "state": "Find a safe way to tell the two apart"
+ },
+ {
+  "problem": "Everything was measured on one laptop",
+  "severity": "Low",
+  "state": "A larger test machine would allow more repeats"
+ }
+]

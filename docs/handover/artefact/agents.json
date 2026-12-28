@@ -1,0 +1,695 @@
+[
+{
+"key": "1-Ideas",
+"round": 1,
+"stage": "Ideas",
+"model": "Opus",
+"state": "not used",
+"started": null,
+"minutes": null
+},
+{
+"key": "1-Plan",
+"round": 1,
+"stage": "Plan",
+"model": "Fable",
+"state": "not used",
+"started": null,
+"minutes": null
+},
+{
+"key": "1-Build",
+"round": 1,
+"stage": "Build",
+"model": "Opus",
+"state": "not used",
+"started": null,
+"minutes": null
+},
+{
+"key": "1-Click test",
+"round": 1,
+"stage": "Click test",
+"model": "Haiku",
+"state": "done",
+"started": "2026-12-15T21:14:18Z",
+"minutes": 2
+},
+{
+"key": "1-Measure",
+"round": 1,
+"stage": "Measure",
+"model": "Sonnet",
+"state": "done",
+"started": "2026-12-15T21:16:41Z",
+"minutes": 161
+},
+{
+"key": "1-Red team",
+"round": 1,
+"stage": "Red team",
+"model": "Opus",
+"state": "done",
+"started": "2026-12-15T23:58:05Z",
+"minutes": 47
+},
+{
+"key": "1-Verdict",
+"round": 1,
+"stage": "Verdict",
+"model": "Fable",
+"state": "done",
+"started": "2026-12-16T00:45:11Z",
+"minutes": 2
+},
+{
+"key": "1-QA",
+"round": 1,
+"stage": "QA",
+"model": "Opus",
+"state": "done",
+"started": "2026-12-16T00:47:33Z",
+"minutes": 5
+},
+{
+"key": "2-Ideas",
+"round": 2,
+"stage": "Ideas",
+"model": "Opus",
+"state": "done",
+"started": "2026-12-16T02:07:35Z",
+"minutes": 3
+},
+{
+"key": "2-Plan",
+"round": 2,
+"stage": "Plan",
+"model": "Fable",
+"state": "done",
+"started": "2026-12-16T02:10:47Z",
+"minutes": 2
+},
+{
+"key": "2-Build",
+"round": 2,
+"stage": "Build",
+"model": "Opus",
+"state": "done",
+"started": "2026-12-16T02:12:49Z",
+"minutes": 118
+},
+{
+"key": "2-Click test",
+"round": 2,
+"stage": "Click test",
+"model": "Sonnet",
+"state": "done",
+"started": "2026-12-16T04:11:01Z",
+"minutes": 3
+},
+{
+"key": "2-Measure",
+"round": 2,
+"stage": "Measure",
+"model": "Sonnet",
+"state": "done",
+"started": "2026-12-16T04:13:32Z",
+"minutes": 36
+},
+{
+"key": "2-Red team",
+"round": 2,
+"stage": "Red team",
+"model": "Opus",
+"state": "done",
+"started": "2026-12-16T04:49:39Z",
+"minutes": 16
+},
+{
+"key": "2-Extra test",
+"round": 2,
+"stage": "Extra test",
+"model": "Sonnet",
+"state": "done",
+"started": "2026-12-16T00:53:31Z",
+"minutes": 74
+},
+{
+"key": "2-Verdict",
+"round": 2,
+"stage": "Verdict",
+"model": "Fable",
+"state": "done",
+"started": "2026-12-16T05:05:44Z",
+"minutes": 16
+},
+{
+"key": "2-QA",
+"round": 2,
+"stage": "QA",
+"model": "Opus",
+"state": "done",
+"started": "2026-12-16T05:21:28Z",
+"minutes": 5
+},
+{
+"key": "3-Ideas",
+"round": 3,
+"stage": "Ideas",
+"model": "Opus",
+"state": "done",
+"started": "2026-12-16T05:26:30Z",
+"minutes": 3
+},
+{
+"key": "3-Plan",
+"round": 3,
+"stage": "Plan",
+"model": "Fable",
+"state": "done",
+"started": "2026-12-16T05:29:41Z",
+"minutes": 1
+},
+{
+"key": "3-Build",
+"round": 3,
+"stage": "Build",
+"model": "Opus",
+"state": "done",
+"started": "2026-12-16T05:30:56Z",
+"minutes": 172
+},
+{
+"key": "3-Click test",
+"round": 3,
+"stage": "Click test",
+"model": "Haiku",
+"state": "done",
+"started": "2026-12-16T08:22:42Z",
+"minutes": 3
+},
+{
+"key": "3-Measure",
+"round": 3,
+"stage": "Measure",
+"model": "Sonnet",
+"state": "done",
+"started": "2026-12-16T08:25:24Z",
+"minutes": 35
+},
+{
+"key": "3-Red team",
+"round": 3,
+"stage": "Red team",
+"model": "Opus",
+"state": "done",
+"started": "2026-12-16T09:00:20Z",
+"minutes": 5
+},
+{
+"key": "3-Verdict",
+"round": 3,
+"stage": "Verdict",
+"model": "Fable",
+"state": "done",
+"started": "2026-12-16T09:04:56Z",
+"minutes": 8
+},
+{
+"key": "3-QA",
+"round": 3,
+"stage": "QA",
+"model": "Opus",
+"state": "done",
+"started": "2026-12-16T09:12:30Z",
+"minutes": 4
+},
+{
+"key": "4-Ideas",
+"round": 4,
+"stage": "Ideas",
+"model": "Opus",
+"state": "done",
+"started": "2026-12-16T09:16:32Z",
+"minutes": 4
+},
+{
+"key": "4-Plan",
+"round": 4,
+"stage": "Plan",
+"model": "Fable",
+"state": "done",
+"started": "2026-12-16T09:20:57Z",
+"minutes": 1
+},
+{
+"key": "4-Build",
+"round": 4,
+"stage": "Build",
+"model": "Opus",
+"state": "done",
+"started": "2026-12-16T09:21:47Z",
+"minutes": 70
+},
+{
+"key": "4-Click test",
+"round": 4,
+"stage": "Click test",
+"model": "Sonnet",
+"state": "done",
+"started": "2026-12-16T10:31:48Z",
+"minutes": 3
+},
+{
+"key": "4-Measure",
+"round": 4,
+"stage": "Measure",
+"model": "Sonnet",
+"state": "done",
+"started": "2026-12-16T10:34:19Z",
+"minutes": 35
+},
+{
+"key": "4-Red team",
+"round": 4,
+"stage": "Red team",
+"model": "Opus",
+"state": "done",
+"started": "2026-12-16T11:09:04Z",
+"minutes": 10
+},
+{
+"key": "4-Verdict",
+"round": 4,
+"stage": "Verdict",
+"model": "Fable",
+"state": "done",
+"started": "2026-12-16T11:18:37Z",
+"minutes": 6
+},
+{
+"key": "4-QA",
+"round": 4,
+"stage": "QA",
+"model": "Opus",
+"state": "done",
+"started": "2026-12-16T11:24:24Z",
+"minutes": 4
+},
+{
+"key": "5-Ideas",
+"round": 5,
+"stage": "Ideas",
+"model": "Opus",
+"state": "done",
+"started": "2026-12-16T11:28:56Z",
+"minutes": 5
+},
+{
+"key": "5-Plan",
+"round": 5,
+"stage": "Plan",
+"model": "Fable",
+"state": "done",
+"started": "2026-12-16T11:33:56Z",
+"minutes": 2
+},
+{
+"key": "5-Build",
+"round": 5,
+"stage": "Build",
+"model": "Opus",
+"state": "done",
+"started": "2026-12-16T11:35:28Z",
+"minutes": 61
+},
+{
+"key": "5-Click test",
+"round": 5,
+"stage": "Click test",
+"model": "Haiku",
+"state": "done",
+"started": "2026-12-16T12:36:32Z",
+"minutes": 3
+},
+{
+"key": "5-Measure",
+"round": 5,
+"stage": "Measure",
+"model": "Sonnet",
+"state": "done",
+"started": "2026-12-16T14:06:51Z",
+"minutes": 30
+},
+{
+"key": "5-Red team",
+"round": 5,
+"stage": "Red team",
+"model": "Opus",
+"state": "done",
+"started": "2026-12-16T14:36:40Z",
+"minutes": 10
+},
+{
+"key": "5-Extra test",
+"round": 5,
+"stage": "Extra test",
+"model": "Sonnet",
+"state": "done",
+"started": "2026-12-16T11:35:28Z",
+"minutes": 18
+},
+{
+"key": "5-Verdict",
+"round": 5,
+"stage": "Verdict",
+"model": "Fable",
+"state": "done",
+"started": "2026-12-16T15:00:13Z",
+"minutes": 2
+},
+{
+"key": "5-QA",
+"round": 5,
+"stage": "QA",
+"model": "Opus",
+"state": "done",
+"started": "2026-12-16T15:02:31Z",
+"minutes": 5
+},
+{
+"key": "6-Ideas",
+"round": 6,
+"stage": "Ideas",
+"model": "Opus",
+"state": "done",
+"started": "2026-12-16T15:02:31Z",
+"minutes": 3
+},
+{
+"key": "6-Plan",
+"round": 6,
+"stage": "Plan",
+"model": "Fable",
+"state": "done",
+"started": "2026-12-16T15:05:22Z",
+"minutes": 2
+},
+{
+"key": "6-Build",
+"round": 6,
+"stage": "Build",
+"model": "Opus",
+"state": "done",
+"started": "2026-12-16T15:07:35Z",
+"minutes": 59
+},
+{
+"key": "6-Click test",
+"round": 6,
+"stage": "Click test",
+"model": "Sonnet",
+"state": "done",
+"started": "2026-12-16T16:06:52Z",
+"minutes": 2
+},
+{
+"key": "6-Measure",
+"round": 6,
+"stage": "Measure",
+"model": "Sonnet",
+"state": "done",
+"started": "2026-12-16T16:08:53Z",
+"minutes": 41
+},
+{
+"key": "6-Red team",
+"round": 6,
+"stage": "Red team",
+"model": "Opus",
+"state": "done",
+"started": "2026-12-16T16:50:05Z",
+"minutes": 17
+},
+{
+"key": "6-Extra test",
+"round": 6,
+"stage": "Extra test",
+"model": "Sonnet",
+"state": "done",
+"started": "2026-12-16T17:07:30Z",
+"minutes": 9
+},
+{
+"key": "6-Verdict",
+"round": 6,
+"stage": "Verdict",
+"model": "Fable",
+"state": "done",
+"started": "2026-12-16T17:16:42Z",
+"minutes": 5
+},
+{
+"key": "6-QA",
+"round": 6,
+"stage": "QA",
+"model": "Opus",
+"state": "done",
+"started": "2026-12-16T17:21:27Z",
+"minutes": 5
+},
+{
+"key": "7-Ideas",
+"round": 7,
+"stage": "Ideas",
+"model": "Opus",
+"state": "done",
+"started": "2026-12-16T17:21:27Z",
+"minutes": 2
+},
+{
+"key": "7-Plan",
+"round": 7,
+"stage": "Plan",
+"model": "Fable",
+"state": "done",
+"started": "2026-12-16T17:23:56Z",
+"minutes": 1
+},
+{
+"key": "7-Build",
+"round": 7,
+"stage": "Build",
+"model": "Opus",
+"state": "done",
+"started": "2026-12-16T17:26:22Z",
+"minutes": 57
+},
+{
+"key": "7-Click test",
+"round": 7,
+"stage": "Click test",
+"model": "Haiku",
+"state": "done",
+"started": "2026-12-16T18:22:54Z",
+"minutes": 3
+},
+{
+"key": "7-Measure",
+"round": 7,
+"stage": "Measure",
+"model": "Sonnet",
+"state": "done",
+"started": "2026-12-16T18:25:51Z",
+"minutes": 34
+},
+{
+"key": "7-Red team",
+"round": 7,
+"stage": "Red team",
+"model": "Opus",
+"state": "done",
+"started": "2026-12-16T19:00:00Z",
+"minutes": 16
+},
+{
+"key": "7-Verdict",
+"round": 7,
+"stage": "Verdict",
+"model": "Fable",
+"state": "done",
+"started": "2026-12-16T19:15:55Z",
+"minutes": 20
+},
+{
+"key": "7-QA",
+"round": 7,
+"stage": "QA",
+"model": "Opus",
+"state": "done",
+"started": "2026-12-16T19:35:52Z",
+"minutes": 5
+},
+{
+"key": "8-Ideas",
+"round": 8,
+"stage": "Ideas",
+"model": "Opus",
+"state": "done",
+"started": "2026-12-16T19:41:37Z",
+"minutes": 5
+},
+{
+"key": "8-Plan",
+"round": 8,
+"stage": "Plan",
+"model": "Fable",
+"state": "done",
+"started": "2026-12-16T19:47:06Z",
+"minutes": 2
+},
+{
+"key": "8-Build",
+"round": 8,
+"stage": "Build",
+"model": "Opus",
+"state": "done",
+"started": "2026-12-16T19:48:47Z",
+"minutes": 60
+},
+{
+"key": "8-Click test",
+"round": 8,
+"stage": "Click test",
+"model": "Sonnet",
+"state": "done",
+"started": "2026-12-16T20:48:35Z",
+"minutes": 3
+},
+{
+"key": "8-Measure",
+"round": 8,
+"stage": "Measure",
+"model": "Sonnet",
+"state": "done",
+"started": "2026-12-16T20:51:07Z",
+"minutes": 36
+},
+{
+"key": "8-Red team",
+"round": 8,
+"stage": "Red team",
+"model": "Opus",
+"state": "done",
+"started": "2026-12-16T21:27:07Z",
+"minutes": 7
+},
+{
+"key": "8-Extra test",
+"round": 8,
+"stage": "Extra test",
+"model": "Sonnet",
+"state": "done",
+"started": "2026-12-16T19:48:47Z",
+"minutes": 37
+},
+{
+"key": "8-Verdict",
+"round": 8,
+"stage": "Verdict",
+"model": "Fable",
+"state": "done",
+"started": "2026-12-16T22:07:26Z",
+"minutes": 3
+},
+{
+"key": "8-QA",
+"round": 8,
+"stage": "QA",
+"model": "Opus",
+"state": "done",
+"started": "2026-12-16T22:10:28Z",
+"minutes": 6
+},
+{
+"key": "9-Ideas",
+"round": 9,
+"stage": "Ideas",
+"model": "Opus",
+"state": "done",
+"started": "2026-12-16T22:10:28Z",
+"minutes": 4
+},
+{
+"key": "9-Plan",
+"round": 9,
+"stage": "Plan",
+"model": "Fable",
+"state": "done",
+"started": "2026-12-16T22:17:21Z",
+"minutes": 3
+},
+{
+"key": "9-Build",
+"round": 9,
+"stage": "Build",
+"model": "Opus",
+"state": "done",
+"started": "2026-12-16T22:20:06Z",
+"minutes": 69
+},
+{
+"key": "9-Click test",
+"round": 9,
+"stage": "Click test",
+"model": "Haiku",
+"state": "done",
+"started": "2026-12-16T23:16:15Z",
+"minutes": 3
+},
+{
+"key": "9-Measure",
+"round": 9,
+"stage": "Measure",
+"model": "Sonnet",
+"state": "done",
+"started": "2026-12-16T23:18:54Z",
+"minutes": 41
+},
+{
+"key": "9-Red team",
+"round": 9,
+"stage": "Red team",
+"model": "Opus",
+"state": "done",
+"started": "2026-12-16T23:43:32Z",
+"minutes": 13
+},
+{
+"key": "9-Extra test",
+"round": 9,
+"stage": "Extra test",
+"model": "Sonnet",
+"state": "done",
+"started": "2026-12-16T22:20:06Z",
+"minutes": 34
+},
+{
+"key": "9-Verdict",
+"round": 9,
+"stage": "Verdict",
+"model": "Fable",
+"state": "done",
+"started": "2026-12-17T00:25:16Z",
+"minutes": 34
+},
+{
+"key": "9-QA",
+"round": 9,
+"stage": "QA",
+"model": "Opus",
+"state": "done",
+"started": "2026-12-17T01:28:39Z",
+"minutes": 6
+}
+]

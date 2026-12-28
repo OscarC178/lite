@@ -1,0 +1,104 @@
+[
+ {
+  "measure": "Memory, 1 page left open",
+  "ours": "491 MB",
+  "against": "Chromium: 794 MB",
+  "result": "38% less"
+ },
+ {
+  "measure": "Memory, 5 pages left open",
+  "ours": "556 MB",
+  "against": "Chromium: 1,076 MB",
+  "result": "48% less"
+ },
+ {
+  "measure": "Memory, 15 pages left open",
+  "ours": "558 MB",
+  "against": "Chromium: 2,044 MB",
+  "result": "73% less"
+ },
+ {
+  "measure": "Sites that load, of 45 tries",
+  "ours": "45",
+  "against": "Chromium: 44",
+  "result": "Level"
+ },
+ {
+  "measure": "Typical site load",
+  "ours": "0.40 s",
+  "against": "Chromium: 0.41 s",
+  "result": "Level"
+ },
+ {
+  "measure": "Start to first page read",
+  "ours": "0.68 s",
+  "against": "Chromium: 0.49 s",
+  "result": "About 0.2 s slower"
+ },
+ {
+  "measure": "Going back to an older tab",
+  "ours": "0.66 s",
+  "against": "Chromium: 0.03 s",
+  "result": "Slower: the tab was asleep"
+ },
+ {
+  "measure": "AI: right answers",
+  "ours": "60 of 60",
+  "against": "agent-browser: 60 of 60",
+  "result": "Level"
+ },
+ {
+  "measure": "AI: tokens read over a run",
+  "ours": "0.62 million",
+  "against": "agent-browser: 1.46 million",
+  "result": "58% fewer"
+ },
+ {
+  "measure": "AI: turns taken",
+  "ours": "10",
+  "against": "agent-browser: 22",
+  "result": "Under half"
+ },
+ {
+  "measure": "AI: time for twelve tasks",
+  "ours": "40 s",
+  "against": "agent-browser: 64 s",
+  "result": "38% quicker"
+ },
+ {
+  "measure": "AI: peak memory",
+  "ours": "844 MB",
+  "against": "agent-browser: 889 MB",
+  "result": "Level"
+ },
+ {
+  "measure": "AI: failed commands a run",
+  "ours": "1",
+  "against": "agent-browser: 0",
+  "result": "Worse; 6 against 0 over five runs"
+ },
+ {
+  "measure": "Same tasks scripted, no AI",
+  "ours": "11.1 s",
+  "against": "agent-browser: 9.0 s · Puppeteer: 7.1 s",
+  "result": "Slowest of the three"
+ },
+ {
+  "measure": "Same tasks scripted: peak memory",
+  "ours": "894 MB",
+  "against": "agent-browser: 818 MB · Puppeteer: 699 MB",
+  "result": "Highest of the three"
+ },
+ {
+  "measure": "Crawling 60 pages, fast path",
+  "ours": "7.9 pages a second, 345 MB",
+  "against": "Puppeteer on Chromium: 5.8 a second, 930 MB",
+  "result": "Quicker, about a third of the memory"
+ },
+ {
+  "measure": "Crawling 60 pages, in tabs",
+  "ours": "2.4 pages a second, 1,036 MB",
+  "against": "Puppeteer on Chromium: 5.8 a second, 930 MB",
+  "result": "Slower"
+ }
+]

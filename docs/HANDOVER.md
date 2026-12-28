@@ -1,5 +1,7 @@
 # Hand-over: continue the Mac work here
 
+> Superseded on 28 December 2026 by `docs/handover/HANDOVER-2026-12-28.md`.
+
 **The `lite` folder (the clone of this repository) is now the only place for building and testing Lite.**
 **The older `lite-browser` folder beside it is kept to read, not to build or test in.**
 

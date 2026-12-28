@@ -1,0 +1,674 @@
+<meta name="dash-one-writer">
+<meta name="dash-form" content="dashboard">
+<style>
+/* one column of findings, a short read on how it was built, and the run data */
+.lb{display:grid;gap:var(--cds-gap-xl);color:var(--color-fg);font-family:var(--font-anthropic-sans);font-size:var(--cds-font-size-body)}
+.lb *{box-sizing:border-box}
+.lb section{display:grid;gap:var(--cds-gap-md);min-width:0}
+.lb-h1{font-family:var(--font-anthropic-serif);font-weight:400;font-size:var(--cds-font-size-title);margin:0;text-wrap:balance}
+.lb-h2{font-size:var(--cds-font-size-heading);font-weight:var(--cds-font-weight-medium);margin:0}
+.lb-h3{font-size:var(--cds-font-size-body);font-weight:var(--cds-font-weight-medium);margin:10px 0 0}
+.lb-p{margin:0;max-width:65ch;line-height:1.5}
+.lb-m{color:var(--color-fg-muted)}
+.lb-s{font-size:var(--cds-font-size-caption);color:var(--color-fg-muted)}
+.lb-card{background:var(--color-panel);border:1px solid var(--color-border-line);border-radius:var(--cds-radius);padding:var(--cds-pad-lg);min-width:0}
+.lb-scroll{overflow-x:auto}
+.lb-t{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}
+.lb-t th{text-align:left;font-weight:var(--cds-font-weight-medium);font-size:var(--cds-font-size-caption);color:var(--color-fg-muted);padding:8px 10px;border-bottom:1px solid var(--color-border-line);vertical-align:bottom}
+.lb-t td{padding:9px 10px;border-bottom:1px solid var(--color-border-line);vertical-align:top}
+.lb-t tr:last-child td{border-bottom:0}
+.lb-t .n{text-align:right;white-space:nowrap}
+#compare-table td:first-child,#b-learned td,#problems td:first-child,#problems td:last-child{min-width:180px}
+.lb-pill{display:inline-block;border:1px solid currentColor;border-radius:99px;padding:1px 9px;font-size:var(--cds-font-size-caption);white-space:nowrap;color:var(--color-fg-muted)}
+.lb-pill[data-k=good]{color:var(--color-ok)}.lb-pill[data-k=warn]{color:var(--color-warn)}.lb-pill[data-k=bad]{color:var(--color-bad)}
+.lb-mem{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:var(--cds-gap-lg);min-height:150px}
+.lb-g{display:grid;gap:8px;align-content:start;min-width:0}
+.lb-row{display:grid;grid-template-columns:60px 1fr 62px;gap:8px;align-items:center;font-variant-numeric:tabular-nums}
+.lb-track{position:relative;height:18px;background:var(--color-bg);border-radius:3px}
+.lb-bar{position:absolute;inset:0 auto 0 0;border-radius:3px}
+.lb-goal{position:absolute;top:-4px;bottom:-4px;width:2px;background:var(--color-fg)}
+.lb-grid td,.lb-grid th{text-align:center;white-space:nowrap;padding:7px 6px}
+.lb-grid td:first-child,.lb-grid th:first-child{text-align:left}
+.lb-grid td[data-s=done]{color:var(--color-ok)}.lb-grid td[data-s=running]{color:var(--color-warn);font-weight:var(--cds-font-weight-medium)}.lb-grid td[data-s=waiting],.lb-grid td[data-s=none]{color:var(--color-fg-muted)}
+.lb-tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:var(--cds-gap-sm)}
+.lb-tile{display:grid;gap:4px;align-content:start}
+.lb-big{font-family:var(--font-anthropic-serif);font-weight:400;font-size:var(--cds-font-size-title);font-variant-numeric:tabular-nums;white-space:nowrap}
+.lb-two{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,400px),1fr));gap:var(--cds-gap-md);align-items:start}
+.lb-long{display:grid;grid-template-columns:minmax(110px,190px) 1fr 70px;gap:8px;align-items:center;font-variant-numeric:tabular-nums}
+.lb summary{cursor:pointer}
+.lb [hidden]{display:none!important}
+.lb-panel{display:grid;gap:var(--cds-gap-xl);min-width:0}
+.lb-tabs{display:flex;flex-wrap:wrap;gap:var(--cds-gap-lg);border-bottom:1px solid var(--color-border-line)}
+.lb-tab{appearance:none;background:none;border:0;border-bottom:2px solid transparent;margin-bottom:-1px;padding:10px 0;font:inherit;color:var(--color-fg-muted);cursor:pointer}
+.lb-tab[aria-selected=true]{color:var(--color-fg);border-bottom-color:var(--color-fg);font-weight:var(--cds-font-weight-medium)}
+.lb-tab:focus-visible,.lb a:focus-visible{outline:2px solid var(--color-fg);outline-offset:3px}
+.lb-t .lb-grp{padding-top:18px;font-weight:var(--cds-font-weight-medium)}
+/* second tab: a short read with a contents rail beside it once there is room */
+.lb{container-type:inline-size}
+.cs{--mono:ui-monospace,"JetBrains Mono",Menlo,Consolas,monospace;display:grid;gap:40px;min-width:0}
+.cs-k,.cs h2,.cs figcaption b{font-family:var(--mono);font-size:var(--cds-font-size-caption);font-weight:var(--cds-font-weight-medium);letter-spacing:.02em}
+.cs-k{color:var(--color-fg-muted)}
+.cs h2{text-transform:uppercase;font-size:var(--cds-font-size-body);margin:0;padding-top:20px;border-top:1px solid var(--color-border-line)}
+.cs-head{display:grid;gap:16px}
+.cs-title{font-family:var(--font-anthropic-sans);font-weight:var(--cds-font-weight-medium);font-size:clamp(28px,5cqi,44px);line-height:1.12;letter-spacing:-.015em;margin:0;max-width:22ch;text-wrap:balance}
+.cs-dek{font-size:var(--cds-font-size-heading);line-height:1.5;color:var(--color-fg-muted);margin:0;max-width:60ch}
+.cs-meta{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:16px;margin:0;padding:14px 0;border-block:1px solid var(--color-border-line)}
+.cs-meta dt{font-family:var(--mono);font-size:var(--cds-font-size-caption);color:var(--color-fg-muted)}
+.cs-meta dd{margin:4px 0 0}
+.cs-body{display:grid;gap:32px;min-width:0}
+.cs-rail{display:grid;gap:8px;align-content:start;font-family:var(--mono);font-size:var(--cds-font-size-caption)}
+.cs-rail a{color:var(--color-fg-muted);text-decoration:none}.cs-rail a:hover{color:var(--color-fg);text-decoration:underline}
+.cs-prose{display:grid;gap:44px;min-width:0}
+.cs-prose section{gap:16px;scroll-margin-top:16px}
+.cs-prose p{line-height:1.7;margin:0;max-width:65ch}
+.cs-goal{border-left:3px solid var(--color-fg);padding:4px 0 4px 18px;font-size:var(--cds-font-size-heading)}
+.cs figure{margin:12px 0;display:grid;gap:12px;min-width:0}
+.cs figure svg{display:block;width:100%;min-width:600px;height:auto}
+.cs figcaption{font-size:var(--cds-font-size-caption);color:var(--color-fg-muted);line-height:1.5;max-width:75ch}
+.cs figcaption b{color:var(--color-fg);margin-right:10px}
+@container (min-width:860px){.cs-body{grid-template-columns:170px minmax(0,760px);gap:56px}.cs-rail{position:sticky;top:16px;align-self:start}}
+@media print{.lb-tabs{display:none}#built{break-before:page}}
+</style>
+<div class="lb">
+  <div class="lb-tabs" role="tablist" aria-label="Pages">
+    <button type="button" class="lb-tab" role="tab" id="tab-progress" data-tab="progress" aria-controls="progress" aria-selected="true">Overview</button>
+    <button type="button" class="lb-tab" role="tab" id="tab-built" data-tab="built" aria-controls="built" aria-selected="false" tabindex="-1">How it was built</button>
+    <button type="button" class="lb-tab" role="tab" id="tab-data" data-tab="data" aria-controls="data" aria-selected="false" tabindex="-1">Data and logs</button>
+  </div>
+  <div id="progress" class="lb-panel" role="tabpanel" aria-labelledby="tab-progress">
+  <section id="now">
+    <h1 class="lb-h1">Lite browser</h1>
+    <p class="lb-p">A small web browser for people and AI agents, built on WebKit and not on Chromium. With pages left open it uses about half of Chromium's memory, and a quarter with fifteen. For AI work it gets the same answers as agent-browser and Puppeteer in less time, and reads under half the tokens of agent-browser. It crawls plain pages quicker than Puppeteer in a third of the memory. It is the slowest of the three when the same steps are scripted with no AI.</p>
+  </section>
+
+  <section id="setup">
+    <h2 class="lb-h2">The setup</h2>
+    <div class="lb-card lb-scroll"><table class="lb-t"><tbody>
+      <tr><td>What it is</td><td>A small Rust program around WebKit, the engine Safari uses</td></tr>
+      <tr><td>For a person</td><td>A window with tabs, an address bar that also searches, history and downloads</td></tr>
+      <tr><td>For an AI</td><td>One command, <code>litectl</code>, that reads a page, clicks or fills a form and replies in plain text</td></tr>
+      <tr><td>Memory</td><td>Hidden tabs are frozen, then put to sleep</td></tr>
+      <tr><td>Privacy</td><td>No account, no sync, nothing sent home</td></tr>
+      <tr><td>Code</td><td><a href="https://github.com/OscarC178/lite">github.com/OscarC178/lite</a>, for Linux and Mac, MIT licence</td></tr>
+    </tbody></table></div>
+  </section>
+
+  <section id="results">
+    <h2 class="lb-h2">Findings</h2>
+    <div class="lb-card lb-scroll"><table class="lb-t" id="findings-table"><thead><tr><th>Measure</th><th class="n">Ours</th><th>Against</th><th>Result</th></tr></thead><tbody data-draw="findings" data-source="findings"></tbody></table></div>
+    <p class="lb-s">Measured on 26 December 2026 by an agent that did not build the browser. The AI rows are the same twelve tasks with one AI model, five runs each for Lite and agent-browser on 27 December, taking turns in the same hour, middle values; the scripted rows are three rounds each. agent-browser and Puppeteer both drive Chromium. That is few runs: the memory and failed-command differences in the AI rows are inside the run-to-run spread; the time, token, turn and tab memory differences are not. Peak memory is sampled five times a second. The crawl rows are 60 pages from four sites that put their text in the page itself, at no more than two requests a second per site; sites built by scripts were not tested. The site-load rows are from that morning's build. Earlier races and tests are under Data and logs.</p>
+  </section>
+
+  </div>
+
+  <div id="data" class="lb-panel" role="tabpanel" aria-labelledby="tab-data" hidden>
+  <section id="tried">
+    <h2 class="lb-h2">What worked and what didn't</h2>
+    <details class="lb-card"><summary>Everything we tried: what worked and what didn't</summary><div class="lb-scroll"><table class="lb-t" id="ledger-table"><thead><tr><th>Date</th><th>Idea or test</th><th>Verdict</th><th>Evidence</th></tr></thead><tbody data-draw="ledger" data-source="ledger"></tbody></table></div></details>
+  </section>
+
+  <section id="problems">
+    <h2 class="lb-h2">What's left</h2>
+    <div class="lb-card lb-scroll"><table class="lb-t"><thead><tr><th>Limitation</th><th>Severity</th><th>Next step</th></tr></thead><tbody data-draw="issues" data-source="issues"></tbody></table></div>
+    <p class="lb-p lb-m">We used one small laptop and a free cloud allowance instead of paying for more computing, so browser tests ran one at a time and some were repeated. That cost time and some tokens.</p>
+  </section>
+
+  <section id="workflows">
+    <h2 class="lb-h2">The workflows (notes for a later write-up)</h2>
+    <p class="lb-p">One person who doesn't write code directed AI agents. Each way of working was dropped for the next when it stopped finding faults.</p>
+    <div class="lb-card lb-scroll"><table class="lb-t"><thead><tr><th>Workflow</th><th>Why we moved to it</th><th>Result</th></tr></thead><tbody>
+            <tr><td>A. Nine full rounds: ideas, plan, build, blind tests, verdict, QA</td><td>The starting point</td><td>One tab uses 422 MB against Chromium's 1,028 MB. 15 tabs use about 560 MB</td></tr>
+            <tr><td>B. One change at a time, with a fresh blind recheck</td><td>A fault found in A waited a whole round for its fix</td><td>The reply to a click fell to about 30 ms</td></tr>
+            <tr><td>C. Many cloud machines at once</td><td>The laptop can run only one browser at a time</td><td>64 of 64 crash runs clean, about 3,650 pages. A four-hour laptop test had no crashes</td></tr>
+            <tr><td>D. Races against other tools on fresh tasks, marked blind</td><td>A builder's own tests flatter the build</td><td>30 of 30 right. Second on time and memory, behind Vercel's agent-browser</td></tr>
+            <tr><td>E. One blind breaker, then one builder, repeated</td><td>Races measure speed on tasks that work. Everyday use fails on crashes, wrong clicks and agents getting in each other's way</td><td>Five blind tests and eight builds. The last test had no crash and no action on a wrong page in 3,154 shared actions</td></tr>
+            <tr><td>F. Cloud sessions: real sites one at a time, Ubuntu and Mac builds</td><td>The laptop's memory held everything up, and other machines had never been tried</td><td>Thirty real-site tests, with the faults fixed as found. Builds on Ubuntu and on a cloud Mac. Source made public</td></tr>
+    </tbody></table></div>
+  </section>
+
+  <section id="earlier">
+    <h2 class="lb-h2">Earlier and detailed results</h2>
+    <p class="lb-p lb-m">These are the results gathered along the way, kept as a record. The Overview tab holds the final figures.</p>
+  </section>
+
+  <section id="cloud">
+    <h2 class="lb-h2">Latest results, 26 December: the race, Linux and the Mac build</h2>
+    <p class="lb-p"><b>Updated 26 December, 15:00 UTC.</b> On Linux an AI has now finished 247 of 264 tasks on 19 public sites it had never seen; two of the 19 tests found no fault that blocked or misled it, and every fault the others found is fixed. The browser now builds and runs on a Mac with Apple silicon. One Mac run passed in full: build, unit tests, a smoke test on two live sites, a window test and all 16 fixed tasks. The run after it failed one smoke line (two WebKit processes still there 10 seconds after the browser was killed), which is not yet explained. The same timing script ran on a Linux cloud machine and on a cloud Mac. The Mac is within about a seventh of Linux on a click and level on large pages; it is slower at opening and listing a page.</p>
+    <h3 class="lb-h2" style="font-size:1.05rem">Against Puppeteer and Vercel's agent-browser, today</h3>
+    <p class="lb-p">Twelve tasks none of the tools had been tuned on: a to-do app (add, complete, filter, rename by double click, delete by hover), three Wikipedia look-ups, a form, and a return visit. The same AI model drove each tool on the same Linux machine, one browser at a time. All three tools gave the same twelve answers every time. Ours was the slowest and had the only failed commands.</p>
+    <div class="lb-card lb-scroll"><table class="lb-t"><thead><tr><th>Twelve unseen tasks</th><th class="n">Ours</th><th class="n">Vercel agent-browser</th><th class="n">Puppeteer</th><th class="n">Claude in Chrome</th></tr></thead><tbody>
+    <tr><td>Runs</td><td class="n">3</td><td class="n">2</td><td class="n">2</td><td class="n">not run</td></tr>
+    <tr><td>Tasks answered the same, of 12</td><td class="n">12, 12, 12</td><td class="n">12, 12</td><td class="n">12, 12</td><td class="n">not run</td></tr>
+    <tr><td>First command to last, seconds</td><td class="n">29, 33, 31</td><td class="n">21, 17</td><td class="n">10, 16</td><td class="n">not run</td></tr>
+    <tr><td>Seconds inside the tool</td><td class="n">15, 17, 14</td><td class="n">8, 7</td><td class="n">4, 6</td><td class="n">not run</td></tr>
+    <tr><td>Commands sent</td><td class="n">16, 16, 18</td><td class="n">52, 49</td><td class="n">4, 4</td><td class="n">not run</td></tr>
+    <tr><td>Commands that failed</td><td class="n">1, 1, 2</td><td class="n">0, 0</td><td class="n">0, 0</td><td class="n">not run</td></tr>
+    <tr><td>Tokens, thousands</td><td class="n">93, 93, 92</td><td class="n">89, 89</td><td class="n">80, 80</td><td class="n">not run</td></tr>
+    <tr><td>Peak memory, MB</td><td class="n">841, 825, 819</td><td class="n">910, 890</td><td class="n">788, 917</td><td class="n">not run</td></tr>
+    </tbody></table></div>
+    <p class="lb-p lb-m">Each figure is one run, in order. Two or three runs do not separate the tools on memory. Ours lost its time in two places: more seconds inside each command, which is not yet traced, and a step that failed because <code>fill</code> and <code>press</code> cut a selector at a space. That fault is fixed since, and the race has not been rerun with the fix. Puppeteer does the job in four scripts, which is why it sends so few commands. Claude in Chrome needs a signed-in desktop Chrome and cannot run on the cloud machine; its last figures are in section 3, from 18 December on the laptop.</p>
+    <h3 class="lb-h2" style="font-size:1.05rem">Linux against Mac, and the test totals</h3>
+    <div class="lb-card lb-scroll"><table class="lb-t" id="cloud-table"><thead><tr><th>Measure</th><th class="n">Linux</th><th class="n">Mac</th><th>Note</th></tr></thead><tbody data-draw="cloud" data-source="cloud"></tbody></table></div>
+    <p class="lb-p lb-m">The two machines differ, so this compares builds, not hardware. The Mac speed figures are the second of two timing passes in one run on a virtual Apple M1 (macOS 15.8), on the build of this morning; the Linux ones are from this afternoon's build. The Mac ran the functional checks on the build of 13:25 UTC: 371 of 385. Seven failures were new there. Five were one fault (the first page read after a start came back blank); two are time limits set on Linux; one is open. No AI has driven the Mac build yet; an AI drove the Linux one on 21 public sites.</p>
+    <p class="lb-p lb-m"><b>Update, 26 December, 17:00 UTC.</b> Mac: the build of 14:00 UTC passed everything it was given in one run (unit tests, smoke test, window test 6 of 6, fixed tasks 16 of 16 in 20 and 18 seconds). Later the same day two faults showed that are not yet cured. The first page read after a start still sometimes comes back blank; two attempted fixes did not cure it, and it accounts for every new failure in the afternoon's check runs (149 of 151 and 89 to 93 of 96 in the two groups that got a machine). And WebKit's helper processes were once left running after quit; the latest change for that has not yet run on a Mac, because GitHub had no machine for it. Mac timing that afternoon against Linux, in ms: small-page click 61 to 71 against 54; five clicks in one command 266 to 304 against 258; opening a small page 183 to 204 against 167; five clicks on a 6,000-element page 764 to 786 against 640. Linux: two more public sites tested at full page width, one with no fault (13 of 14 tasks, the 14th the site's own empty search) and one with two faults still open (14 of 14 tasks). A test-setup fault was found: a stray window had halved the width of every lite page in the cloud tests from about 12:45 UTC, so that afternoon's lite timings against agent-browser were taken on a narrower page. Guide comparison: lite's guide and a variant with ideas from agent-browser's guide tied on right answers (36 of 36 and 24 of 24 each), tokens and time; the variant used fewer model turns (8.7 against 12.2 a run).</p>
+    <p class="lb-p lb-m"><b>Update, 26 December, 19:45 UTC: Mac.</b> The blank first read is cured, on a side branch (<code>mac-first-read</code>) that is not yet merged into the main code. Cause, found by a trace on the Mac: on a cold machine WebKit's page process took over a second to start, and lite's read gave up before the page had begun to load. On that branch one run on GitHub's hosted Mac (a virtual Apple M1) passed the build, the unit tests, the window test (6 of 6), the fixed tasks (16 of 16, in 21 and 19 seconds against 17 and 15 on Linux) and all three groups of functional checks: 378 of 385 with no new failure; the other 7 are the known Linux-only or Mac-timing ones. Mac against Linux the same evening, in ms, two passes: small-page click 62 and 87 against 56; five clicks in one command 334 and 331 against 260; opening a small page 207 and 211 against 173; five clicks on a 6,000-element page 846 and 1,131 against 658. An earlier run of the same branch was quicker (291 and 292; 722 and 831), so the hosted Mac's timings move 20 to 40% between runs: small pages are within about 10 to 30% of Linux, large-page steps 10 to 70% slower. Still open: in 1 run of 4, two WebKit processes were alive 10 seconds after quit; no real Mac has been measured; no AI has driven the Mac build on public sites.</p>
+    <p class="lb-p lb-m"><b>Update, 26 December, 21:10 UTC: Mac.</b> A separate reviewer then read the branch's Mac changes and found four defects; all four are fixed on the same branch. On the result every Mac job passed in one run on the hosted Mac: build, unit tests, the whole smoke test (the quit and cookie lines included), window test 6 of 6, fixed tasks 16 of 16 (21 and 18 seconds against 17 and 15 on Linux) and the functional checks at 378 of 385 with no new failure. Mac against Linux, in ms, two passes: opening a small page 181 and 181 against 173; small-page click 65 and 82 against 56; five clicks in one command 268 and 353 against 260; opening a 6,000-element page 249 and 283 against 233; five clicks on it 654 and 824 against 658. So the first pass is within 5% of Linux on everything but single clicks (about 15% slower), the second 10 to 35% slower; the hosted Mac's own spread is that wide. Not shown: the quit fault appeared in 1 run of 4 before the fix and has passed once since, which does not prove it gone; no real Mac has been measured; no AI has driven the Mac build on public sites; the branch is not merged into the main code.</p>
+    <p class="lb-p lb-m"><b>Update, 26 December, 23:10 UTC: Mac, final for the day.</b> The "processes left after quit" fault was a fault of the test, not of lite: macOS's own software-update notifier starts WebKit processes of its own, and the test had counted them as lite's. The tests now ask macOS which program each process belongs to. With that, every Mac job passes on the hosted Mac: build, unit tests, the whole smoke test, a new quit test (8 of 8 rounds left nothing, in two runs), window test 6 of 6, fixed tasks 16 of 16 (21 and 19 seconds against 17 and 15 on Linux) and the functional checks at 378 of 385 with no new failure. A second review by another model found three more logic gaps in the Mac code; they are fixed too. Mac against Linux, in ms, two passes: opening a small page 179 and 202 against 173; small-page click 55 and 85 against 56; five clicks in one command 265 and 377 against 260; opening a 6,000-element page 229 and 294 against 233; five clicks on it 628 and 810 against 658. Over the evening's five runs the better pass is within 0 to 15% of Linux on every line and the worse pass up to 45% slower; the hosted machine shares its three cores. Still not shown: a real Mac, and an AI driving the Mac build on public sites. The branch (<code>mac-first-read</code>) merges cleanly but is not merged into the main code.</p>
+    <p class="lb-p lb-m"><b>Verdict, 26 December.</b> Mac speed is near enough to Linux: on opening, clicking, filling and five steps in one command the Mac's better pass is within 5% of Linux, and its fixed tasks take 3 to 4 seconds longer over a 15 to 17 second run; the worse pass is up to about 50% slower, which is the hosted machine's own spread. Linux site testing ended the day paused, not finished: 36 public sites tested, the "three clean tests in a row" count at 0 of 3, and two faults from the last site still open (a stale read after a side-menu click, seen once; a modal's close reply arriving during its closing animation). The Linux check suite is unchanged at 369 to 371 of 382 and the fixed tasks at 16 of 16.</p>
+    <p><b>Update, 27 December 06:00 UTC (cloud session).</b> Linux site testing was resumed after the note above, on the private branch only. Tests 37 to 59 (23 fresh public component sites, 14 tasks each, one runner per site): 314 of 322 tasks done; 4 tests had no fault (37, 41, 53, 55); the best run of clean tests in a row is 1, against a target of 3. Every fault that blocked a task was fixed and confirmed on its site. The three widest: pages in a tab that is never drawn were never told of size changes (virtual lists stayed blank), a closing animation of 0 s never ended (a closed dialog stayed), and a hover carried no pointer movement (some tooltips never showed). Full Linux check suite after the fixes of tests 37 to 56: 376 of 388, the same nine long-known files failing. Fixed tasks 16 of 16. Timing unchanged (ms): small look 166, small click 54, five clicks in one command 257, big look 231, five clicks on the 6,000-element page 600.</p>
+    <p><b>Mac on those fixes (run 52052165856, branch <code>mac-first-read</code>, GitHub's hosted Apple-silicon Mac).</b> With the Linux fixes of tests 37 to 52: build, unit tests, smoke, quit test 8 of 8, window test and fixed tasks 16 of 16 all pass; checks 378 of 385 with no new failure (one group needed three attempts: no machine, then one timing comparison failed on the shared machine, then passed). Timing, two passes, Linux in brackets (ms): small look 189, 180 (166); small click 80, 79 (54); five clicks in one command 378, 362 (256); big look 244, 268 (238); five clicks on the big page 735, 630 (664). Not yet run on the Mac: the fixes of tests 54 to 59. Still no real Mac, and the branch is not merged.</p>
+    <p><b>Update, 27 December 11:00 UTC (cloud session); this replaces the figures in the two paragraphs above.</b> <b>Linux.</b> Site tests 37 to 66 (30 fresh public component sites, 14 tasks each, one runner per site): 409 of 420 tasks done. Six tests had no fault (37, 41, 53, 55, 60, 62); the best run of clean tests in a row is still 1, against a target of 3, so this target is not met. Every fault that blocked or misled was fixed and confirmed on its site. Since test 59: a click lost on a page that emptied itself while starting is now made again; a slider drawn without its real control is listed and takes keys; headings missed by <code>outline</code>; links in a side menu that starts scrolled; a page whose load never ends no longer costs 5 s at every action (1.2 s); a crash on non-ASCII names; content inside a web component that never faded in. Full Linux check suite after the fixes of tests 57 to 65: 376 of 388, the identical list of long-known failures. Fixed tasks 16 of 16. Timing unchanged (ms): small look 167, small click 54, five clicks in one command 256, big look 238, five clicks on the 6,000-element page 664. A separate QA review of the fixes since test 52 found no blocking defect; four of its eight points were fixed.</p>
+    <p><b>Mac (run 52075422597, branch <code>mac-first-read</code> at <code>316366c</code>, GitHub's hosted Apple-silicon Mac), with the Linux fixes through test 61.</b> Build, unit tests, smoke, quit test 8 of 8, window test 6 of 6 and fixed tasks 16 of 16 all pass. Checks: 379 of 385, no new failure (one group needed a second attempt because GitHub had no machine). Timing, two passes, Linux the same day in brackets (ms): small look 175, 187 (165); small click 81, 61 (53); five clicks in one command 382, 286 (252); big look 262, 257 (234); five clicks on the big page 587, 628 (615). Not yet run on the Mac: the fixes of tests 63 to 66. Not shown at all: a real Mac (this is a shared virtual one), and an AI driving the Mac build on public sites. The branch is not merged into the public main.</p>
+    <h3>27 December: site tests 67 to 97, and the Mac on the newer source</h3>
+    <p><strong>Linux site tests.</strong> Each test is a fresh public component site, 14 tasks, one Opus runner using lite only. The goal is three clean tests in a row; the count is 0 of 3. Clean tests in this stretch: 71, 75, 76, 84, 92 and 95 (never three in a row). Tests 89 and 90 found no fault but were on sites used before, so they are not counted. Every other test found one or two faults that blocked or misled; each was fixed and the fix checked on the site. Test 97's fixes are in but the full check suite on them is still running.</p>
+    <p>Faults fixed in tests 86 to 97: a click straight after opening a SvelteKit or Docusaurus page did nothing (the page's script had not taken over yet); a control refused as "not clear" because of its own arrow button; arrow keys on a select scrolled the page; checkboxes refused as covered by their own label; a read straight after open that came back empty or with the header only (a page that hides itself while it draws; a page that fetches its code in pieces); a section read that stopped at a hidden heading; a page process ended by the memory cap after pages of many frames (each page process now has a memory limit, so the same pages peak near 1.0 GB where they took 1.4 to 1.9 GB); a hover refused on a button marked disabled.</p>
+    <p><strong>Linux checks after each fix:</strong> unit tests 34 and 4 pass, the 16 fixed tasks pass (17 s and 15 s). Timing today, median ms: open and read a small page 165; a click that changes it 53; five clicks in one command 255; open and read a 6,000-element page 255; a click on it 105 to 140; five clicks 535 to 690. The cloud machine itself varies by up to 40% between hours, so timings from different hours cannot be compared.</p>
+    <p><strong>Mac (GitHub's hosted Apple-silicon Mac, a shared virtual machine; branch <code>mac-first-read</code>, not merged).</strong> Four runs on the newer source. On the fixes through test 85 all three check groups passed: 378 of 385 checks, no new failure. On the fixes through test 96 (run 52116517614) the build job passed (unit tests 35 and 4, smoke test, quit test 8 of 8, window test 6 of 6, the 16 fixed tasks in 19 s and 18 s) and the one check group that got a machine passed 94 of 96 with no new failure; GitHub cancelled the other two groups for lack of a machine. One run in between had 6 new failures in one check file from a single cause (an alert still open after it was dismissed); it was not seen in the runs before or after and its cause was not found.</p>
+    <p>Mac timing on that run, two passes, median ms (Linux in brackets): open and read a small page 191, 189 (165); a click that changes it 62, 62 (53); five clicks in one command 346, 277 (255); open and read the 6,000-element page 353, 286 (255); a click on it 215, 181 (105 to 140); five clicks 885, 904 (535 to 690). So 10% to 20% slower on the small page and up to about 50% slower on the large one. No real Mac has been measured and no AI has driven the Mac build on public sites.</p>
+    <h3>27 December, later: site tests 98 to 106, a separate QA review, and the Mac</h3>
+    <p><b>Linux site tests.</b> Each test is 14 tasks on a public site not used before, run by an Opus runner with lite only. The target of three clean tests in a row has not been reached: the count is 0 of 3 after test 106. Of tests 98 to 106, four were clean (98, 100, 103, 104) and five found faults (99: two; 101: four; 102: three; 105: three; 106: two). Every fault is fixed and confirmed on its site except one: on mdui.org a click that opens a panel still replies "no visible change yet", because the text shows about 0.6 s later.</p>
+    <p><b>What the faults were.</b> Clicks that went to a control's outer element when the page listens on a part inside it (web components, links around a block, a select). Text in an open dialog or a closed panel judged shown or hidden wrongly. A slider thumb with no size of its own that could not take a key. Preview frames marked lazy that never loaded in a tab that is not drawn. A page alert that came back after being dismissed, seen once on the Mac and once on Linux, which turned out to be lite's own fault and is fixed.</p>
+    <p><b>Separate QA review.</b> A fresh reviewer read every source change from tests 64 to 97 (about 560 lines) and reported 16 findings, none known to have been hit on a site. Eight were fixed; eight were left as they are (rated "possible" only, or bounded waits under 1.6 s).</p>
+    <p><b>Checks.</b> The full Linux suite on the source through test 105 gave 370 of 388 against a baseline of 376; all six new failures were the alert fault above, which is now fixed, and that file passes 13 of 13 alone. The whole suite has not been run again since. The 16 fixed tasks pass (17 s and 16 s) and unit tests pass. Timing on Linux: small page, look 166 ms, click 54 ms, five steps 259 ms; 6,000-element page, look 247 ms, click 144 ms, five steps 738 ms. The large-page figures were 119 to 136 ms and 600 to 665 ms earlier the same day; the older build read about the same as the new one when timed side by side, so most of the difference is the machine.</p>
+    <p><b>Mac</b> (GitHub's hosted Apple-silicon machine, branch not merged). Two more runs, on the source through tests 97 and 101. In both the build job passed: unit tests, smoke test, both sets of fixed tasks (20 s and 18 s), with timing in line with earlier Mac runs (small look about 190 ms, click about 64 ms). In both, one of the three check groups came back 93 of 96 with one new failure, a different check each time (a stalled-tab check, then a pinned-tab check). With the alert one-off before them that is three runs in a row with one new failure in that group; the alert one is now explained and fixed, the other two are not investigated. A run on the source through test 105 is queued. No real Mac has been measured and no AI has driven the Mac build on public sites.</p>
+
+  <h3>27 December, evening: site tests 107 to 111, and a Mac run with every check passing</h3>
+  <p><strong>Mac (run 52142399544, Linux fixes through site test 109, GitHub's hosted Apple-silicon machine):</strong> every job passed. Unit tests 35 and 4, the smoke test and the quit test passed; checks 377 of 385 with no new failure (the 8 are the long-known ones). The three runs before it each had one new failure; one was a real fault (an alert that came back after being dismissed) and is fixed, the other two did not recur and are not explained.</p>
+  <table>
+    <thead><tr><th>Timing, ms</th><th>Linux (cloud)</th><th>Mac, pass 1</th><th>Mac, pass 2</th></tr></thead>
+    <tbody>
+      <tr><td>Open and read, small page</td><td>166</td><td>185</td><td>176</td></tr>
+      <tr><td>Click, small page</td><td>54</td><td>66</td><td>86</td></tr>
+      <tr><td>Five steps, small page</td><td>259</td><td>323</td><td>357</td></tr>
+      <tr><td>Open and read, 6,000-element page</td><td>247</td><td>210</td><td>261</td></tr>
+      <tr><td>Click, 6,000-element page</td><td>144</td><td>128</td><td>137</td></tr>
+      <tr><td>Five steps, 6,000-element page</td><td>738</td><td>649</td><td>629</td></tr>
+    </tbody>
+  </table>
+  <p>Correction: some earlier Mac runs reported here as cancelled by GitHub were cancelled by a later run of the same workflow. Runs now go one at a time.</p>
+  <p><strong>Linux site tests</strong> (a fresh public site each, 14 tasks, an Opus runner with lite only). The count of clean tests in a row is 0 of 3.</p>
+  <table>
+    <thead><tr><th>Test</th><th>Site</th><th>Tasks</th><th>Faults</th></tr></thead>
+    <tbody>
+      <tr><td>107</td><td>vant</td><td>14 of 14</td><td>one, fixed (not confirmed against the slow case)</td></tr>
+      <tr><td>108</td><td>tremor</td><td>14 of 14</td><td>two reply faults, fixed</td></tr>
+      <tr><td>109</td><td>rewind-ui</td><td>12 of 14 (two components absent)</td><td>one, fixed: a closed modal stayed on the page</td></tr>
+      <tr><td>110</td><td>vaadin</td><td>13 of 14 (one absent)</td><td>three: two fixed, one open</td></tr>
+      <tr><td>111</td><td>Calcite (arcgis)</td><td>12 of 14</td><td>one, fixed: two samples would not load</td></tr>
+    </tbody>
+  </table>
+  <p>Test 111's fault came from the test set-up as much as from lite: the cloud launcher starts lite with no language set, WebKit then tells pages a language that is not a language tag, and components that format numbers threw. lite now tells pages en-US in that case. Every cloud test so far ran that way. Still open from test 110: a click that opens Vaadin's dialog inside an example frame sometimes replies "no visible change", and sometimes does not open it at all; the cause is not known.</p>
+  <p>Not done: the full Linux check suite has not been rerun since test 105, the fixes of tests 110 and 111 have not yet run on a Mac (a run is queued), no real Mac has been measured, and no AI has driven the Mac build on public sites.</p>
+
+  <h3>27 December, night: three clean site tests in a row, final Linux figures, and the Mac on the same source</h3>
+  <p><strong>Linux site tests.</strong> Tests 115, 116 and 117, each on a site not used before, came back with no tool fault: the goal of three clean tests in a row is met.</p>
+  <table>
+    <thead><tr><th>Test</th><th>Site</th><th>Tasks</th><th>Faults</th><th>Tool calls, time</th></tr></thead>
+    <tbody>
+      <tr><td>112</td><td>Porsche Design System</td><td>12 of 14 (two components absent)</td><td>modal and select, fixed</td><td></td></tr>
+      <tr><td>113</td><td>gluestack</td><td>12 of 14</td><td>two, fixed</td><td></td></tr>
+      <tr><td>114</td><td>Nord (a repeat of test 48, not counted)</td><td>13 of 14</td><td>one fixed, one open</td><td></td></tr>
+      <tr><td>115</td><td>Amplify UI</td><td>11 of the 11 the site has</td><td>none</td><td>8, 72 s</td></tr>
+      <tr><td>116</td><td>Yamada UI</td><td>14 of 14</td><td>none</td><td>9, 121 s</td></tr>
+      <tr><td>117</td><td>Geist</td><td>12 of the 12 the site has</td><td>none</td><td>6, 78 s</td></tr>
+    </tbody>
+  </table>
+  <p>What tests 112 to 114 fixed: a modal inside a web component read as hidden and its opening click said "no visible change" (Porsche); a closed modal that stayed on the page and a see-through select that could not be filled (gluestack); a tooltip that never showed when hovering a button inside a web component (Nord).</p>
+  <p><strong>Linux, final source.</strong> Full check suite 377 of 388 (the baseline is 376; nothing new fails). A separate read-only QA review of the changes since test 106 found no blocking defect and six smaller issues; four are fixed, two are left as they are (both cost time or a retry, neither gives a wrong answer).</p>
+  <p><strong>Mac (run 52161530121, the source through test 114, GitHub's hosted Apple-silicon machine).</strong> Every job passed: unit tests 35 and 4, smoke test, quit test, and checks 377 of 385 with no new failure.</p>
+  <table>
+    <thead><tr><th>Timing, ms</th><th>Linux (cloud)</th><th>Mac, pass 1</th><th>Mac, pass 2</th></tr></thead>
+    <tbody>
+      <tr><td>Open and read, small page</td><td>166</td><td>203</td><td>189</td></tr>
+      <tr><td>Click, small page</td><td>54</td><td>62</td><td>61</td></tr>
+      <tr><td>Fill, small page</td><td>56</td><td>56</td><td>63</td></tr>
+      <tr><td>Five steps, small page</td><td>260</td><td>302</td><td>394</td></tr>
+      <tr><td>Open and read, 6,000-element page</td><td>245 to 312</td><td>323</td><td>312</td></tr>
+      <tr><td>Click, 6,000-element page</td><td>138 to 146</td><td>169</td><td>208</td></tr>
+      <tr><td>Fill, 6,000-element page</td><td>149 to 158</td><td>127</td><td>154</td></tr>
+      <tr><td>Five steps, 6,000-element page</td><td>692</td><td>794</td><td>963</td></tr>
+    </tbody>
+  </table>
+  <p>This Mac pass was 10 to 40 per cent slower than Linux; the pass earlier today (table above) was within about 10 per cent on the small page and faster on the large one. The hosted machine varies that much between runs.</p>
+  <p>Mac runs are not all green. Of the evening's runs on the same or near-same code, two failed exactly one check each, a different one each time, both checks that wait for a drawn frame after a tab switch; GitHub also cancelled jobs in one run for lack of a machine. That fits a shared virtual machine that sometimes draws late, but it is not proved.</p>
+  <p><strong>Mac, final source (run 52165206752, with the four QA fixes; the same code as Linux's final).</strong> Every job passed: checks 378 of 385 with no new failure. Timing, two passes, ms: small page read 182 and 175, click 54 and 66, five steps 242 and 363; 6,000-element page read 287 and 276, click 166 and 171, five steps 682 and 734. Against Linux that is 5 to 10 per cent slower to read a small page, level to 20 per cent slower to click, and level on the large page's five steps.</p>
+  <p>Open or not done: two faults in pages inside frames are not understood (Vaadin's dialog in an example frame; Nord's dropdown in a frame inside a frame). No real Mac has been measured, and no AI has driven the Mac build on public sites.</p>
+  </section>
+
+  <section id="speed">
+    <h2 class="lb-h2">It got quicker</h2>
+    <div class="lb-card" id="speed-chart" data-embeddable><div class="lb-g" style="min-height:150px" data-draw="bars" data-source="final"></div></div>
+    <p class="lb-p">Results that show up to 1.5 seconds after a click are now in the reply every time, in 36 tests out of 36. Before, they never were. The 15 tab gap is too small to count. Blind tests.</p>
+  </section>
+
+  <section id="onetab">
+    <h2 class="lb-h2">One tab no longer eats the memory</h2>
+    <p class="lb-p">WebKit kept every old page alive each time a tab moved to a new site. We now close them. By the twelfth site, memory was <span data-draw="fact" data-source="sites" data-field="before" data-where="site=12">—</span> MB before and <span data-draw="fact" data-source="sites" data-field="after" data-where="site=12">—</span> MB after.</p>
+    <div class="lb-card" id="onetab-chart" data-embeddable><div style="min-height:260px;position:relative" data-draw="sites" data-source="sites"></div></div>
+    <p class="lb-p lb-m">One tab visiting 12 sites in turn. Memory in MB, including memory pushed out to swap. Blind test, middle of 3 runs each. A page crashed in 1 of the 5 blind runs before the fix and in none of the 5 after.</p>
+  </section>
+
+  <section id="race">
+    <h2 class="lb-h2">The AI race: four tools, the same ten tasks</h2>
+    <div class="lb-card lb-scroll"><table class="lb-t" id="race-table"><thead><tr><th>Ten web tasks</th><th class="n">Ours</th><th class="n">Puppeteer</th><th class="n">Vercel agent-browser</th><th class="n">Claude in Chrome</th><th>Best</th></tr></thead><tbody data-draw="race" data-source="race"></tbody></table></div>
+    <p class="lb-p lb-m">Fourth race, on new tasks. The same AI model drove each tool, three runs each, one browser at a time. Figures are the middle run. Puppeteer's time is from two runs and is inflated: an extension's welcome tab opened in its test profile and blocked clicks on the menu task. Claude in Chrome ran in a full Chromium with its extensions, which adds to its memory. Ours lost time in three places: a click needs the exact button name, a long article comes back in pieces, and a form takes one command for each step.</p>
+    <p class="lb-p">We then ran six loops of fix, test and measure against the quickest tool, Vercel's agent-browser, with ten new tasks each time.</p>
+    <div class="lb-card lb-scroll"><table class="lb-t"><thead><tr><th>Loop</th><th>What was fixed</th><th class="n">Time, ours v Vercel</th><th class="n">AI turns</th><th class="n">Tokens, millions</th><th class="n">Memory, MB</th><th class="n">Right, of 30</th></tr></thead><tbody>
+      <tr><td>Before</td><td></td><td class="n">79 v 60 s</td><td class="n">26 v 22</td><td class="n">1.97 v 1.62</td><td class="n">618 v 588</td><td class="n">30 v 30</td></tr>
+      <tr><td>1</td><td>Loose button names, whole article in one reply, one command for a form</td><td class="n">113 v 98 s</td><td class="n">30 v 26.5</td><td class="n">2.24 v 1.88</td><td class="n">676 v 655</td><td class="n">27 v 27</td></tr>
+      <tr><td>2</td><td>Menus built from plain elements, replies that wrongly said nothing changed</td><td class="n">102 v 103 s</td><td class="n">25 v 23.5</td><td class="n">1.94 v 1.75</td><td class="n">622 v 641</td><td class="n">30 v 29</td></tr>
+      <tr><td>3</td><td>Forms that refuse a step, short field names, longer page reads</td><td class="n">69 v 77 s</td><td class="n">19 v 22.5</td><td class="n">1.39 v 1.69</td><td class="n">571 v 676</td><td class="n">27 v 27</td></tr>
+      <tr><td>4</td><td>Scrolling lists that say when they end, read-all that returns all, a leaner article read, shorter guide</td><td class="n">72 v 90 s</td><td class="n">21 v 24</td><td class="n">1.47 v 1.78</td><td class="n">618 v 690</td><td class="n">28 v 26</td></tr>
+      <tr><td>5</td><td>Several reads in one command, script errors explained in the reply, repeated lines removed</td><td class="n">64 v 76 s</td><td class="n">17 v 21</td><td class="n">1.14 v 1.51</td><td class="n">615 v 651</td><td class="n">29 v 30</td></tr>
+      <tr><td>6</td><td>Optional form steps, hidden form steps shown, exact number matches</td><td class="n">85 v 83 s</td><td class="n">23 v 24</td><td class="n">1.68 v 1.74</td><td class="n">625 v 699</td><td class="n">28 v 28</td></tr>
+    </tbody></table></div>
+    <p class="lb-p lb-m">Tasks differ in each loop, so read each row as ours against Vercel, not against the row above. Middle run of two or three. Gaps bigger than the spread between runs: time in loops 4 and 5, and memory in loops 3 and 6. Ours still spends longer inside browser commands (12 to 20 seconds against about 8) and makes it up with fewer commands.</p>
+  </section>
+
+  <section id="everyday">
+    <h2 class="lb-h2">Made ready for everyday use</h2>
+    <p class="lb-p">The races only showed that it was quick. To find out if it was safe to leave with agents all day, a blind tester tried to break each build on real sites for about an hour, and a builder then fixed what it found. Five tests, eight builds.</p>
+    <div class="lb-card lb-scroll"><table class="lb-t"><thead><tr><th>Blind test</th><th class="n">1</th><th class="n">2</th><th class="n">3</th><th class="n">4</th><th class="n">5</th></tr></thead><tbody>
+      <tr><td>Build tested</td><td class="n">Loop 6</td><td class="n">Fix 3</td><td class="n">Fix 4</td><td class="n">Fix 5</td><td class="n">Fix 7</td></tr>
+      <tr><td>Real page loads</td><td class="n">about 145</td><td class="n">395</td><td class="n">366</td><td class="n">536</td><td class="n">357</td></tr>
+      <tr><td>Whole-browser crashes</td><td class="n">1</td><td class="n">1</td><td class="n">1</td><td class="n">1</td><td class="n">0</td></tr>
+      <tr><td>Wrong clicks on trap pages</td><td class="n">9 of 49</td><td class="n">13 of 94</td><td class="n">0 of 57</td><td class="n">1 of 42</td><td class="n">0 of 28</td></tr>
+      <tr><td>Shared use: actions on another agent's page</td><td class="n">not tested</td><td class="n">not tested</td><td class="n">seen, not counted</td><td class="n">7</td><td class="n">0 of 3,154</td></tr>
+      <tr><td>Shared use: replies showing another agent's page</td><td class="n">not tested</td><td class="n">not tested</td><td class="n">not counted</td><td class="n">62</td><td class="n">0</td></tr>
+    </tbody></table></div>
+    <p class="lb-p lb-m">Each test used a different build and its own mix of sites and traps, so read the table as a trend. Trap pages are test pages built to mislead, such as a Delete button beside a Delete all button. Each of the four crashes had a different cause.</p>
+    <div class="lb-card lb-scroll"><table class="lb-t"><thead><tr><th>Build</th><th>What it fixed</th></tr></thead><tbody>
+      <tr><td>Fix 1</td><td>Tab switches that got no reply for 45 seconds. Browsing history and past searches, kept on the laptop only</td></tr>
+      <tr><td>Fix 2</td><td>A WebKit fault that left some sites loading for ever. Camera and microphone are now off for every page</td></tr>
+      <tr><td>Fix 3</td><td>Tabs killed for memory, tabs restored after a crash, stricter name matching, errors that reported success</td></tr>
+      <tr><td>Fix 4</td><td>Slower, safer waking of sleeping tabs. A browser that stops drawing restarts itself</td></tr>
+      <tr><td>Fix 5</td><td>A crash when its terminal closed. Each command is pinned to its own tab. Old page text is no longer returned as new</td></tr>
+      <tr><td>Fix 6</td><td>A crash from closing a page process too early. Each agent gets a named session and sees only its own tabs</td></tr>
+      <tr><td>Fix 7</td><td>Slow replies and false alarms while the laptop screen is off</td></tr>
+      <tr><td>Fix 8</td><td>Forms sent to the wrong page just after opening one. Agents keep their tabs after a restart. Pop-ups stay in their agent's session</td></tr>
+    </tbody></table></div>
+    <p class="lb-p lb-m">Fix 8 is the installed build. It passed its builder's tests and our reruns: 20 of 20 on its own fixes, no crash in 3,044 rapid tab switches, and no action on a wrong page in 1,773 shared commands. It hasn't had a blind test of its own. Agents use a separate copy with its own profile, so they never see the owner's cookies, history or tabs.</p>
+  </section>
+
+  <section id="before-after">
+    <h2 class="lb-h2">Chromium against ours, every measure</h2>
+    <p class="lb-p">Against Chromium, our memory with 1 tab changed by <b><span data-draw="fact" data-source="savings" data-field="change" data-where="metric=Memory, 1 tab">—</span>%</b>, and with 5 tabs by <b><span data-draw="fact" data-source="savings" data-field="change" data-where="metric=Memory, 5 tabs">—</span>%</b>. For ten jobs done by a real AI, time changed by <b><span data-draw="fact" data-source="savings" data-field="change" data-where="metric=Ten tasks by a real AI, time">—</span>%</b> and tokens read by <b><span data-draw="fact" data-source="savings" data-field="change" data-where="metric=Ten tasks by a real AI, tokens read">—</span>%</b>. Minus means ours uses less.</p>
+    <div class="lb-card lb-scroll"><table class="lb-t" id="compare-table"><thead><tr><th>Measure</th><th class="n">Before, Chromium</th><th class="n">After, ours</th><th class="n">Change</th><th>Better</th><th class="n">Our version</th></tr></thead><tbody data-draw="compare" data-source="compare savings"></tbody></table></div>
+    <p class="lb-p lb-m">Lower is better for every row except right answers. Unless a row says otherwise, it is the middle of at least 3 runs. Chromium has no settled 15-tab figure: every run hit the laptop's low-memory safety stop. The last column shows which version of ours was tested. These rows stop at round 9, and memory and page speed haven't been compared with Chromium since rounds 1 to 3.</p>
+  </section>
+
+  <section id="memory">
+    <h2 class="lb-h2">15 tabs in our browser, by round</h2>
+    <p class="lb-p lb-m">Memory in MB, with each site in front. The dark line is the <span data-draw="goal">—</span> MB target. Rounds 1 to 3 leave out some graphics memory, so compare rounds only within the same box. Most figures are blind tests. Round 3 is one run by the builder. Round 9 and round 8's retest were measured side by side by the lead, not blind. The same version can move by about 15% between tests, so small gaps mean little.</p>
+    <div class="lb-card"><div class="lb-mem" data-draw="mem" data-source="memory"></div></div>
+  </section>
+
+  <section id="time">
+    <h2 class="lb-h2">Time and tokens</h2>
+    <div class="lb-tiles">
+      <div class="lb-card lb-tile"><span class="lb-s">Since this chat started</span><b class="lb-big" data-draw="clock">—</b><span class="lb-s">Started <span data-draw="began">—</span></span></div>
+      <div class="lb-card lb-tile"><span class="lb-s">Tokens written</span><b class="lb-big" data-draw="t-written" data-source="tokens" data-field="written">—</b><span class="lb-s">Everything the AI wrote</span></div>
+      <div class="lb-card lb-tile"><span class="lb-s">Tokens read, new</span><b class="lb-big" data-draw="t-new" data-source="tokens" data-field="read_new">—</b><span class="lb-s">Read for the first time</span></div>
+      <div class="lb-card lb-tile"><span class="lb-s">Tokens re-read</span><b class="lb-big" data-draw="t-cached" data-source="tokens" data-field="read_cached">—</b><span class="lb-s">Earlier text loaded again, charged at a lower rate</span></div>
+    </div>
+    <p class="lb-p lb-m">The clock ticks live. Token counts cover this chat and <span data-draw="t-agents" data-source="tokens" data-field="agents">—</span> agents, and change only when Claude uploads them.</p>
+    <div class="lb-two">
+      <div class="lb-card lb-scroll"><b>Each round</b><table class="lb-t"><thead><tr><th>Round</th><th class="n">Start to finish, min</th><th class="n">Agents</th><th class="n">Tokens written</th><th class="n">Read, new</th></tr></thead><tbody data-draw="byround" data-source="byround"></tbody></table></div>
+      <div class="lb-card lb-scroll"><b>Which kind of agent takes longest</b><table class="lb-t"><thead><tr><th>Agent</th><th class="n">Total min</th><th class="n">Runs</th><th class="n">Average min</th><th class="n">Tokens written</th></tr></thead><tbody data-draw="bykind" data-source="bykind"></tbody></table></div>
+    </div>
+    <div class="lb-card"><b>The ten longest steps</b><div class="lb-g" style="margin-top:12px;min-height:200px" data-draw="longest" data-source="steps"></div></div>
+    <details class="lb-card"><summary>Every step: time and tokens</summary><div class="lb-scroll"><table class="lb-t"><thead><tr><th>Step</th><th>Model</th><th>Started</th><th class="n">Min</th><th class="n">Written</th><th class="n">Read, new</th><th class="n">Re-read</th></tr></thead><tbody data-draw="allsteps" data-source="steps"></tbody></table></div></details>
+  </section>
+
+  <section id="workflow">
+    <h2 class="lb-h2">The agent workflow, round by round</h2>
+    <p class="lb-p lb-m">Minutes each step took. The click test, measuring and red team are blind: they are told what was tried, never the results. Extra test is the Chromium baseline in round 2 and the real-AI tests in rounds 5, 8 and 9. In round 6 it is the check of 30 real sites.</p>
+    <div class="lb-card lb-scroll"><table class="lb-t lb-grid"><thead><tr><th>Round</th><th>Ideas</th><th>Plan</th><th>Build</th><th>Click test</th><th>Measure</th><th>Red team</th><th>Extra test</th><th>Verdict</th><th>QA</th></tr></thead><tbody data-draw="grid" data-source="agents"></tbody></table></div>
+  </section>
+
+  <section id="rounds">
+    <h2 class="lb-h2">What each round was for</h2>
+    <div class="lb-card lb-scroll"><table class="lb-t"><thead><tr><th>Round</th><th>Focus</th><th>State</th><th>Finish</th></tr></thead><tbody data-draw="rounds" data-source="rounds"></tbody></table></div>
+  </section>
+  </div>
+
+  <div id="built" class="cs" role="tabpanel" aria-labelledby="tab-built" hidden>
+    <header class="cs-head">
+      <span class="cs-k">Agents</span>
+      <h1 class="cs-title">Building a lighter browser with agents that check each other</h1>
+      <p class="cs-dek">How one person who doesn't write code used a loop of AI agents to build, measure and attack a browser on a laptop with 7.5 GB of memory.</p>
+      <dl class="cs-meta">
+        <div><dt>AUTHOR</dt><dd>The owner, with Claude</dd></div>
+        <div><dt>CATEGORY</dt><dd>Agents</dd></div>
+        <div><dt>UPDATED</dt><dd>26 December 2026</dd></div>
+        <div><dt>READING TIME</dt><dd>3 minutes</dd></div>
+      </dl>
+    </header>
+    <div class="cs-body">
+      <nav class="cs-rail" aria-label="In this article">
+        <span class="cs-k">TREE</span>
+        <a href="#b-goal">└ Goal</a><a href="#b-loop">└ The loop</a><a href="#b-walls">└ Boundaries</a><a href="#b-blind">└ Blind tests</a><a href="#b-better">└ Faster fixes</a><a href="#b-learned">└ What we learned</a><a href="#b-cost">└ What it cost</a>
+      </nav>
+      <div class="cs-prose">
+        <section id="b-goal">
+          <h2>Goal</h2>
+          <p class="cs-goal">Open 15 tabs in under 500 MB of memory, in a browser that still works on real sites, doesn't track you, and that an AI can drive quickly with few tokens.</p>
+          <p>The app is written in Rust on WebKitGTK, the Linux version of the engine family behind Safari. Hidden tabs are frozen, then put to sleep. The AI drives it through a small command-line tool.</p>
+        </section>
+        <section id="b-loop">
+          <h2>The loop</h2>
+          <p>Nine rounds ran the same steps in the same order. The agents that build never judge their own work.</p>
+          <figure>
+            <div class="lb-scroll"><svg viewBox="0 0 770 456" role="img" aria-label="One round. Ideas, plan and build read the shared log. The build goes to blind testers, whose results go to the lead. The lead writes the log, then QA decides whether the next round starts.">
+              <defs><marker id="f1a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker></defs>
+              <g fill="none" stroke="currentColor" stroke-width="1.2"><rect x="20" y="20" width="720" height="36"/><rect x="20" y="100" width="140" height="56"/><rect x="230" y="100" width="140" height="56"/><rect x="440" y="100" width="140" height="56"/><rect x="35" y="250" width="140" height="52"/><rect x="190" y="250" width="140" height="52"/><rect x="345" y="250" width="140" height="52"/><rect x="500" y="250" width="140" height="52"/><rect x="440" y="382" width="140" height="56"/><rect x="230" y="382" width="140" height="56"/><rect x="20" y="382" width="140" height="56"/></g>
+              <rect x="20" y="216" width="635" height="100" fill="none" stroke-width="1.6" stroke-dasharray="6 5" style="stroke:var(--color-warn)"/>
+              <g fill="none" stroke="currentColor" stroke-width="1.2" marker-end="url(#f1a)"><path d="M90 56V98"/><path d="M300 56V98"/><path d="M510 56V98"/><path d="M160 128H228"/><path d="M370 128H438"/><path d="M510 156V214"/><path d="M510 316V380"/><path d="M580 410H700V58"/><path d="M440 410H372"/><path d="M230 410H162"/></g>
+              <g fill="currentColor" font-size="13" text-anchor="middle"><text x="380" y="43">Shared log: every idea tried, and whether it worked</text><text x="90" y="125">Ideas</text><text x="300" y="125">Lead: plan</text><text x="510" y="125">Builder</text><text x="105" y="273">Click test</text><text x="260" y="273">Measure</text><text x="415" y="273">Red team</text><text x="570" y="273">AI race</text><text x="510" y="407">Lead: verdict</text><text x="300" y="407">QA</text><text x="90" y="407">Next round</text></g>
+              <g fill="currentColor" font-size="11" text-anchor="middle" opacity=".75"><text x="90" y="143">Opus</text><text x="300" y="143">Fable</text><text x="510" y="143">Opus</text><text x="105" y="291">Haiku or Sonnet</text><text x="260" y="291">Sonnet</text><text x="415" y="291">Opus</text><text x="570" y="291">Sonnet, some rounds</text><text x="510" y="425">Fable</text><text x="300" y="425">Opus</text><text x="90" y="425">starts again</text><text x="194" y="120">5 ideas</text><text x="404" y="120">order</text><text x="406" y="402">then</text><text x="196" y="402">pass</text></g>
+              <g fill="currentColor" font-size="11" opacity=".75"><text x="98" y="82">reads</text><text x="308" y="82">reads</text><text x="518" y="82">reads</text><text x="518" y="190">a copy of the app</text><text x="518" y="352">results</text><text x="708" y="236">writes</text></g>
+              <text x="35" y="237" font-size="12" fill="currentColor">Blind: told what was tried, never how it did</text>
+            </svg></div>
+            <figcaption><b>FIG 1</b>One round. Testers are told what was tried, never how it did.</figcaption>
+          </figure>
+        </section>
+        <section id="b-walls">
+          <h2>Boundaries</h2>
+          <p>Each agent works in a private folder that is sealed when it finishes. This is weaker than a real container, so a QA agent reads the recordings afterwards.</p>
+          <figure>
+            <div class="lb-scroll"><svg viewBox="0 0 770 400" role="img" aria-label="An agent writes only to its own folder, reads the lab rules, and drives a test browser held to 2 GB. When it finishes, its folder becomes read-only. Blind agents must not open other folders.">
+              <defs><marker id="f2a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker></defs>
+              <g fill="none" stroke="currentColor" stroke-width="1.2"><rect x="10" y="10" width="750" height="300"/><rect x="30" y="50" width="410" height="240"/><rect x="50" y="90" width="140" height="56"/><rect x="50" y="208" width="140" height="64"/><rect x="270" y="90" width="150" height="56"/><rect x="530" y="80" width="210" height="76"/><rect x="530" y="200" width="210" height="72" stroke-dasharray="3 4"/><rect x="270" y="350" width="150" height="38"/></g>
+              <rect x="270" y="208" width="150" height="64" fill="none" stroke-width="1.6" stroke-dasharray="6 5" style="stroke:var(--color-warn)"/>
+              <g fill="none" stroke="currentColor" stroke-width="1.2" marker-end="url(#f2a)"><path d="M270 118H192"/><path d="M120 146V206"/><path d="M345 146V206"/><path d="M528 118H422"/><path d="M345 272V348"/></g>
+              <g fill="currentColor" font-size="12"><text x="24" y="34">The laptop, under one user account</text><text x="44" y="74">Private folder, one per agent</text></g>
+              <g fill="currentColor" font-size="13" text-anchor="middle"><text x="345" y="123">Agent</text><text x="120" y="115">Results, scratch</text><text x="120" y="236">Sealed folder</text><text x="345" y="236">Test browser</text><text x="635" y="112">Rules and shared log</text><text x="635" y="232">Other agents' folders</text><text x="345" y="374">Real websites</text></g>
+              <g fill="currentColor" font-size="11" text-anchor="middle" opacity=".75"><text x="120" y="133">read and write</text><text x="120" y="255">read-only</text><text x="345" y="255">2 GB limit, blank profile</text><text x="635" y="132">only the lead adds to the log</text><text x="635" y="252">off limits to blind agents</text><text x="231" y="110">writes</text><text x="475" y="110">reads</text></g>
+              <g fill="currentColor" font-size="11" opacity=".75"><text x="128" y="180">when finished</text><text x="353" y="180">drives</text><text x="353" y="334">loads pages</text></g>
+            </svg></div>
+            <figcaption><b>FIG 2</b>What one agent can touch. Each test browser is held to 2 GB of memory.</figcaption>
+          </figure>
+        </section>
+        <section id="b-blind">
+          <h2>Blind tests</h2>
+          <p>Where the builder's figure and the blind figure differ by more than 15%, the result counts as unproven.</p>
+          <figure>
+            <div class="lb-scroll"><svg viewBox="0 0 770 250" role="img" aria-label="The new and old builds are shuffled into copies X and Y for the measurer. The key goes only to the lead, who also receives the figures.">
+              <defs><marker id="f3a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker></defs>
+              <g fill="none" stroke="currentColor" stroke-width="1.2"><rect x="10" y="20" width="120" height="46"/><rect x="10" y="110" width="120" height="46"/><rect x="200" y="65" width="120" height="46"/><rect x="390" y="20" width="90" height="46"/><rect x="390" y="110" width="90" height="46"/><rect x="550" y="65" width="120" height="46"/><rect x="550" y="190" width="120" height="46"/></g>
+              <g fill="none" stroke="currentColor" stroke-width="1.2" marker-end="url(#f3a)"><path d="M130 43L198 78"/><path d="M130 133L198 98"/><path d="M320 78L388 43"/><path d="M320 98L388 133"/><path d="M480 43L548 78"/><path d="M480 133L548 98"/><path d="M610 111V188"/></g>
+              <path d="M260 111V213H548" fill="none" stroke-width="1.6" stroke-dasharray="6 5" style="stroke:var(--color-warn)" marker-end="url(#f3a)"/>
+              <g fill="currentColor" font-size="13" text-anchor="middle"><text x="70" y="48">New build</text><text x="70" y="138">Old build</text><text x="260" y="93">Shuffle</text><text x="435" y="48">X</text><text x="435" y="138">Y</text><text x="610" y="93">Measurer</text><text x="610" y="218">Lead</text></g>
+              <g fill="currentColor" font-size="11" opacity=".75"><text x="290" y="205">key: which one was X</text><text x="618" y="154">figures</text></g>
+            </svg></div>
+            <figcaption><b>FIG 3</b>A blind test. The tester never learns which copy is new.</figcaption>
+          </figure>
+        </section>
+        <section id="b-better">
+          <h2>Faster fixes</h2>
+          <p>Faults used to wait a whole round. Now each change is tested alone, and a fresh blind tester rechecks every fix.</p>
+          <figure>
+            <div class="lb-scroll"><svg viewBox="0 0 770 190" role="img" aria-label="The new middle of a round. After the build, each change is tested alone, then the winners together. The builder gets one fix pass, a fresh blind tester rechecks it, and the lead picks which build goes forward.">
+              <defs><marker id="f4a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker></defs>
+              <rect x="130" y="20" width="246" height="112" fill="none" stroke-width="1.6" stroke-dasharray="6 5" style="stroke:var(--color-warn)"/>
+              <rect x="512" y="20" width="122" height="112" fill="none" stroke-width="1.6" stroke-dasharray="6 5" style="stroke:var(--color-warn)"/>
+              <g fill="none" stroke="currentColor" stroke-width="1.2"><rect x="10" y="58" width="98" height="56"/><rect x="140" y="58" width="98" height="56"/><rect x="268" y="58" width="98" height="56"/><rect x="396" y="58" width="98" height="56"/><rect x="524" y="58" width="98" height="56"/><rect x="656" y="58" width="98" height="56"/></g>
+              <g fill="none" stroke="currentColor" stroke-width="1.2" marker-end="url(#f4a)"><path d="M108 86H138"/><path d="M238 86H266"/><path d="M366 86H394"/><path d="M494 86H522"/><path d="M622 86H654"/></g>
+              <g fill="currentColor" font-size="13" text-anchor="middle"><text x="59" y="91">Build</text><text x="189" y="83">Each change</text><text x="189" y="100">alone</text><text x="317" y="83">Winners</text><text x="317" y="100">together</text><text x="445" y="83">Fix pass</text><text x="573" y="83">Recheck</text><text x="705" y="83">Lead picks</text></g>
+              <g fill="currentColor" font-size="11" text-anchor="middle" opacity=".75"><text x="445" y="101">30 minutes</text><text x="573" y="101">fresh tester</text><text x="705" y="101">which build</text></g>
+              <g fill="currentColor" font-size="11"><text x="140" y="42">Blind</text><text x="522" y="42">Blind</text></g>
+              <text x="10" y="165" font-size="12" fill="currentColor">The maker sees every result. The testers still see none.</text>
+            </svg></div>
+            <figcaption><b>FIG 4</b>Since round 9, a fault is fixed and rechecked the same night.</figcaption>
+          </figure>
+        </section>
+        <section id="b-order">
+          <h2>The workflows, in order</h2>
+          <div class="lb-card lb-scroll"><table class="lb-t"><thead><tr><th>Workflow</th><th>Why we moved to it</th><th>Result</th></tr></thead><tbody>
+            <tr><td>A. Nine full rounds: ideas, plan, build, blind tests, verdict, QA</td><td>The starting point</td><td>One tab uses 422 MB against Chromium's 1,028 MB. 15 tabs use about 560 MB</td></tr>
+            <tr><td>B. One change at a time, with a fresh blind recheck</td><td>A fault found in A waited a whole round for its fix</td><td>The reply to a click fell to about 30 ms</td></tr>
+            <tr><td>C. Many cloud machines at once</td><td>The laptop can run only one browser at a time</td><td>64 of 64 crash runs clean, about 3,650 pages. A four-hour laptop test had no crashes</td></tr>
+            <tr><td>D. Races against other tools on fresh tasks, marked blind</td><td>A builder's own tests flatter the build</td><td>30 of 30 right. Second on time and memory, behind Vercel's agent-browser</td></tr>
+            <tr><td>E. One blind breaker, then one builder, repeated</td><td>Races measure speed on tasks that work. Everyday use fails on crashes, wrong clicks and agents getting in each other's way</td><td>Five blind tests and eight builds. The last test had no crash and no action on a wrong page in 3,154 shared actions</td></tr>
+          </tbody></table></div>
+        </section>
+        <section id="b-learned">
+          <h2>What we learned</h2>
+          <div class="lb-card lb-scroll"><table class="lb-t"><thead><tr><th>Lesson</th><th>What showed it</th></tr></thead><tbody>
+            <tr><td>Putting hidden tabs to sleep saves the most</td><td>In an early test, five tabs went from 753 to 314 MB</td></tr>
+            <tr><td>Fewer AI turns matter more than less text</td><td>The AI reads the whole conversation again on every turn</td></tr>
+            <tr><td>Wait for the page, not the clock</td><td>A fixed 0.3 second wait replied too early in 18 of 30 tests</td></tr>
+            <tr><td>Safety can cost memory</td><td>Round 2's fixes raised 15 tabs from 464 to 816 MB. Round 3 won it back</td></tr>
+            <tr><td>Builders flatter their own work</td><td>The builder's own tests passed the memory fix. The blind tester then crashed it</td></tr>
+            <tr><td>Sharing one browser needs a design, not patches</td><td>Two agents on one browser gave 62 replies from the wrong page. Giving each agent its own session took that to none</td></tr>
+            <tr><td>The test machine can spoil the test</td><td>With the laptop screen off, tab switches looked five times slower. A long-running desktop and a nearly full disk each stopped runs</td></tr>
+          </tbody></table></div>
+          <p>The log has <span data-draw="fact" data-source="log" data-field="entries">—</span> entries: <span data-draw="fact" data-source="log" data-field="worked">—</span> worked, <span data-draw="fact" data-source="log" data-field="failed">—</span> failed, <span data-draw="fact" data-source="log" data-field="unclear">—</span> were unclear and <span data-draw="fact" data-source="log" data-field="untested">—</span> are untested.</p>
+          <p class="lb-s">This list is the project's record. The working folders for the old builds were deleted on 24 December; only the installed browser, its source and this list are kept.</p>
+        </section>
+        <section id="b-cost">
+          <h2>What it cost</h2>
+          <p><span data-draw="fact" data-source="tokens" data-field="agents">—</span> agents have run. With the main chat, they wrote <span data-draw="fact" data-source="tokens" data-field="written">—</span> tokens and read <span data-draw="fact" data-source="tokens" data-field="read_new">—</span> new ones. Most agent time went on waiting for builds and browser tests.</p>
+          <p class="lb-s">Advice we followed: <a href="https://www.anthropic.com/engineering/harness-design-long-running-apps">separating the maker from the judge</a> and <a href="https://claude.dev/blog/automating-eval-design-and-hillclimbing/">changing one thing at a time with hidden tests</a>. The layout follows the case studies on <a href="https://claude.dev/blog/safely-scaling-multi-agent-teams-with-fable-5-2/">claude.dev</a>. This is a personal project page and isn't published by Anthropic.</p>
+        </section>
+      </div>
+    </div>
+  </div>
+</div>
+<script>
+// tabs: show one panel, keep its name in the link, and lay all three out for printing
+const PANELS = ['progress', 'built', 'data'];
+const openTab = (id) => {
+  PANELS.forEach((p) => document.querySelectorAll('#' + p).forEach((e) => { e.hidden = p !== id; }));
+  document.querySelectorAll('.lb-tab').forEach((b) => { const on = b.dataset.tab === id; b.setAttribute('aria-selected', on); b.tabIndex = on ? 0 : -1; });
+};
+const fromLink = () => {
+  const name = decodeURIComponent(location.hash.slice(1)), at = name && document.getElementById(name), panel = at && PANELS.find((p) => at.closest('#' + p));
+  if (panel) { openTab(panel); if (at.id !== panel) at.scrollIntoView(); }
+};
+document.querySelectorAll('.lb-tab').forEach((b, i, all) => {
+  b.addEventListener('click', () => { openTab(b.dataset.tab); dash.setLink(b.dataset.tab); });
+  b.addEventListener('keydown', (e) => { if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') { const n = all[(i + 1) % all.length]; n.focus(); n.click(); } });
+});
+fromLink();
+window.addEventListener('hashchange', fromLink);
+let before = null;
+window.addEventListener('beforeprint', () => { before ??= PANELS.find((p) => { const e = document.getElementById(p); return e && !e.hidden; }); PANELS.forEach((p) => document.querySelectorAll('#' + p).forEach((e) => { e.hidden = false; })); });
+window.addEventListener('afterprint', () => { if (before) openTab(before); before = null; });
+</script>
+<script>
+const GOAL = 500;
+const STAGES = ['Ideas','Plan','Build','Click test','Measure','Red team','Extra test','Verdict','QA'];
+const h = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+const mark = (e, src, field, where) => { e.dataset.source = src; e.dataset.field = field; if (where) e.dataset.where = where; return e; };
+const num = (v) => Number(v).toLocaleString('en-GB', {maximumFractionDigits: 2});
+const signed = (v) => (v > 0 ? '+' : v < 0 ? '−' : '') + num(Math.abs(v));
+dash.calc('savings', {inputs: ['compare'], title: 'Change from Chromium to ours', description: 'The after figure less the before figure, as a share of the before figure, in per cent.', fn: (compare) => compare.map((r) => ({metric: r.metric, change: Math.round(100 * (r.after - r.before) / r.before)}))});
+const pill = (text, kind) => { const p = h('span', 'lb-pill', text); p.dataset.k = kind; return p; };
+const failed = (el, g, cols) => {
+  if (g.status === 'ok') return false;
+  const msg = g.status === 'error' ? 'This part could not be loaded.' : '';
+  if (cols) { const tr = h('tr'), td = h('td', 'lb-m', msg); td.colSpan = cols; tr.append(td); el.replaceChildren(tr); }
+  else el.replaceChildren(h('span', 'lb-m', msg));
+  return true;
+};
+dash.draw('compare', (el) => {
+  const g = dash.data('compare'); if (failed(el, g, 6)) return;
+  const unit = {MB: ' MB', ms: ' ms', seconds: ' s'}, sv = dash.data('savings');
+  let last = '';
+  el.replaceChildren(...g.data.flatMap((r) => {
+    const out = [];
+    if (r.group !== last) { const t = h('tr'), c = h('td', 'lb-grp', r.group); c.colSpan = 6; t.append(c); out.push(t); last = r.group; }
+    const tr = h('tr'), w = 'metric=' + encodeURIComponent(r.metric);
+    const a = h('td'); a.append(h('div', '', r.metric)); if (r.note) a.append(h('div', 'lb-s', r.note));
+    const cell = (f) => { const td = h('td', 'n'); td.append(mark(h('span', '', num(r[f])), 'compare', f, w), unit[r.unit] ?? ''); return td; };
+    const b = h('td'); b.append(pill(r.winner, r.winner === 'Ours' ? 'good' : r.winner === 'Chromium' ? 'bad' : 'even'));
+    const s = sv.status === 'ok' && sv.data.find((x) => x.metric === r.metric), ch = h('td', 'n', s ? '' : '—');
+    if (s) ch.append(mark(h('span', '', signed(s.change)), 'savings', 'change', w), '%');
+    tr.append(a, cell('before'), cell('after'), ch, b, h('td', 'n lb-m', 'Round ' + r.from_round)); out.push(tr); return out;
+  }));
+});
+// one figure inside a sentence: the element says which source, column and row it shows
+dash.draw('fact', (el) => {
+  const g = dash.data(el.dataset.source), w = [...new URLSearchParams(el.dataset.where || '')];
+  const r = g.status === 'ok' && g.data.find((x) => w.every(([k, v]) => String(x[k]) === v));
+  el.textContent = !r ? '—' : el.dataset.field === 'change' ? signed(r.change) : +r[el.dataset.field] >= 1e6 ? short(r[el.dataset.field]) : num(r[el.dataset.field]);
+});
+const short = (v) => d3.format('.3~s')(v).replace('G', 'B').replace('k', 'K');
+const spell = (ms) => { const s = Math.max(0, Math.floor(ms / 1000)), p = (n) => String(n).padStart(2, '0'); return `${Math.floor(s / 3600)}h ${p(Math.floor(s / 60) % 60)}m ${p(s % 60)}s`; };
+const when = (iso) => d3.timeFormat('%-d %b, %-I:%M%p')(new Date(iso)).replace(/AM|PM/, (x) => x.toLowerCase());
+const ticking = (from) => ({
+  mount: (el) => { const st = {from: null}; st.paint = () => { el.textContent = st.from ? spell(Date.now() - new Date(st.from)) : '—'; }; st.id = setInterval(st.paint, 1000); return st; },
+  update: (el, st) => { st.from = from(); st.paint(); },
+  unmount: (el, st) => { if (st) clearInterval(st.id); }
+});
+dash.calc('tokens', {inputs: ['totals'], title: 'Tokens, chat and agents', description: 'Adds this chat and all its agents. Each model reply is counted once.', fn: (totals) => totals.map((t) => ({agents: +t.agents, written: +t.agents_written + +t.main_written, read_new: +t.agents_read_new + +t.main_read_new, read_cached: +t.agents_read_cached + +t.main_read_cached}))});
+dash.calc('byround', {inputs: ['steps'], title: 'Time and tokens by round', description: 'From the first agent starting to the last one finishing, in minutes.', fn: (steps) => {
+  const out = {};
+  steps.forEach((s) => { const r = out[s.round] ??= {round: +s.round, a: Infinity, b: 0, agents: 0, written: 0, read_new: 0}; r.a = Math.min(r.a, Date.parse(s.started)); r.b = Math.max(r.b, Date.parse(s.ended)); r.agents += 1; r.written += +s.written; r.read_new += +s.read_new; });
+  return Object.values(out).filter((r) => r.round > 0).sort((x, y) => x.round - y.round).map((r) => ({round: r.round, elapsed: Math.round((r.b - r.a) / 60000), agents: r.agents, written: r.written, read_new: r.read_new}));
+}});
+dash.calc('bykind', {inputs: ['steps'], title: 'Time and tokens by kind of agent', description: 'Adds the working minutes of every agent of each kind.', fn: (steps) => {
+  const out = {};
+  steps.forEach((s) => { const k = out[s.kind] ??= {kind: s.kind, m: 0, runs: 0, written: 0}; k.m += +s.minutes; k.runs += 1; k.written += +s.written; });
+  return Object.values(out).sort((x, y) => y.m - x.m).map((k) => ({kind: k.kind, minutes: Math.round(k.m), runs: k.runs, average: Math.round(k.m / k.runs), written: k.written}));
+}});
+dash.draw('clock', ticking(() => { const g = dash.data('totals'); return g.status === 'ok' && g.data[0] ? g.data[0].chat_started : null; }));
+dash.draw('began', (el) => { const g = dash.data('totals'); el.textContent = g.status === 'ok' ? when(g.data[0].chat_started) : '—'; });
+[['t-written', 'written'], ['t-new', 'read_new'], ['t-cached', 'read_cached']].forEach(([n, f]) => dash.draw(n, (el) => { const g = dash.data('tokens'); el.textContent = g.status === 'ok' ? short(g.data[0][f]) : '—'; }));
+dash.draw('t-agents', (el) => { const g = dash.data('tokens'); el.textContent = g.status === 'ok' ? g.data[0].agents : '—'; });
+const cellsOf = (src, key, fields) => (r) => { const tr = h('tr'); tr.append(h('td', '', r[key])); fields.forEach(([f, fmt]) => { const td = h('td', 'n'); td.append(mark(h('span', '', fmt(r[f])), src, f, `${key}=${encodeURIComponent(r[key])}`)); tr.append(td); }); return tr; };
+dash.draw('byround', (el) => { const g = dash.data('byround'); if (failed(el, g, 5)) return; el.replaceChildren(...g.data.map(cellsOf('byround', 'round', [['elapsed', num], ['agents', num], ['written', short], ['read_new', short]]))); });
+dash.draw('bykind', (el) => { const g = dash.data('bykind'); if (failed(el, g, 5)) return; el.replaceChildren(...g.data.map(cellsOf('bykind', 'kind', [['minutes', num], ['runs', num], ['average', num], ['written', short]]))); });
+dash.draw('longest', (el) => {
+  const g = dash.data('steps'); if (failed(el, g)) return;
+  const top = g.data.filter((s) => s.state !== 'stopped').sort((a, b) => b.minutes - a.minutes).slice(0, 10), max = d3.max(top, (s) => +s.minutes);
+  el.replaceChildren(...top.map((s) => {
+    const row = h('div', 'lb-long'), name = h('div'), track = h('div', 'lb-track'), bar = h('div', 'lb-bar'), v = h('span');
+    name.append(h('div', '', s.label), h('div', 'lb-s', s.model + (s.state === 'running' ? ', still running' : '')));
+    bar.style.width = (100 * s.minutes / max) + '%'; bar.style.background = dash.colors[0]; track.append(bar);
+    v.style.textAlign = 'right'; v.append(mark(h('span', '', num(s.minutes)), 'steps', 'minutes', 'key=' + encodeURIComponent(s.key)), ' min');
+    row.append(name, track, v); return row;
+  }));
+});
+dash.draw('allsteps', (el) => {
+  const g = dash.data('steps'); if (failed(el, g, 7)) return;
+  el.replaceChildren(...[...g.data].sort((a, b) => b.started.localeCompare(a.started)).map((s) => {
+    const tr = h('tr'), w = 'key=' + encodeURIComponent(s.key), c = (f, fmt) => { const td = h('td', 'n'); td.append(mark(h('span', '', fmt(s[f])), 'steps', f, w)); return td; };
+    tr.append(h('td', '', s.label + (s.state === 'done' ? '' : ` (${s.state})`)), h('td', 'lb-m', s.model), h('td', 'lb-m', when(s.started)), c('minutes', num), c('written', short), c('read_new', short), c('read_cached', short)); return tr;
+  }));
+});
+// before and now, one pair of bars for each measure
+dash.draw('bars', (el) => {
+  const g = dash.data('final'); if (failed(el, g)) return;
+  el.replaceChildren(...g.data.flatMap((r) => {
+    const max = Math.max(r.before, r.after), w = 'key=' + r.key;
+    return [h('b', '', `${r.name}, ${r.unit}`), ...[['Before', 'before', 'var(--cds-chart-muted)'], ['Now', 'after', dash.colors[0]]].map(([label, f, c]) => {
+      const row = h('div', 'lb-row'), track = h('div', 'lb-track'), bar = h('div', 'lb-bar'), v = h('span');
+      bar.style.width = (100 * r[f] / max) + '%'; bar.style.background = c; track.append(bar); v.style.textAlign = 'right';
+      v.append(mark(h('span', '', num(r[f])), 'final', f, w)); row.append(h('span', 'lb-s', label), track, v); return row;
+    })];
+  }));
+});
+// memory after each of the 12 sites, before and after the fix
+dash.draw('sites', (el) => {
+  const g = dash.data('sites'); if (failed(el, g)) return;
+  const d = g.data, W = Math.max(300, el.clientWidth), H = 260, m = {t: 14, r: 96, b: 28, l: 44};
+  const x = d3.scaleLinear([1, d.length], [m.l, W - m.r]), y = d3.scaleLinear([0, d3.max(d, (r) => +r.before)], [H - m.b, m.t]).nice();
+  const svg = d3.create('svg').attr('viewBox', `0 0 ${W} ${H}`).attr('role', 'img').attr('aria-label', 'Memory in MB as one tab visits 12 sites, before and after the fix').style('display', 'block').style('width', '100%');
+  svg.append('g').attr('transform', `translate(0,${H - m.b})`).call(d3.axisBottom(x).ticks(d.length).tickSize(0).tickPadding(8)).call((a) => a.select('.domain').remove());
+  svg.append('g').attr('transform', `translate(${m.l},0)`).call(d3.axisLeft(y).ticks(4).tickSize(-(W - m.l - m.r))).call((a) => { a.select('.domain').remove(); a.selectAll('line').attr('stroke', 'var(--color-border-line)'); });
+  svg.selectAll('text').attr('fill', 'var(--color-fg-muted)').style('font-size', '12px');
+  [['before', 'var(--cds-chart-muted)', 'Before'], ['after', dash.colors[0], 'After']].forEach(([f, c, label]) => {
+    svg.append('path').attr('d', d3.line((r) => x(+r.site), (r) => y(+r[f]))(d)).attr('fill', 'none').attr('stroke', c).attr('stroke-width', 2.5);
+    svg.append('text').attr('x', W - m.r + 8).attr('y', y(+d[d.length - 1][f]) + 4).attr('fill', 'var(--color-fg)').style('font-size', '13px').text(label);
+  });
+  const tip = h('div', 'lb-card lb-s'); tip.style.cssText = 'position:absolute;top:4px;pointer-events:none;padding:6px 10px;display:none';
+  const dot = svg.append('line').attr('y1', m.t).attr('y2', H - m.b).attr('stroke', 'var(--color-fg-muted)').style('display', 'none');
+  svg.on('pointermove', (e) => {
+    const r = d[Math.max(0, Math.min(d.length - 1, Math.round(x.invert(d3.pointer(e)[0])) - 1))], px = x(+r.site);
+    dot.attr('x1', px).attr('x2', px).style('display', null); tip.style.display = 'block';
+    tip.textContent = `Site ${r.site}, ${r.name}: before ${num(r.before)} MB, after ${num(r.after)} MB`;
+    tip.style.left = px < W / 2 ? px + 10 + 'px' : ''; tip.style.right = px < W / 2 ? '' : W - px + 10 + 'px';
+  }).on('pointerleave', () => { dot.style('display', 'none'); tip.style.display = 'none'; });
+  el.replaceChildren(svg.node(), tip);
+});
+dash.draw('race', (el) => {
+  const g = dash.data('race'); if (failed(el, g, 4)) return;
+  el.replaceChildren(...g.data.map((r) => {
+    const tr = h('tr'), w = 'key=' + r.key, b = h('td'), cell = (f) => { const td = h('td', 'n'); td.append(mark(h('span', '', num(r[f])), 'race', f, w), r.unit ? ' ' + r.unit : ''); return td; };
+    b.append(pill(r.better, r.better === 'Ours' ? 'good' : r.better === 'Even' ? 'even' : 'bad')); tr.append(h('td', '', r.name), cell('ours'), cell('puppeteer'), cell('vercel'), cell('chrome'), b); return tr;
+  }));
+});
+dash.draw('cloud', (el) => {
+  const g = dash.data('cloud'); if (failed(el, g, 4)) return;
+  el.replaceChildren(...g.data.map((r) => {
+    const tr = h('tr'), w = 'key=' + r.key;
+    const cell = (f) => { const td = h('td', 'n'); if (r[f] == null) td.textContent = 'not run'; else td.append(mark(h('span', '', num(r[f])), 'cloud', f, w), r.unit ? ' ' + r.unit : ''); return td; };
+    tr.append(h('td', '', r.name), cell('linux'), cell('mac'), h('td', 'lb-s', r.note || '')); return tr;
+  }));
+});
+dash.draw('goal', (el) => { el.textContent = GOAL; });
+dash.draw('mem', (el) => {
+  const g = dash.data('memory'); if (failed(el, g)) return;
+  const max = Math.max(GOAL, d3.max(g.data, (d) => +d.mb));
+  el.replaceChildren(...d3.groups(g.data, (d) => d.front + ' in front' + (d.count === 'full' ? ', full count' : '')).map(([front, rows]) => {
+    const box = h('div', 'lb-g'); box.append(h('b', '', front));
+    rows.forEach((d) => {
+      const row = h('div', 'lb-row'), track = h('div', 'lb-track'), bar = h('div', 'lb-bar'), goal = h('div', 'lb-goal');
+      bar.style.width = (100 * d.mb / max) + '%'; bar.style.background = +d.mb > GOAL ? 'var(--cds-chart-muted)' : dash.colors[0];
+      goal.style.left = (100 * GOAL / max) + '%'; track.append(bar, goal);
+      const v = h('span', ''); v.style.textAlign = 'right';
+      v.append(mark(h('span', '', num(d.mb)), 'memory', 'mb', `front=${encodeURIComponent(d.front)}&label=${encodeURIComponent(d.label)}`));
+      row.append(h('span', 'lb-s', d.label), track, v); box.append(row);
+    });
+    return box;
+  }));
+});
+dash.draw('grid', (el) => {
+  const g = dash.data('agents'); if (failed(el, g, 10)) return;
+  el.replaceChildren(...d3.groups(g.data, (a) => +a.round).map(([r, steps]) => {
+    const tr = h('tr'); tr.append(h('td', '', r));
+    STAGES.forEach((s) => {
+      const a = steps.find((x) => x.stage === s), td = h('td');
+      td.dataset.s = !a || a.state === 'not used' ? 'none' : a.state;
+      if (a && a.state === 'done' && a.minutes != null) td.append(mark(h('span', '', a.minutes), 'agents', 'minutes', 'key=' + encodeURIComponent(a.key)));
+      else td.textContent = !a || a.state === 'not used' ? '–' : a.state === 'running' ? 'Running' : a.state === 'done' ? 'Done' : '·';
+      tr.append(td);
+    });
+    return tr;
+  }));
+});
+dash.draw('rounds', (el) => {
+  const g = dash.data('rounds'); if (failed(el, g, 4)) return;
+  const word = {passed: ['Passed QA', 'good'], running: ['Running', 'warn'], failed: ['Failed QA', 'bad'], waiting: ['Waiting', 'even']};
+  el.replaceChildren(...g.data.map((r) => {
+    const tr = h('tr'), f = h('td'), s = h('td'), w = word[r.state] ?? [r.state, 'even'];
+    f.append(h('div', '', r.focus)); if (r.result) f.append(h('div', 'lb-s', r.result));
+    s.append(pill(w[0], w[1])); tr.append(h('td', '', r.round), f, s, h('td', 'lb-m', r.finish)); return tr;
+  }));
+});
+// every idea or test with its verdict; worked first, then failed, unclear and untested, newest first in each
+dash.draw('ledger', (el) => {
+  const g = dash.data('ledger'); if (failed(el, g, 4)) return;
+  const kind = { worked: 'good', failed: 'bad', unclear: 'warn', untested: 'even' };
+  const order = ['worked', 'failed', 'unclear', 'untested'];
+  const rows = [...g.data].sort((a, b) => order.indexOf(a.verdict) - order.indexOf(b.verdict) || b.id - a.id);
+  el.replaceChildren(...rows.map((r) => {
+    const tr = h('tr'), v = h('td'); v.append(pill(r.verdict, kind[r.verdict] ?? 'even'));
+    tr.append(h('td', 'lb-m', r.date), h('td', '', r.idea), v, h('td', 'lb-m', r.evidence)); return tr;
+  }));
+});
+// the headline table: one row per measure, with what it is set against and the result
+dash.draw('findings', (el) => {
+  const g = dash.data('findings'); if (failed(el, g, 4)) return;
+  el.replaceChildren(...g.data.map((r) => { const tr = h('tr'); tr.append(h('td', '', r.measure), h('td', 'n', r.ours), h('td', 'lb-m', r.against), h('td', '', r.result)); return tr; }));
+});
+dash.draw('issues', (el) => {
+  const g = dash.data('issues'); if (failed(el, g, 3)) return;
+  el.replaceChildren(...g.data.map((r) => {
+    const tr = h('tr'), s = h('td'); s.append(pill(r.severity, r.severity === 'High' ? 'bad' : 'warn'));
+    tr.append(h('td', '', r.problem), s, h('td', 'lb-m', r.state)); return tr;
+  }));
+});
+</script>

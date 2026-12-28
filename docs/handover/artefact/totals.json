@@ -1,0 +1,16 @@
+[
+{
+"chat_started": "2026-12-15T19:09:48Z",
+"as_of": "2026-12-17T22:26:51Z",
+"agents": 139,
+"agent_minutes": 1892,
+"agents_written": 3228810,
+"agents_read_new": 25035415,
+"agents_read_cached": 462083032,
+"agents_replies": 4538,
+"main_written": 639637,
+"main_read_new": 2914529,
+"main_read_cached": 129496875,
+"main_replies": 574
+}
+]
