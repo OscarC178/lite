@@ -56,6 +56,13 @@ pub fn is_home_url(u: &str) -> bool {
     u.starts_with("file:") && u.ends_with("/home.html")
 }
 
+fn split_presets_json() -> Vec<serde_json::Value> {
+    crate::bookmarks::split_presets()
+        .into_iter()
+        .map(|p| json!({ "id": p.id, "name": p.name, "left": p.left, "right": p.right, "builtin": p.builtin }))
+        .collect()
+}
+
 /// The user script that hands initial data to the page.
 pub fn data_script() -> String {
     let bm: Vec<serde_json::Value> = crate::bookmarks::list()
@@ -74,6 +81,7 @@ pub fn data_script() -> String {
         "history": hist,
         "historyCount": total_hist,
         "split": split,
+        "splitPresets": split_presets_json(),
         "home": std::env::var("HOME").unwrap_or_default(),
         "stats": crate::stats::snapshot().to_json(),
         "searchEngine": prefs.search_engine,
@@ -98,6 +106,7 @@ pub fn memory_js(mb: u64, tabs: usize, awake: usize) -> String {
         "awake": awake,
         "at": at,
         "bookmarks": bm,
+        "splitPresets": split_presets_json(),
         "stats": crate::stats::snapshot().to_json(),
         "searchEngine": prefs.search_engine,
         "searchEngineLabel": crate::prefs::search_engine_label(&prefs.search_engine),

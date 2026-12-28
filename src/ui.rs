@@ -123,6 +123,39 @@ popover > contents {
   border: 1px solid rgba(255, 255, 255, 0.10); border-radius: 14px;
   box-shadow: 0 16px 40px rgba(0, 0, 0, 0.55);
 }
+.sidebar {
+  background-color: #0b0e14;
+  border-right: 1px solid rgba(255, 255, 255, 0.08);
+  padding: 6px;
+}
+.sidebar-head { padding: 2px 4px 6px 6px; border-bottom: 1px solid rgba(255, 255, 255, 0.06); }
+.sidebar-title { font-size: 0.78em; font-weight: 700; color: #8c98a9; letter-spacing: 0.05em; }
+.sidebar-btn {
+  min-width: 24px; min-height: 24px; padding: 0; border-radius: 7px;
+  color: #8c98a9; background: transparent; border: none;
+}
+.sidebar-btn:hover { background-color: rgba(255, 255, 255, 0.09); color: #edf1f7; }
+.sidebar-btn.active { background-color: rgba(45, 212, 191, 0.16); color: #5eead4; }
+.tabstrip.vertical {
+  border-bottom: none; padding: 6px 0 6px 0; background-color: transparent;
+}
+.tabstrip.vertical .tab {
+  padding: 6px 8px 6px 10px; min-height: 30px; margin-bottom: 2px;
+}
+.tab.tab-asleep { opacity: 0.62; }
+.tab.tab-frozen { opacity: 0.78; }
+.stack-head {
+  padding: 4px 8px; border-radius: 7px; font-size: 0.75em; font-weight: 700;
+  color: #5eead4; background-color: rgba(45, 212, 191, 0.08);
+  border: 1px solid rgba(45, 212, 191, 0.18); margin: 4px 0 2px 0;
+}
+.stack-head:hover { background-color: rgba(45, 212, 191, 0.16); }
+.palette-row { padding: 7px 10px; border-radius: 8px; }
+.palette-row-sub { font-size: 0.76em; color: #8e9bad; }
+.palette-row-end {
+  font-size: 0.72em; color: #5eead4; background-color: rgba(45, 212, 191, 0.12);
+  border-radius: 6px; padding: 2px 7px;
+}
 ";
 
 /// prod9 (H5): LITE_UI_POLISH=off (or LITE_PROD9=off) keeps the prod8 look.
@@ -193,6 +226,41 @@ pub fn build() -> Ui {
     bmbar.set_visible(false);
     BMBAR.with(|b| *b.borrow_mut() = Some(bmbar.clone()));
 
+    let top_strip_slot = gtk4::Box::new(gtk4::Orientation::Horizontal, 0);
+    top_strip_slot.append(&strip_scroll);
+
+    // Phase 2 (#28): Vertical sidebar container (hidden in horizontal mode).
+    let sidebar = gtk4::Box::new(gtk4::Orientation::Vertical, 4);
+    sidebar.add_css_class("sidebar");
+    sidebar.set_vexpand(true);
+    sidebar.set_size_request(236, -1);
+    sidebar.set_visible(false);
+
+    let side_hdr = gtk4::Box::new(gtk4::Orientation::Horizontal, 4);
+    side_hdr.add_css_class("sidebar-head");
+    let side_title = gtk4::Label::new(Some("TABS"));
+    side_title.set_xalign(0.0);
+    side_title.set_hexpand(true);
+    side_title.add_css_class("sidebar-title");
+    let stack_btn = gtk4::Button::from_icon_name("view-list-symbolic");
+    stack_btn.add_css_class("sidebar-btn");
+    stack_btn.set_tooltip_text(Some("Group tabs by site"));
+    let side_new = gtk4::Button::from_icon_name("list-add-symbolic");
+    side_new.add_css_class("sidebar-btn");
+    side_new.set_tooltip_text(Some("New tab (Ctrl+T)"));
+    let side_collapse = gtk4::Button::from_icon_name("sidebar-show-symbolic");
+    side_collapse.add_css_class("sidebar-btn");
+    side_collapse.set_tooltip_text(Some("Switch back to horizontal tabs (Ctrl+B)"));
+    side_hdr.append(&side_title);
+    side_hdr.append(&stack_btn);
+    side_hdr.append(&side_new);
+    side_hdr.append(&side_collapse);
+    sidebar.append(&side_hdr);
+
+    let side_slot = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
+    side_slot.set_vexpand(true);
+    sidebar.append(&side_slot);
+
     let stack = gtk4::Stack::new();
     stack.set_vexpand(true);
     stack.set_hexpand(true);
@@ -206,14 +274,52 @@ pub fn build() -> Ui {
     paned.set_hexpand(true);
     SPLIT_PANED.with(|p| *p.borrow_mut() = Some(paned.clone()));
 
+    let content_col = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
+    content_col.set_hexpand(true);
+    content_col.set_vexpand(true);
+    content_col.append(&top_strip_slot);
+    content_col.append(&mark_signin(&win, &stack));
+    content_col.append(&paned);
+
+    let body = gtk4::Box::new(gtk4::Orientation::Horizontal, 0);
+    body.set_vexpand(true);
+    body.set_hexpand(true);
+    body.append(&sidebar);
+    body.append(&content_col);
+
+    LAYOUT_UI.with(|l| {
+        *l.borrow_mut() = Some(LayoutUi {
+            strip_scroll,
+            strip: strip.clone(),
+            top_slot: top_strip_slot,
+            side_slot,
+            sidebar: sidebar.clone(),
+            side_title,
+            stack_btn,
+            side_new,
+            side_collapse,
+        });
+    });
+
     let col = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
     col.append(&bar);
     col.append(&bmbar);
-    col.append(&strip_scroll);
-    col.append(&mark_signin(&win, &stack));
-    col.append(&paned);
+    col.append(&body);
     win.set_child(Some(&col));
     Ui { win, stack, strip, addr, mem_label, back, fwd, reload, new_tab, mode }
+}
+
+#[derive(Clone)]
+struct LayoutUi {
+    strip_scroll: gtk4::ScrolledWindow,
+    strip: gtk4::Box,
+    top_slot: gtk4::Box,
+    side_slot: gtk4::Box,
+    sidebar: gtk4::Box,
+    side_title: gtk4::Label,
+    stack_btn: gtk4::Button,
+    side_new: gtk4::Button,
+    side_collapse: gtk4::Button,
 }
 
 thread_local! {
@@ -221,6 +327,10 @@ thread_local! {
     static STAR_BTN: std::cell::RefCell<Option<gtk4::Button>> = const { std::cell::RefCell::new(None) };
     static SPLIT_PANED: std::cell::RefCell<Option<gtk4::Paned>> = const { std::cell::RefCell::new(None) };
     static SPLIT_VIEW: std::cell::RefCell<Option<(gtk4::Box, webkit6::WebView, gtk4::Entry)>> = const { std::cell::RefCell::new(None) };
+    static LAYOUT_UI: std::cell::RefCell<Option<LayoutUi>> = const { std::cell::RefCell::new(None) };
+    static SIDEBAR_HOVER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static COLLAPSED_DOMAINS: std::cell::RefCell<std::collections::HashSet<String>> = std::cell::RefCell::new(std::collections::HashSet::new());
+    static PALETTE_STATE: std::cell::RefCell<Option<(gtk4::Popover, gtk4::SearchEntry, gtk4::ListBox)>> = const { std::cell::RefCell::new(None) };
 }
 
 /// The page of a sign-in window has this and the site as its widget name.
@@ -728,15 +838,19 @@ pub fn connect(app: &Rc<App>, ui_reload: &gtk4::Button, new_tab: &gtk4::Button) 
         suggest_setup(app);
     }
     back_history_menu(app);
+    sidebar_controls(app);
     if !is_incognito() {
         bookmark_star(app);
     }
+    reader_button(app);
+    split_toolbar_button(app);
     menu_button(app);
     if !crate::signed::agent_only() && crate::tabs::setting("LITE_PROFILE_BUTTON", true) {
         onepass_button(app);
         profile_button(app);
     }
     refresh_bookmarks_bar(app);
+    apply_tab_layout(app);
     click_selects_all(app);
     // Keys: Ctrl+T new tab, Ctrl+W close, Ctrl+L address, Ctrl+O open file, Ctrl+Tab next tab, Ctrl+M mute,
     // Ctrl+R and F5 reload, Alt+Left/Right. Taken before the page or the address bar sees them.
@@ -778,11 +892,15 @@ pub fn connect(app: &Rc<App>, ui_reload: &gtk4::Button, new_tab: &gtk4::Button) 
                     a.refresh_label(id);
                 }
             }
+            gdk::Key::r if ctrl && alt => toggle_reader_mode(&a),
             gdk::Key::F5 | gdk::Key::r if key == gdk::Key::F5 || ctrl => {
                 if let Some(id) = a.current.get() {
                     a.reload(id)
                 }
             }
+            // Global Ctrl+K command palette (#27) and Ctrl+B vertical sidebar (#28).
+            gdk::Key::k if ctrl && !shift => open_command_palette(&a),
+            gdk::Key::b if ctrl && !shift => toggle_vertical_sidebar(&a),
             // prod1 (problem 2): Ctrl+H opens the history window.
             gdk::Key::h if ctrl && crate::history::enabled() => history_window(&a),
             gdk::Key::o if ctrl && !shift => open_file_dialog(&a),
@@ -1463,16 +1581,31 @@ fn menu_button(app: &Rc<App>) {
                 if let Some(a) = m.upgrade() { history_window(&a); }
             }));
         }
+        add_btn(&col, "Reader mode (Ctrl+Alt+R)", Box::new({
+            let m = a.me.clone();
+            move || { if let Some(a) = m.upgrade() { toggle_reader_mode(&a); } }
+        }));
+        add_btn(&col, "Command palette (Ctrl+K)", Box::new({
+            let m = a.me.clone();
+            move || { if let Some(a) = m.upgrade() { open_command_palette(&a); } }
+        }));
         add_btn(&col, "New Incognito window (Ctrl+Shift+N)", Box::new(launch_incognito));
         let m = a.me.clone();
         add_btn(&col, "Toggle split view (Ctrl+Shift+S)", Box::new(move || {
             if let Some(a) = m.upgrade() { toggle_split(&a, None); }
         }));
-        let preset = crate::bookmarks::split_preset();
-        let m = a.me.clone();
-        add_btn(&col, &format!("Open split preset ({} + {})", short_host(&preset[0]), short_host(&preset[1])), Box::new(move || {
-            if let Some(a) = m.upgrade() { open_split_preset(&a); }
-        }));
+        let split_hdr = gtk4::Label::new(Some("Split workspaces"));
+        split_hdr.set_xalign(0.0);
+        split_hdr.add_css_class("menu-section");
+        col.append(&split_hdr);
+        for p in crate::bookmarks::split_presets() {
+            let pid = p.id.clone();
+            let tag = if p.builtin { "" } else { " (custom)" };
+            let m = a.me.clone();
+            add_btn(&col, &format!("  {}  — {} + {}{tag}", p.name, short_host(&p.left), short_host(&p.right)), Box::new(move || {
+                if let Some(a) = m.upgrade() { open_split_by_id(&a, &pid); }
+            }));
+        }
 
         if !is_incognito() {
             col.append(&gtk4::Separator::new(gtk4::Orientation::Horizontal));
@@ -1677,6 +1810,36 @@ fn menu_button(app: &Rc<App>) {
                 ntp_row.append(&b);
             }
             col.append(&ntp_row);
+
+            let lay_lbl = gtk4::Label::new(Some("Tab layout (Ctrl+B toggles vertical)"));
+            lay_lbl.set_xalign(0.0);
+            lay_lbl.add_css_class("menu-sub");
+            col.append(&lay_lbl);
+            let lay_row = gtk4::Box::new(gtk4::Orientation::Horizontal, 3);
+            for (val, label) in [("horizontal", "Horizontal"), ("vertical", "Vertical"), ("compact", "Compact")] {
+                let text = if prefs.tab_layout == val { format!("● {label}") } else { label.to_string() };
+                let b = gtk4::Button::with_label(&text);
+                b.add_css_class("flat");
+                b.add_css_class("bmchip");
+                let pw2 = pop.downgrade();
+                let m = a.me.clone();
+                b.connect_clicked(move |_| {
+                    crate::prefs::set_tab_layout(val);
+                    if let Some(p) = pw2.upgrade() { p.popdown(); }
+                    if let Some(a) = m.upgrade() { apply_tab_layout(&a); }
+                });
+                lay_row.append(&b);
+            }
+            col.append(&lay_row);
+
+            let st_cb = gtk4::CheckButton::with_label("Group vertical tabs by site");
+            st_cb.set_active(prefs.tab_stacks);
+            let m = a.me.clone();
+            st_cb.connect_toggled(move |cb| {
+                crate::prefs::set_tab_stacks(cb.is_active());
+                if let Some(a) = m.upgrade() { sync_tab_stacks(&a); }
+            });
+            col.append(&st_cb);
         }
 
         pop.set_child(Some(&col));
@@ -1691,7 +1854,7 @@ fn short_host(u: &str) -> String {
         .unwrap_or_else(|| u.to_string())
 }
 
-fn push_home_update(a: &App) {
+pub fn push_home_update(a: &App) {
     if let (Some(home), Some(v)) = (crate::home::url(), a.current_view()) {
         if v.uri().as_deref() == Some(home) {
             let (n, awake) = {
@@ -1779,10 +1942,19 @@ pub fn toggle_split(a: &App, url: Option<&str>) {
     sbar.add_css_class("splitbar");
     let entry = gtk4::Entry::builder().hexpand(true).text(&start_url).placeholder_text("Split pane address").build();
     entry.add_css_class("addr");
+    let swap_btn = gtk4::Button::from_icon_name("object-flip-horizontal-symbolic");
+    swap_btn.add_css_class("flat");
+    swap_btn.set_tooltip_text(Some("Swap left and right panes"));
+    let save_btn = gtk4::Button::with_label("Save split");
+    save_btn.add_css_class("flat");
+    save_btn.add_css_class("bmchip");
+    save_btn.set_tooltip_text(Some("Save current left and right URLs as a custom split preset"));
     let close = gtk4::Button::from_icon_name("window-close-symbolic");
     close.add_css_class("flat");
     close.set_tooltip_text(Some("Close split view (Ctrl+Shift+S)"));
     sbar.append(&entry);
+    sbar.append(&swap_btn);
+    sbar.append(&save_btn);
     sbar.append(&close);
 
     let ucm = webkit6::UserContentManager::new();
@@ -1843,6 +2015,37 @@ pub fn toggle_split(a: &App, url: Option<&str>) {
         }
     });
     let me = a.me.clone();
+    let e_swap = entry.downgrade();
+    swap_btn.connect_clicked(move |_| {
+        let (Some(a), Some(e)) = (me.upgrade(), e_swap.upgrade()) else { return };
+        let (left_url, _) = current_url_title(&a);
+        let right_url = e.text().to_string();
+        if !right_url.is_empty() {
+            submit(&a, &right_url);
+        }
+        if !left_url.is_empty() && left_url != "about:blank" && !crate::home::is_home_url(&left_url) {
+            toggle_split(&a, Some(&left_url));
+        }
+    });
+    let me = a.me.clone();
+    let e_save = entry.downgrade();
+    save_btn.connect_clicked(move |btn| {
+        let (Some(a), Some(e)) = (me.upgrade(), e_save.upgrade()) else { return };
+        let (left_raw, _) = current_url_title(&a);
+        let right_raw = e.text().to_string();
+        let left = to_url(&left_raw);
+        let right = to_url(&right_raw);
+        let name = format!("{} + {}", short_host(&left), short_host(&right));
+        if crate::bookmarks::add_split_preset(&name, &left, &right).is_some() {
+            btn.set_label("Saved!");
+            push_home_update(&a);
+            let bw = btn.downgrade();
+            glib::timeout_add_local_once(std::time::Duration::from_secs(2), crate::control::g0("ui.rs save_split", move || {
+                if let Some(b) = bw.upgrade() { b.set_label("Save split"); }
+            }));
+        }
+    });
+    let me = a.me.clone();
     close.connect_clicked(move |_| {
         if let Some(a) = me.upgrade() {
             toggle_split(&a, None);
@@ -1864,6 +2067,575 @@ pub fn open_split_preset(a: &App) {
     let pair = crate::bookmarks::split_preset();
     submit(a, &pair[0]);
     toggle_split(a, Some(&pair[1]));
+}
+
+/// Open a built-in or custom split preset by its ID.
+pub fn open_split_by_id(a: &App, id: &str) {
+    if let Some(p) = crate::bookmarks::find_split_preset(id) {
+        submit(a, &p.left);
+        toggle_split(a, Some(&p.right));
+    }
+}
+
+/// Toggle Reader Mode (#25, Ctrl+Alt+R) inside lite's isolated script world.
+pub fn toggle_reader_mode(a: &App) {
+    if let Some(v) = a.current_view() {
+        v.evaluate_javascript(
+            crate::reader::toggle_js(),
+            Some(crate::tabs::WORLD),
+            None,
+            None::<&gtk4::gio::Cancellable>,
+            |_| {},
+        );
+    }
+}
+
+fn reader_button(app: &Rc<App>) {
+    let Some(bar) = app.addr.parent().and_then(|p| p.downcast::<gtk4::Box>().ok()) else { return };
+    let b = gtk4::Button::from_icon_name("accessories-dictionary-symbolic");
+    b.add_css_class("flat");
+    b.set_tooltip_text(Some("Reader mode (Ctrl+Alt+R)"));
+    let me = app.me.clone();
+    b.connect_clicked(move |_| {
+        if let Some(a) = me.upgrade() { toggle_reader_mode(&a); }
+    });
+    bar.append(&b);
+}
+
+fn split_toolbar_button(app: &Rc<App>) {
+    let Some(bar) = app.addr.parent().and_then(|p| p.downcast::<gtk4::Box>().ok()) else { return };
+    let b = gtk4::Button::from_icon_name("view-dual-symbolic");
+    b.add_css_class("flat");
+    b.set_tooltip_text(Some("Toggle split view (Ctrl+Shift+S)"));
+    let me = app.me.clone();
+    b.connect_clicked(move |_| {
+        if let Some(a) = me.upgrade() { toggle_split(&a, None); }
+    });
+    bar.append(&b);
+}
+
+// ------------------------------------------------ Phase 2 (#28): Vertical sidebar & tab stacks
+
+fn sidebar_controls(app: &Rc<App>) {
+    if let Some(bar) = app.addr.parent().and_then(|p| p.downcast::<gtk4::Box>().ok()) {
+        let toggle = gtk4::Button::from_icon_name("sidebar-show-symbolic");
+        toggle.add_css_class("flat");
+        toggle.set_tooltip_text(Some("Toggle vertical sidebar (Ctrl+B)"));
+        let me = app.me.clone();
+        toggle.connect_clicked(move |_| {
+            if let Some(a) = me.upgrade() { toggle_vertical_sidebar(&a); }
+        });
+        bar.prepend(&toggle);
+    }
+
+    let Some(lui) = LAYOUT_UI.with(|l| l.borrow().clone()) else { return };
+    let me = app.me.clone();
+    lui.side_new.connect_clicked(move |_| {
+        if let Some(a) = me.upgrade() { open_new_tab(&a); }
+    });
+    let me = app.me.clone();
+    lui.side_collapse.connect_clicked(move |_| {
+        if let Some(a) = me.upgrade() { toggle_vertical_sidebar(&a); }
+    });
+    let me = app.me.clone();
+    lui.stack_btn.connect_clicked(move |btn| {
+        let next = !crate::prefs::tab_stacks();
+        crate::prefs::set_tab_stacks(next);
+        if next { btn.add_css_class("active"); } else { btn.remove_css_class("active"); }
+        if let Some(a) = me.upgrade() { sync_tab_stacks(&a); }
+    });
+    if crate::prefs::tab_stacks() {
+        lui.stack_btn.add_css_class("active");
+    }
+
+    // Hover auto-expand / collapse in compact mode.
+    let motion = gtk4::EventControllerMotion::new();
+    let me_in = app.me.clone();
+    motion.connect_enter(move |_, _, _| {
+        SIDEBAR_HOVER.with(|h| h.set(true));
+        if crate::prefs::tab_layout() == "compact" {
+            if let Some(a) = me_in.upgrade() { apply_sidebar_width(&a); }
+        }
+    });
+    let me_out = app.me.clone();
+    motion.connect_leave(move |_| {
+        SIDEBAR_HOVER.with(|h| h.set(false));
+        if crate::prefs::tab_layout() == "compact" {
+            if let Some(a) = me_out.upgrade() { apply_sidebar_width(&a); }
+        }
+    });
+    lui.sidebar.add_controller(motion);
+}
+
+pub fn toggle_vertical_sidebar(a: &App) {
+    let next = if crate::prefs::tab_layout() == "horizontal" { "vertical" } else { "horizontal" };
+    crate::prefs::set_tab_layout(next);
+    apply_tab_layout(a);
+}
+
+fn apply_sidebar_width(a: &App) {
+    let Some(lui) = LAYOUT_UI.with(|l| l.borrow().clone()) else { return };
+    let layout = crate::prefs::tab_layout();
+    let compact_collapsed = layout == "compact" && !SIDEBAR_HOVER.with(|h| h.get());
+    let w = if compact_collapsed { 48 } else { 236 };
+    lui.sidebar.set_size_request(w, -1);
+    lui.side_title.set_visible(!compact_collapsed);
+    lui.stack_btn.set_visible(!compact_collapsed);
+    lui.side_collapse.set_visible(!compact_collapsed);
+    let _ = a;
+}
+
+pub fn apply_tab_layout(a: &App) {
+    let Some(lui) = LAYOUT_UI.with(|l| l.borrow().clone()) else { return };
+    let layout = crate::prefs::tab_layout();
+    let is_vert = layout != "horizontal";
+
+    if let Some(parent) = lui.strip_scroll.parent().and_then(|p| p.downcast::<gtk4::Box>().ok()) {
+        if (is_vert && parent != lui.side_slot) || (!is_vert && parent != lui.top_slot) {
+            parent.remove(&lui.strip_scroll);
+        }
+    }
+    if is_vert {
+        if lui.strip_scroll.parent().is_none() {
+            lui.side_slot.append(&lui.strip_scroll);
+        }
+        lui.strip.set_orientation(gtk4::Orientation::Vertical);
+        lui.strip.add_css_class("vertical");
+        lui.strip_scroll.set_vexpand(true);
+        lui.strip_scroll.set_hexpand(true);
+        lui.strip_scroll.set_policy(gtk4::PolicyType::Never, gtk4::PolicyType::Automatic);
+        lui.sidebar.set_visible(true);
+        lui.top_slot.set_visible(false);
+        apply_sidebar_width(a);
+    } else {
+        if lui.strip_scroll.parent().is_none() {
+            lui.top_slot.append(&lui.strip_scroll);
+        }
+        lui.strip.set_orientation(gtk4::Orientation::Horizontal);
+        lui.strip.remove_css_class("vertical");
+        lui.strip_scroll.set_vexpand(false);
+        lui.strip_scroll.set_hexpand(true);
+        lui.strip_scroll.set_policy(gtk4::PolicyType::Automatic, gtk4::PolicyType::Never);
+        lui.sidebar.set_visible(false);
+        lui.top_slot.set_visible(true);
+    }
+    if crate::prefs::tab_stacks() {
+        lui.stack_btn.add_css_class("active");
+    } else {
+        lui.stack_btn.remove_css_class("active");
+    }
+    sync_tab_stacks(a);
+}
+
+/// Remove stack headers and optionally re-group vertical tabs sharing the same domain (>= 2 tabs).
+pub fn sync_tab_stacks(a: &App) {
+    let strip = &a.strip;
+    // Always remove old stack header widgets first.
+    let mut old_headers = vec![];
+    let mut child = strip.first_child();
+    while let Some(w) = child {
+        child = w.next_sibling();
+        if w.widget_name().starts_with("lite-stack-hdr:") {
+            old_headers.push(w);
+        }
+    }
+    for h in old_headers {
+        strip.remove(&h);
+    }
+
+    let tabs_snapshot: Vec<(u32, String, gtk4::Box)> = a
+        .tabs
+        .borrow()
+        .iter()
+        .map(|t| (t.id, short_host(&t.uri), t.button.clone()))
+        .collect();
+
+    let enabled = crate::prefs::tab_layout() != "horizontal" && crate::prefs::tab_stacks();
+    if !enabled {
+        for (_, _, btn) in tabs_snapshot {
+            btn.set_visible(true);
+        }
+        return;
+    }
+
+    // Group tabs by domain preserving first-seen order.
+    let mut order: Vec<String> = vec![];
+    let mut groups: std::collections::HashMap<String, Vec<(u32, gtk4::Box)>> = std::collections::HashMap::new();
+    for (id, host, btn) in tabs_snapshot {
+        let key = if host.is_empty() || host.starts_with("file:") || host == "about:blank" {
+            "other".to_string()
+        } else {
+            host
+        };
+        if !groups.contains_key(&key) {
+            order.push(key.clone());
+        }
+        groups.entry(key).or_default().push((id, btn));
+    }
+
+    let cur = a.current.get();
+    for domain in order {
+        let Some(items) = groups.remove(&domain) else { continue };
+        if items.len() < 2 || domain == "other" {
+            for (_, btn) in items {
+                btn.set_visible(true);
+                strip.reorder_child_after(&btn, strip.last_child().as_ref());
+            }
+            continue;
+        }
+        let collapsed = COLLAPSED_DOMAINS.with(|c| c.borrow().contains(&domain));
+        let arrow = if collapsed { "▸" } else { "▾" };
+        let hdr = gtk4::Button::with_label(&format!("{arrow} {domain} ({})", items.len()));
+        hdr.set_widget_name(&format!("lite-stack-hdr:{domain}"));
+        hdr.add_css_class("flat");
+        hdr.add_css_class("stack-head");
+        if let Some(l) = hdr.child().and_then(|c| c.downcast::<gtk4::Label>().ok()) {
+            l.set_xalign(0.0);
+        }
+        let d_clone = domain.clone();
+        let me = a.me.clone();
+        hdr.connect_clicked(move |_| {
+            COLLAPSED_DOMAINS.with(|c| {
+                let mut set = c.borrow_mut();
+                if !set.remove(&d_clone) {
+                    set.insert(d_clone.clone());
+                }
+            });
+            if let Some(a) = me.upgrade() { sync_tab_stacks(&a); }
+        });
+        strip.append(&hdr);
+        for (id, btn) in items {
+            // Keep the active tab visible even when its stack is collapsed.
+            btn.set_visible(!collapsed || Some(id) == cur);
+            strip.reorder_child_after(&btn, strip.last_child().as_ref());
+        }
+    }
+}
+
+pub fn test_layout(a: &App, args: &[String]) -> serde_json::Value {
+    match args.first().map(|s| s.as_str()) {
+        Some("horizontal") | Some("vertical") | Some("compact") => {
+            let mode = args[0].as_str();
+            crate::prefs::set_tab_layout(mode);
+            apply_tab_layout(a);
+        }
+        Some("stacks-on") => {
+            crate::prefs::set_tab_stacks(true);
+            sync_tab_stacks(a);
+        }
+        Some("stacks-off") => {
+            crate::prefs::set_tab_stacks(false);
+            sync_tab_stacks(a);
+        }
+        _ => {}
+    }
+    let mut stack_headers = 0usize;
+    let mut c = a.strip.first_child();
+    while let Some(w) = c {
+        c = w.next_sibling();
+        if w.widget_name().starts_with("lite-stack-hdr:") {
+            stack_headers += 1;
+        }
+    }
+    serde_json::json!({
+        "ok": true,
+        "tab_layout": crate::prefs::tab_layout(),
+        "tab_stacks": crate::prefs::tab_stacks(),
+        "stack_headers": stack_headers,
+        "sidebar_visible": LAYOUT_UI.with(|l| l.borrow().as_ref().map(|x| x.sidebar.is_visible()).unwrap_or(false)),
+    })
+}
+
+// ------------------------------------------------ Phase 1 (#27): Global Ctrl+K Command Palette
+
+#[derive(Clone)]
+struct PaletteItem {
+    title: String,
+    sub: String,
+    badge: String,
+    run: std::rc::Rc<dyn Fn(&App)>,
+}
+
+fn build_palette_items(a: &App, query: &str) -> Vec<PaletteItem> {
+    let ql = query.trim().to_ascii_lowercase();
+    let mut out: Vec<PaletteItem> = vec![];
+
+    // 1. Open tabs
+    let tabs: Vec<(u32, String, String, crate::tabs::State)> = a
+        .tabs
+        .borrow()
+        .iter()
+        .map(|t| (t.id, t.title.clone(), t.uri.clone(), t.state))
+        .collect();
+    for (id, title, uri, st) in tabs {
+        let label = if title.trim().is_empty() { uri.clone() } else { title };
+        let badge = match st {
+            crate::tabs::State::Asleep => "☾ 0 MB".to_string(),
+            crate::tabs::State::Frozen => "❄ Frozen".to_string(),
+            crate::tabs::State::Crashed => "Crashed".to_string(),
+            crate::tabs::State::Awake => "Tab".to_string(),
+        };
+        out.push(PaletteItem {
+            title: label,
+            sub: short_host(&uri),
+            badge,
+            run: std::rc::Rc::new(move |a| a.show(id, None)),
+        });
+    }
+
+    // 2. Split presets
+    for p in crate::bookmarks::split_presets() {
+        let pid = p.id.clone();
+        out.push(PaletteItem {
+            title: format!("Split: {}", p.name),
+            sub: format!("{} + {}", short_host(&p.left), short_host(&p.right)),
+            badge: if p.builtin { "Split".into() } else { "Custom".into() },
+            run: std::rc::Rc::new(move |a| open_split_by_id(a, &pid)),
+        });
+    }
+
+    // 3. Quick commands
+    let cmds: Vec<(&str, &str, &str, std::rc::Rc<dyn Fn(&App)>)> = vec![
+        ("Reader mode", "Clean distraction-free article view", "Ctrl+Alt+R", std::rc::Rc::new(toggle_reader_mode)),
+        ("Toggle vertical sidebar", "Switch between horizontal and vertical tabs", "Ctrl+B", std::rc::Rc::new(toggle_vertical_sidebar)),
+        ("Cycle tab layout", "Horizontal → Vertical → Compact auto-hide", "Layout", std::rc::Rc::new(|a| {
+            crate::prefs::cycle_tab_layout();
+            apply_tab_layout(a);
+        })),
+        ("Toggle split view", "Open or close the side-by-side split pane", "Ctrl+Shift+S", std::rc::Rc::new(|a| toggle_split(a, None))),
+        ("New Incognito window", "Isolated window — nothing saved", "Ctrl+Shift+N", std::rc::Rc::new(|_| launch_incognito())),
+        ("Open local file…", "HTML, MP4 video, image, or PDF", "Ctrl+O", std::rc::Rc::new(open_file_dialog)),
+        ("Open full history", "Browse saved history", "Ctrl+H", std::rc::Rc::new(|a| {
+            if crate::history::enabled() { history_window(a); }
+        })),
+        ("Toggle Anti-Slop filter", "Hide AI slop on social feeds", "Shield", std::rc::Rc::new(|_| {
+            let cur = crate::plugins::config().antislop.enabled;
+            crate::plugins::set_antislop_enabled(!cur);
+        })),
+        ("Toggle Cookie Banner Auto-Reject", "Auto-dismiss cookie consent walls", "Shield", std::rc::Rc::new(|_| {
+            let cur = crate::plugins::config().cookie_killer;
+            crate::plugins::set_cookie_killer_enabled(!cur);
+        })),
+        ("Toggle Block adverts & trackers", "Toggle network-level tracker blocking", "Shield", std::rc::Rc::new(|a| {
+            a.toggle_block();
+            a.refresh_mode_switch();
+            show_block(a);
+        })),
+    ];
+    for (t, s, b, f) in cmds {
+        out.push(PaletteItem { title: t.into(), sub: s.into(), badge: b.into(), run: f });
+    }
+
+    // 4. Bookmarks
+    for bm in crate::bookmarks::list() {
+        let u = bm.url.clone();
+        out.push(PaletteItem {
+            title: bm.title,
+            sub: short_host(&u),
+            badge: "Bookmark".into(),
+            run: std::rc::Rc::new(move |a| submit(a, &u)),
+        });
+    }
+
+    if ql.is_empty() {
+        return out.into_iter().take(16).collect();
+    }
+    let mut filtered: Vec<PaletteItem> = out
+        .into_iter()
+        .filter(|it| {
+            it.title.to_ascii_lowercase().contains(&ql)
+                || it.sub.to_ascii_lowercase().contains(&ql)
+                || it.badge.to_ascii_lowercase().contains(&ql)
+        })
+        .take(12)
+        .collect();
+
+    // Search / open fallback at the bottom when user typed text.
+    let q_owned = query.trim().to_string();
+    let eng_label = crate::prefs::search_engine_label(&crate::prefs::search_engine());
+    let target = to_url(&q_owned);
+    filtered.push(PaletteItem {
+        title: if crate::prefs::is_search_url(&target) {
+            format!("Search {eng_label} for “{q_owned}”")
+        } else {
+            format!("Open {q_owned}")
+        },
+        sub: target.clone(),
+        badge: "Enter".into(),
+        run: std::rc::Rc::new(move |a| submit(a, &q_owned)),
+    });
+    filtered
+}
+
+pub fn open_command_palette(a: &App) {
+    let pop = PALETTE_STATE.with(|s| s.borrow().as_ref().map(|x| x.0.clone()));
+    if let Some((pop, entry, list)) = PALETTE_STATE.with(|s| s.borrow().clone()) {
+        entry.set_text("");
+        refill_palette(a, &list, "");
+        pop.popup();
+        entry.grab_focus();
+        return;
+    }
+    let _ = pop;
+    let pop = gtk4::Popover::new();
+    pop.set_parent(&a.addr);
+    pop.set_autohide(true);
+    pop.set_has_arrow(false);
+    pop.set_position(gtk4::PositionType::Bottom);
+
+    let col = gtk4::Box::new(gtk4::Orientation::Vertical, 6);
+    col.set_width_request(540);
+    for set in [gtk4::Widget::set_margin_top, gtk4::Widget::set_margin_bottom, gtk4::Widget::set_margin_start, gtk4::Widget::set_margin_end] {
+        set(col.upcast_ref(), 8);
+    }
+
+    let entry = gtk4::SearchEntry::new();
+    entry.set_placeholder_text(Some("Search tabs, bookmarks, splits, or commands…"));
+    let list = gtk4::ListBox::new();
+    list.set_selection_mode(gtk4::SelectionMode::Single);
+    let scroll = gtk4::ScrolledWindow::builder()
+        .child(&list)
+        .hscrollbar_policy(gtk4::PolicyType::Never)
+        .propagate_natural_height(true)
+        .max_content_height(380)
+        .build();
+    col.append(&entry);
+    col.append(&scroll);
+    pop.set_child(Some(&col));
+
+    let items_ref: std::rc::Rc<std::cell::RefCell<Vec<PaletteItem>>> = std::rc::Rc::new(std::cell::RefCell::new(vec![]));
+    let me = a.me.clone();
+    let ir = items_ref.clone();
+    let lw = list.downgrade();
+    let refill = std::rc::Rc::new(move |a: &App, q: &str| {
+        let Some(list) = lw.upgrade() else { return };
+        while let Some(r) = list.row_at_index(0) {
+            list.remove(&r);
+        }
+        let items = build_palette_items(a, q);
+        for it in &items {
+            let row = gtk4::Box::new(gtk4::Orientation::Horizontal, 8);
+            row.add_css_class("palette-row");
+            let txt = gtk4::Box::new(gtk4::Orientation::Vertical, 1);
+            txt.set_hexpand(true);
+            let l1 = gtk4::Label::new(Some(&it.title));
+            l1.set_xalign(0.0);
+            l1.set_ellipsize(gtk4::pango::EllipsizeMode::End);
+            let l2 = gtk4::Label::new(Some(&it.sub));
+            l2.set_xalign(0.0);
+            l2.set_ellipsize(gtk4::pango::EllipsizeMode::End);
+            l2.add_css_class("palette-row-sub");
+            txt.append(&l1);
+            txt.append(&l2);
+            let badge = gtk4::Label::new(Some(&it.badge));
+            badge.add_css_class("palette-row-end");
+            badge.set_valign(gtk4::Align::Center);
+            row.append(&txt);
+            row.append(&badge);
+            list.append(&row);
+        }
+        if let Some(first) = list.row_at_index(0) {
+            list.select_row(Some(&first));
+        }
+        *ir.borrow_mut() = items;
+    });
+
+    // Save refill target items in PALETTE_STATE via simple closure-free rebuild on activate.
+    let me_c = a.me.clone();
+    let refill_c = refill.clone();
+    entry.connect_search_changed(move |se| {
+        if let Some(a) = me_c.upgrade() {
+            refill_c(&a, &se.text());
+        }
+    });
+
+    let pw_act = pop.downgrade();
+    let me_act = a.me.clone();
+    let ir_act = items_ref.clone();
+    list.connect_row_activated(move |_, row| {
+        let idx = row.index().max(0) as usize;
+        let run = ir_act.borrow().get(idx).map(|x| x.run.clone());
+        if let Some(p) = pw_act.upgrade() { p.popdown(); }
+        if let (Some(a), Some(f)) = (me_act.upgrade(), run) { f(&a); }
+    });
+
+    let keys = gtk4::EventControllerKey::new();
+    keys.set_propagation_phase(gtk4::PropagationPhase::Capture);
+    let lw_k = list.downgrade();
+    let pw_k = pop.downgrade();
+    let me_k = a.me.clone();
+    let ir_k = items_ref.clone();
+    keys.connect_key_pressed(move |_, key, _, _| {
+        let (Some(list), Some(pop)) = (lw_k.upgrade(), pw_k.upgrade()) else {
+            return glib::Propagation::Proceed;
+        };
+        match key {
+            gdk::Key::Escape => {
+                pop.popdown();
+                glib::Propagation::Stop
+            }
+            gdk::Key::Down | gdk::Key::Up => {
+                let n = list.observe_children().n_items() as i32;
+                if n > 0 {
+                    let cur = list.selected_row().map(|r| r.index()).unwrap_or(0);
+                    let next = if key == gdk::Key::Down { (cur + 1).min(n - 1) } else { (cur - 1).max(0) };
+                    if let Some(r) = list.row_at_index(next) {
+                        list.select_row(Some(&r));
+                    }
+                }
+                glib::Propagation::Stop
+            }
+            gdk::Key::Return | gdk::Key::KP_Enter => {
+                let idx = list.selected_row().map(|r| r.index()).unwrap_or(0).max(0) as usize;
+                let run = ir_k.borrow().get(idx).map(|x| x.run.clone());
+                pop.popdown();
+                if let (Some(a), Some(f)) = (me_k.upgrade(), run) { f(&a); }
+                glib::Propagation::Stop
+            }
+            _ => glib::Propagation::Proceed,
+        }
+    });
+    entry.add_controller(keys);
+
+    let refill_open = refill.clone();
+    let ew_open = entry.downgrade();
+    pop.connect_show(move |_| {
+        if let (Some(a), Some(e)) = (me.upgrade(), ew_open.upgrade()) {
+            refill_open(&a, &e.text());
+        }
+    });
+
+    PALETTE_STATE.with(|s| *s.borrow_mut() = Some((pop.clone(), entry.clone(), list.clone())));
+    refill(a, "");
+    pop.popup();
+    entry.grab_focus();
+}
+
+fn refill_palette(a: &App, list: &gtk4::ListBox, q: &str) {
+    let _ = (a, list, q);
+    // The connect_show handler refreshes items cleanly when the popover opens.
+}
+
+pub fn test_palette(a: &App, args: &[String]) -> serde_json::Value {
+    match args.first().map(|s| s.as_str()) {
+        Some("close") => {
+            PALETTE_STATE.with(|s| {
+                if let Some((pop, _, _)) = s.borrow().as_ref() { pop.popdown(); }
+            });
+        }
+        _ => open_command_palette(a),
+    }
+    let query = args.get(1).map(|s| s.as_str()).unwrap_or("");
+    let (open, count) = PALETTE_STATE.with(|s| match s.borrow().as_ref() {
+        Some((pop, entry, list)) => {
+            if !query.is_empty() {
+                entry.set_text(query);
+            }
+            (pop.is_visible(), list.observe_children().n_items())
+        }
+        None => (false, 0),
+    });
+    serde_json::json!({ "ok": true, "open": open, "items": count })
 }
 
 thread_local! {

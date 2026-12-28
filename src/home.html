@@ -185,6 +185,58 @@ html, body {
   font-size: 0.86rem; font-weight: 540;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
+/* Split workspaces */
+.split-grid {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px;
+}
+.split-card {
+  position: relative; display: flex; flex-direction: column; gap: 4px;
+  background: var(--surface); border: 1px solid var(--line);
+  border-radius: var(--radius); padding: 12px 14px;
+  text-decoration: none; color: var(--ink);
+  transition: border-color 140ms cubic-bezier(0.2,0,0,1), transform 120ms cubic-bezier(0.34,1.56,0.64,1);
+}
+.split-card:hover { border-color: var(--accent); transform: translateY(-1px); }
+.split-card:active { transform: scale(0.985); }
+.split-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-right: 18px; }
+.split-name { font-size: 0.9rem; font-weight: 620; color: var(--ink); }
+.split-badge {
+  font-family: var(--mono); font-size: 0.66rem; color: var(--accent);
+  background: var(--accent-soft); border-radius: 999px; padding: 1px 7px;
+}
+.split-pair {
+  font-family: var(--mono); font-size: 0.74rem; color: var(--muted);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.split-del {
+  position: absolute; top: 8px; right: 8px;
+  width: 22px; height: 22px; border: 0; border-radius: 999px;
+  background: transparent; color: var(--muted); cursor: pointer;
+  font-size: 0.95rem; line-height: 1; display: inline-flex; align-items: center; justify-content: center;
+}
+.split-del:hover { background: var(--surface-2); color: var(--ink); }
+.add-split-btn {
+  border: 1px solid var(--line); background: var(--surface); color: var(--ink);
+  border-radius: 999px; padding: 3px 10px; font: inherit; font-size: 0.72rem;
+  font-weight: 600; cursor: pointer; text-transform: none; letter-spacing: 0;
+}
+.add-split-btn:hover { border-color: var(--accent); color: var(--accent); }
+.split-form {
+  display: none; grid-template-columns: 1fr 1.2fr 1.2fr auto; gap: 8px;
+  margin-top: 10px; padding: 12px; background: var(--surface);
+  border: 1px solid var(--line); border-radius: var(--radius);
+}
+.split-form.open { display: grid; }
+@media (max-width: 640px) { .split-form.open { grid-template-columns: 1fr; } }
+.split-form input {
+  background: var(--surface-2); border: 1px solid var(--line); border-radius: 8px;
+  padding: 7px 10px; color: var(--ink); font: inherit; font-size: 0.84rem; outline: none;
+}
+.split-form input:focus { border-color: var(--accent); }
+.split-save-btn {
+  background: var(--accent); color: #071014; border: 0; border-radius: 8px;
+  padding: 7px 14px; font: inherit; font-size: 0.84rem; font-weight: 700; cursor: pointer;
+}
 .empty { color: var(--muted); font-size: 0.86rem; padding: 10px 0; }
 @media (prefers-reduced-motion: reduce) {
   .palette, .act, .bm { transition: opacity 150ms ease; transform: none !important; }
@@ -230,6 +282,18 @@ html, body {
     <div class="stat"><div class="stat-v" id="st-bm">0</div><div class="stat-l">Saved bookmarks</div></div>
   </div>
 
+  <div class="sec-head">
+    <span>Split Workspaces</span>
+    <button type="button" class="add-split-btn" id="split-toggle">+ Add split</button>
+  </div>
+  <div class="split-grid" id="split-grid"></div>
+  <form class="split-form" id="split-form">
+    <input id="sp-name" type="text" placeholder="Name (e.g. Docs + AI)" maxlength="40" required>
+    <input id="sp-left" type="text" placeholder="Left URL (e.g. docs.rs)" required>
+    <input id="sp-right" type="text" placeholder="Right URL (e.g. claude.ai)" required>
+    <button type="submit" class="split-save-btn">Save</button>
+  </form>
+
   <div class="sec-head"><span>Bookmarks</span><span>Ctrl+D to star a page</span></div>
   <div class="grid" id="bm-grid"></div>
 </div>
@@ -240,6 +304,11 @@ const data = window.__LITE_HOME__ || {
   history: [],
   historyCount: 0,
   split: ['https://x.com', 'https://claude.ai'],
+  splitPresets: [
+    { id: 'x-claude', name: 'X + Claude', left: 'https://x.com', right: 'https://claude.ai', builtin: true },
+    { id: 'github-claude', name: 'GitHub + Claude', left: 'https://github.com', right: 'https://claude.ai', builtin: true },
+    { id: 'hn-perplexity', name: 'HN + Perplexity', left: 'https://news.ycombinator.com', right: 'https://www.perplexity.ai', builtin: true }
+  ],
   stats: { trackers: 0, slop: 0, cookies: 0, scripts: 0 },
   searchEngine: 'duckduckgo',
   searchEngineLabel: 'DuckDuckGo',
@@ -249,6 +318,9 @@ const data = window.__LITE_HOME__ || {
 const q = document.getElementById('q');
 const actBox = document.getElementById('actions');
 const bmGrid = document.getElementById('bm-grid');
+const splitGrid = document.getElementById('split-grid');
+const splitToggle = document.getElementById('split-toggle');
+const splitForm = document.getElementById('split-form');
 const clockEl = document.getElementById('clock');
 let sel = 0;
 let current = [];
@@ -329,9 +401,22 @@ function buildActions(term) {
     list.push({ ico: '⌕', pin: true, title: 'Search ' + engLabel + ' for “' + t + '”', sub: 'Default web search', end: (localTarget || looksUrl) ? 'Search' : 'Enter', run: () => go(searchUrl) });
   }
 
-  const splitPair = (data.split || ['https://x.com', 'https://claude.ai']).map(hostOf).join(' + ');
+  const presets = data.splitPresets || [];
+  if (presets.length) {
+    presets.forEach(p => {
+      list.push({
+        ico: '▥',
+        title: 'Split: ' + p.name,
+        sub: hostOf(p.left) + ' + ' + hostOf(p.right),
+        end: p.builtin ? 'Split' : 'Custom',
+        run: () => go('lite-action://split-open/' + encodeURIComponent(p.id))
+      });
+    });
+  } else {
+    const splitPair = (data.split || ['https://x.com', 'https://claude.ai']).map(hostOf).join(' + ');
+    list.push({ ico: '▥', title: 'Open split view (' + splitPair + ')', sub: 'Side-by-side workspace preset', end: 'Ctrl+Shift+S', run: () => go('lite-action://split-preset') });
+  }
   list.push({ ico: '📄', title: 'Open local file…', sub: 'HTML, video, image, or PDF from disk', end: 'Ctrl+O', run: () => go('lite-action://open-file') });
-  list.push({ ico: '▥', title: 'Open split view (' + splitPair + ')', sub: 'Side-by-side workspace preset', end: 'Ctrl+Shift+S', run: () => go('lite-action://split-preset') });
   list.push({ ico: '◫', title: 'New Incognito window', sub: 'Zero history, cookies, or cache saved', end: 'Ctrl+Shift+N', run: () => go('lite-action://incognito') });
   list.push({ ico: '⏱', title: 'Open full history', sub: (data.historyCount || 0) + ' saved pages', end: 'Ctrl+H', run: () => go('lite-action://history') });
 
@@ -364,6 +449,66 @@ function renderActions() {
     actBox.appendChild(b);
   });
 }
+
+function renderSplits() {
+  const presets = data.splitPresets || [];
+  splitGrid.innerHTML = '';
+  presets.forEach(p => {
+    const card = document.createElement('a');
+    card.className = 'split-card';
+    card.href = 'lite-action://split-open/' + encodeURIComponent(p.id);
+    const top = document.createElement('div');
+    top.className = 'split-top';
+    const name = document.createElement('span');
+    name.className = 'split-name';
+    name.textContent = p.name;
+    top.appendChild(name);
+    if (p.builtin) {
+      const badge = document.createElement('span');
+      badge.className = 'split-badge';
+      badge.textContent = 'Preset';
+      top.appendChild(badge);
+    }
+    const pair = document.createElement('div');
+    pair.className = 'split-pair';
+    pair.textContent = hostOf(p.left) + '  |  ' + hostOf(p.right);
+    card.append(top, pair);
+    if (!p.builtin) {
+      const del = document.createElement('button');
+      del.type = 'button';
+      del.className = 'split-del';
+      del.title = 'Delete custom split';
+      del.textContent = '×';
+      del.onclick = e => {
+        e.preventDefault();
+        e.stopPropagation();
+        go('lite-action://split-delete/' + encodeURIComponent(p.id));
+      };
+      card.appendChild(del);
+    }
+    splitGrid.appendChild(card);
+  });
+}
+
+splitToggle.addEventListener('click', () => {
+  const open = splitForm.classList.toggle('open');
+  splitToggle.textContent = open ? 'Cancel' : '+ Add split';
+  if (open) document.getElementById('sp-name').focus();
+});
+
+splitForm.addEventListener('submit', e => {
+  e.preventDefault();
+  const name = document.getElementById('sp-name').value.trim();
+  const left = document.getElementById('sp-left').value.trim();
+  const right = document.getElementById('sp-right').value.trim();
+  if (!left || !right) return;
+  go('lite-action://split-add?name=' + encodeURIComponent(name || 'Custom split')
+    + '&left=' + encodeURIComponent(left)
+    + '&right=' + encodeURIComponent(right));
+  splitForm.reset();
+  splitForm.classList.remove('open');
+  splitToggle.textContent = '+ Add split';
+});
 
 function renderBookmarks() {
   const items = data.bookmarks || [];
@@ -434,6 +579,11 @@ window.liteHome = {
     if (info.searchEngineLabel) data.searchEngineLabel = info.searchEngineLabel;
     if (info.searchUrlTemplate) data.searchUrlTemplate = info.searchUrlTemplate;
     if (typeof info.focusMainSearch === 'boolean') data.focusMainSearch = info.focusMainSearch;
+    if (Array.isArray(info.splitPresets)) {
+      data.splitPresets = info.splitPresets;
+      renderSplits();
+      renderActions();
+    }
     if (Array.isArray(info.bookmarks)) {
       data.bookmarks = info.bookmarks;
       renderBookmarks();
@@ -443,6 +593,7 @@ window.liteHome = {
 };
 
 renderStats();
+renderSplits();
 renderBookmarks();
 renderActions();
 if (data.focusMainSearch !== false) {

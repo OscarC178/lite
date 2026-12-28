@@ -4,6 +4,8 @@
 //!   - `new_tab_focus`: `"search"` (main Home search bar `#q`, default) or `"address"`
 //!   - `search_engine`: `"duckduckgo"` (default), `"google"`, `"brave"`, `"kagi"`, or `"perplexity"`
 //!   - `new_tab_page`: `"home"` (default) or `"blank"`
+//!   - `tab_layout`: `"horizontal"` (default), `"vertical"`, or `"compact"`
+//!   - `tab_stacks`: `true` / `false` (group vertical tabs by site, default `false`)
 //!
 //! Pass `init(None)` in Incognito/ephemeral runs so defaults stay in memory only.
 
@@ -17,6 +19,8 @@ pub struct Prefs {
     pub new_tab_focus: String,
     pub search_engine: String,
     pub new_tab_page: String,
+    pub tab_layout: String,
+    pub tab_stacks: bool,
 }
 
 impl Default for Prefs {
@@ -25,6 +29,8 @@ impl Default for Prefs {
             new_tab_focus: "search".to_string(),
             search_engine: "duckduckgo".to_string(),
             new_tab_page: "home".to_string(),
+            tab_layout: "horizontal".to_string(),
+            tab_stacks: false,
         }
     }
 }
@@ -60,6 +66,14 @@ fn normalise_ntp(s: &str) -> &'static str {
     }
 }
 
+fn normalise_layout(s: &str) -> &'static str {
+    match s.to_ascii_lowercase().as_str() {
+        "vertical" => "vertical",
+        "compact" => "compact",
+        _ => "horizontal",
+    }
+}
+
 pub fn init(profile: Option<&Path>) {
     let file = profile.map(|p| p.join("prefs.json"));
     let loaded = file
@@ -70,6 +84,8 @@ pub fn init(profile: Option<&Path>) {
             new_tab_focus: normalise_focus(v["new_tab_focus"].as_str().unwrap_or("search")).to_string(),
             search_engine: normalise_engine(v["search_engine"].as_str().unwrap_or("duckduckgo")).to_string(),
             new_tab_page: normalise_ntp(v["new_tab_page"].as_str().unwrap_or("home")).to_string(),
+            tab_layout: normalise_layout(v["tab_layout"].as_str().unwrap_or("horizontal")).to_string(),
+            tab_stacks: v["tab_stacks"].as_bool().unwrap_or(false),
         })
         .unwrap_or_default();
     PREFS_FILE.with(|f| *f.borrow_mut() = file);
@@ -83,6 +99,8 @@ fn save(p: &Prefs) {
         "new_tab_focus": p.new_tab_focus,
         "search_engine": p.search_engine,
         "new_tab_page": p.new_tab_page,
+        "tab_layout": p.tab_layout,
+        "tab_stacks": p.tab_stacks,
     });
     let _ = crate::modes::write_private(&path, &val.to_string());
 }
@@ -168,6 +186,40 @@ pub fn set_new_tab_page(mode: &str) {
     });
 }
 
+pub fn tab_layout() -> String {
+    PREFS.with(|p| p.borrow().tab_layout.clone())
+}
+
+pub fn set_tab_layout(layout: &str) {
+    PREFS.with(|p| {
+        let mut cur = p.borrow_mut();
+        cur.tab_layout = normalise_layout(layout).to_string();
+        save(&cur);
+    });
+}
+
+pub fn cycle_tab_layout() -> String {
+    let next = match tab_layout().as_str() {
+        "horizontal" => "vertical",
+        "vertical" => "compact",
+        _ => "horizontal",
+    };
+    set_tab_layout(next);
+    next.to_string()
+}
+
+pub fn tab_stacks() -> bool {
+    PREFS.with(|p| p.borrow().tab_stacks)
+}
+
+pub fn set_tab_stacks(on: bool) {
+    PREFS.with(|p| {
+        let mut cur = p.borrow_mut();
+        cur.tab_stacks = on;
+        save(&cur);
+    });
+}
+
 pub const SEARCH_ENGINES: &[(&str, &str)] = &[
     ("duckduckgo", "DuckDuckGo"),
     ("google", "Google"),
@@ -205,6 +257,19 @@ mod tests {
 
         set_search_engine("unknown");
         assert_eq!(search_engine(), "duckduckgo");
+
+        // Tab layout & tab stacks round-trip.
+        assert_eq!(tab_layout(), "horizontal");
+        assert!(!tab_stacks());
+        set_tab_layout("vertical");
+        set_tab_stacks(true);
+        init(Some(&dir));
+        assert_eq!(tab_layout(), "vertical");
+        assert!(tab_stacks());
+        assert_eq!(cycle_tab_layout(), "compact");
+        assert_eq!(cycle_tab_layout(), "horizontal");
+        set_tab_layout("bogus");
+        assert_eq!(tab_layout(), "horizontal");
 
         let _ = std::fs::remove_dir_all(&dir);
     }

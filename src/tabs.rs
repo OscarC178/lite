@@ -2930,6 +2930,38 @@ impl App {
                                     "lite-action://split-preset" => crate::ui::open_split_preset(&a),
                                     "lite-action://incognito" => crate::ui::launch_incognito(),
                                     "lite-action://history" => if crate::history::enabled() { crate::ui::history_window(&a) },
+                                    s if s.starts_with("lite-action://split-open/") => {
+                                        let id = &s["lite-action://split-open/".len()..];
+                                        let id = glib::Uri::unescape_string(id, None).map(|x| x.to_string()).unwrap_or_else(|| id.to_string());
+                                        crate::ui::open_split_by_id(&a, &id);
+                                    }
+                                    s if s.starts_with("lite-action://split-delete/") => {
+                                        let id = &s["lite-action://split-delete/".len()..];
+                                        let id = glib::Uri::unescape_string(id, None).map(|x| x.to_string()).unwrap_or_else(|| id.to_string());
+                                        crate::bookmarks::remove_split_preset(&id);
+                                        crate::ui::push_home_update(&a);
+                                    }
+                                    s if s.starts_with("lite-action://split-add?") => {
+                                        let qs = &s["lite-action://split-add?".len()..];
+                                        let (mut name, mut left, mut right) = (String::new(), String::new(), String::new());
+                                        for part in qs.split('&') {
+                                            if let Some((k, v)) = part.split_once('=') {
+                                                let decoded = glib::Uri::unescape_string(&v.replace('+', " "), None)
+                                                    .map(|x| x.to_string())
+                                                    .unwrap_or_else(|| v.to_string());
+                                                match k {
+                                                    "name" => name = decoded,
+                                                    "left" => left = decoded,
+                                                    "right" => right = decoded,
+                                                    _ => {}
+                                                }
+                                            }
+                                        }
+                                        let l_url = crate::ui::to_url(&left);
+                                        let r_url = crate::ui::to_url(&right);
+                                        let _ = crate::bookmarks::add_split_preset(&name, &l_url, &r_url);
+                                        crate::ui::push_home_update(&a);
+                                    }
                                     _ => {}
                                 }
                             }
@@ -5203,6 +5235,7 @@ impl App {
     // ------------------------------------------------------------------ chrome
 
     pub fn refresh_label(&self, id: u32) {
+        let is_vertical = crate::prefs::tab_layout() != "horizontal";
         self.with(id, |t| {
             let mark = match t.state {
                 State::Awake => "",
@@ -5214,11 +5247,14 @@ impl App {
             let muted = t.view.as_ref().map(|v| v.is_muted()).unwrap_or(false);
             let keep = if muted { "🔇 " } else if t.playing { "♪ " } else if t.edited { "✎ " } else { "" };
             let name = if t.title.is_empty() { &t.uri } else { &t.title };
-            let short: String = name.chars().take(22).collect();
+            let max_chars = if is_vertical { 32 } else { 22 };
+            let short: String = name.chars().take(max_chars).collect();
             // prod6: an agent session's tab shows its session's name first.
             let who = match t.owner.as_deref().filter(|_| true) { Some(o) => format!("[{}] ", o.chars().take(8).collect::<String>()), None if t.signin.is_some() => "[sign-in] ".into(), None => String::new() };
             t.label.set_text(&format!("{who}{mark}{keep}{short}"));
             t.button.set_tooltip_text(Some(&format!("{} - {}", t.state.name(), name)));
+            if t.state == State::Asleep { t.button.add_css_class("tab-asleep"); } else { t.button.remove_css_class("tab-asleep"); }
+            if t.state == State::Frozen { t.button.add_css_class("tab-frozen"); } else { t.button.remove_css_class("tab-frozen"); }
         });
         let cur = self.current.get();
         for t in self.tabs.borrow().iter() {
@@ -5228,6 +5264,7 @@ impl App {
                 t.button.remove_css_class("current");
             }
         }
+        crate::ui::sync_tab_stacks(self);
     }
 
     /// The address of the page that crashed in tab `id`: its view has forgotten it.
@@ -6098,10 +6135,25 @@ impl App {
                         "new_tab_focus": pr.new_tab_focus,
                         "search_engine": pr.search_engine,
                         "new_tab_page": pr.new_tab_page,
+                        "tab_layout": pr.tab_layout,
+                        "tab_stacks": pr.tab_stacks,
                     },
                     "cookie_killer": ck,
                 }))
             }
+            "ui-splits" if r.session.is_none() => {
+                let list: Vec<serde_json::Value> = crate::bookmarks::split_presets()
+                    .into_iter()
+                    .map(|p| serde_json::json!({"id": p.id, "name": p.name, "left": p.left, "right": p.right, "builtin": p.builtin}))
+                    .collect();
+                reply(serde_json::json!({"ok": true, "presets": list}))
+            }
+            "ui-reader" if r.session.is_none() => {
+                crate::ui::toggle_reader_mode(self);
+                reply(serde_json::json!({"ok": true, "did": "toggled reader mode"}))
+            }
+            "ui-palette" if r.session.is_none() => reply(crate::ui::test_palette(self, &r.args)),
+            "ui-layout" if r.session.is_none() => reply(crate::ui::test_layout(self, &r.args)),
             // Tests only: what the profile button's menu shows. It opens nothing.
             "ui-profile" if r.session.is_none() || crate::signed::agent_only() => reply(crate::ui::test_profile(self)),
             "ui-shot" => reply(crate::ui::test_shot(self, r.args.first().map(|s| s.as_str()).unwrap_or(""))),

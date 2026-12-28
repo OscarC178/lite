@@ -31,6 +31,7 @@ mod onepass;
 mod plat;
 mod plugins;
 mod prefs;
+mod reader;
 mod scripts;
 mod session;
 mod sessions;
