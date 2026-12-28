@@ -1,0 +1,28 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+language: "en-GB"
+
+reviews:
+  profile: "assertive"
+  request_changes_workflow: false
+  high_level_summary: true
+  review_status: true
+  collapse_walkthrough: false
+  poem: false
+  auto_review:
+    enabled: true
+    drafts: false
+  path_instructions:
+    - path: "src/**/*.rs"
+      instructions: |
+        This is a low-memory Rust + GTK4 + WebKitGTK browser with separate human and
+        agent session modes. Flag:
+        1. Any path that weakens the WebKitGTK sandbox, agent file: restrictions,
+           block list (signed.rs), or --confirm gates.
+        2. Memory leaks, unbounded caches, blocking I/O on the GTK main loop,
+           or leaked child/web processes.
+        3. Unchecked panics/unwraps on untrusted web or socket input.
+    - path: "checks/**/*.py"
+      instructions: |
+        Tests live in a public repository. Flag any hardcoded personal home paths,
+        real names, tokens, or calls that could affect a live user display instead
+        of an isolated headless display.
