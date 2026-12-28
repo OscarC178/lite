@@ -2191,6 +2191,8 @@ impl App {
         if popup_opener() && !self.with(id, |t| t.owner.is_some()).unwrap_or(true) {
             ucm.add_script(&UserScript::for_world(OPENER_JS, UserContentInjectedFrames::AllFrames, UserScriptInjectionTime::Start, WORLD, &[], &[]));
         }
+        #[cfg(target_os = "linux")]
+        crate::stills::set_up(&ucm, id);
         // 9: the home page's figures, on the home page only.
         if let Some(home) = crate::home::url().filter(|_| crate::home::enabled()) {
             let data = crate::home::data_script();
@@ -2397,6 +2399,9 @@ impl App {
         // r9t (litectl scripts): keep a handle on each script the page loads, so its text
         // can be read from WebKit's own copy later (no new request, nothing the page sees).
         v.connect_resource_load_started(move |_, res, _| crate::scripts::seen(id, res));
+        // Build 18: large animated pictures that would take all memory (src/stills.rs).
+        #[cfg(target_os = "linux")]
+        v.connect_resource_load_started(|_, res, _| crate::stills::seen(res));
         // fix3: lite's own record of every request (status, failures) for `litectl net`.
         v.connect_resource_load_started(move |v, res, req| crate::netlog::watch(id, v, res, req));
         // Round 3: notice a person acting on the page (keys, pointer presses, touch,
@@ -2531,6 +2536,8 @@ impl App {
                     // r9t: the old page's frames and scripts are gone.
                     crate::frames::reset(&a, id);
                     crate::scripts::reset(id);
+                    #[cfg(target_os = "linux")]
+                    crate::stills::reset(id);
                     let guard = a.set.post_guard;
                     let recheck = a.set.freeze_recheck;
                     a.with(id, |t| {
@@ -3857,6 +3864,8 @@ impl App {
         let Some(pos) = self.tabs.borrow().iter().position(|t| t.id == id) else { return false };
         // r9t: forget the tab's frame links and script records.
         crate::frames::reset(self, id);
+        #[cfg(target_os = "linux")]
+        crate::stills::reset(id);
         crate::scripts::reset(id);
         crate::netlog::forget(id); // fix3
         crate::history::tab_closed(id); // prod1

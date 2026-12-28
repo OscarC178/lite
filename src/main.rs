@@ -30,6 +30,8 @@ mod scripts;
 mod session;
 mod sessions;
 mod signed;
+#[cfg(target_os = "linux")]
+mod stills;
 mod tabs;
 mod ui;
 // Mac: src/wk.rs has the parts of the webkit6 crate lite uses, on Apple's WKWebView. This
@@ -126,12 +128,14 @@ fn main() {
             Err(e) => eprintln!("lite: test certificate not loaded: {e}"),
         }
     }
+    let ctx = WebContext::new();
+    #[cfg(target_os = "linux")]
+    stills::preload(&ctx, profile_dir.as_deref());
     // 2. Network process now, in main/.
     // Round 9: downloads go to a known folder and are listed (LITE_DOWNLOADS).
     downloads::watch(&ses);
     ses.prefetch_dns("localhost");
 
-    let ctx = WebContext::new();
     // DocumentViewer: no back/forward page cache and no web-process cache, so a web
     // process is never handed from one tab to another (that would break freezing).
     // Round 4 (idea A, ledger #91): LITE_CACHE_MODEL=document-browser turns WebKit's disk

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Checks for a tab that runs away with memory (27 December 2026).
 
-  test_runaway.py [person] [agent] [loop] [heal] [two] [calm] [picture] [peak]     (none named: all)
+  test_runaway.py [person] [agent] [loop] [heal] [two] [calm] [picture] [png] [peak]     (none named: all)
   CAP=2048 test_runaway.py calm fast     the guard at the real cap (it does nothing under a
                                          small one); takes that much memory, so by name only
 
@@ -10,7 +10,7 @@ LITECTL=/path/to/litectl picks the build. Local stand-ins only, each in a lite c
 are real mouse events (realinput.py). SHOTS=FOLDER keeps pictures (needs grim).
 The runaway guard is on here, though off as lite comes; GUARD=off: without it.
 ROUNDS=N: how often `two` and each page of `calm` are tried (2 and 5)."""
-import functools, http.server, json, os, random, re, signal, socket, subprocess as sp, sys, threading, time
+import functools, http.server, json, os, random, re, signal, socket, subprocess as sp, sys, threading, time, zlib
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from test_scorecard import check, rows
 import test_popup as P
@@ -76,6 +76,27 @@ def picture(side=1280, frames=300, patch=40):
     return b + b";"
 
 
+@functools.cache
+def apng(frames, side=1280, patch=40):
+    """The same as an animated PNG."""
+    u, rnd = (lambda n: n.to_bytes(4, "big")), random.Random(1)
+    def chunk(k, b): return u(len(b)) + k + b + u(zlib.crc32(k + b))
+    b = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", u(side) * 2 + b"\x08\2\0\0\0") + chunk(b"acTL", u(frames) + u(0)); q = 0
+    for f in range(frames):
+        x, y, w = (0, 0, side) if not f else (f * 37 % (side - patch), f * 91 % (side - patch), patch)
+        d = zlib.compress(b"".join(b"\0" + (b"\x40\x90\x60" * w if not f else rnd.randbytes(w * 3)) for _ in range(w)))
+        b += chunk(b"fcTL", u(q) + u(w) * 2 + u(x) + u(y) + b"\0\1\0\x14\0\0"); q += 1
+        b += chunk(b"IDAT", d) if not f else chunk(b"fdAT", u(q) + d); q += f > 0
+    return b + chunk(b"IEND", b"")
+
+
+for n in (300, 600, 64, 20):
+    PAGES[f"/png{n}"] = f"<title>Post</title><body style='width:600px;margin:auto'>{WORDS}<a href=/tag><img src=/a{n}.png width=550></a>{WORDS}"
+PAGES["/png-back"] = "<title>Post</title><style>div{height:500px;background:url(/a300.png)}</style><div></div>"
+PAGES["/png-frame"] = f"<title>Post</title><iframe src={C}/png300 width=700 height=600></iframe>"
+PAGES["/png-strict"] = PAGES["/png300"]     # with a policy that allows the site's own pictures only
+
+
 PAGES["/once220"] = PAGES["/once500"].replace("i<50", "i<22"); PAGES["/churn130"] = PAGES["/churn300"].replace("3e8", "1.3e8")
 
 
@@ -87,8 +108,12 @@ class H(http.server.BaseHTTPRequestHandler):
             b = picture(); self.send_response(200); self.send_header("Content-Type", "image/gif"); self.send_header("Cache-Control", "max-age=3600"); self.send_header("Content-Length", str(len(b))); self.end_headers()
             for i in range(0, len(b), 1 + len(b) // 60): self.wfile.write(b[i:i + 1 + len(b) // 60]); self.wfile.flush(); time.sleep(.05 if "slow" in self.path else 0)
             return
+        if m := re.fullmatch(r"/a(\d+)\.png", self.path):
+            b = apng(int(m[1])); self.send_response(200); self.send_header("Content-Type", "image/png"); self.send_header("Cache-Control", "max-age=3600"); self.send_header("Content-Length", str(len(b))); self.end_headers(); self.wfile.write(b); return
         js = self.path.endswith(".js"); b = (("window.o&&(o.textContent='tag ran')" if js else "<!doctype html><meta charset=utf-8>" + PAGES.get(self.path, "")) if self.path != "/dot.png" else "").encode()
-        self.send_response(200); self.send_header("Content-Type", "text/javascript" if js else "text/html; charset=utf-8"); self.send_header("Content-Length", str(len(b))); self.end_headers(); self.wfile.write(b)
+        self.send_response(200); self.send_header("Content-Type", "text/javascript" if js else "text/html; charset=utf-8")
+        if self.path == "/png-strict": self.send_header("Content-Security-Policy", "img-src 'self'")
+        self.send_header("Content-Length", str(len(b))); self.end_headers(); self.wfile.write(b)
 
 
 def loads(path, host=None): return sum(p == path and host in (None, h) for _, h, p in SEEN)
@@ -258,6 +283,25 @@ def picture_part():
             l.ui("ui-type", A + "/tag"); l.ui("ui-key", "Return"); time.sleep(1); l("open", A + page); time.sleep(1); check(f"picture: {page[1:]}: a second visit takes it from the disk cache", loads(gif) == 1 and loads(page) == 2, SEEN)
 
 
+def png():
+    """A large animated PNG (WebKit keeps all its frames) shows its first frame and a play mark
+    until it is clicked; a smaller one plays. Build 17 was killed by the first."""
+    see = lambda: sp.run(["grim", "-g", "360,200 500x400", "-"], capture_output=True).stdout
+    def go(l, page, s=4):
+        l("look", C + "/tag"); SEEN.clear(); l.ui("ui-type", A + page); l.ui("ui-key", "Return"); top, end = 0, time.time() + s
+        while time.time() < end: top = max(top, l.page_mb()); time.sleep(.1)
+        a = see(); time.sleep(.4); return top, a != see()
+    for page in ("/png300", "/png600", "/png-back", "/png-frame", "/png-strict"):
+        with Lite("png") as l:
+            top, plays = go(l, page); shot(page[1:]); check(f"png: {page[1:]}: at most 600 MB, no kill, still", top < 600 and not l.kills() and not plays, (top, l.kills(), plays)); print(f"     the page reached {top} MB", flush=True)
+            if page == "/png-strict": IN.click(640, 450); check("png: where the site's rules refuse the mark, a click is the page's", wait(lambda: loads("/tag") == 1, 3), SEEN)
+    with Lite("png") as l:
+        top, plays = go(l, "/png20", 2); check("png: 20 frames (130 MB): plays by itself", plays and not l.kills(), top)
+        top, plays = go(l, "/png64", 3); a = see(); check("png: 64 frames (420 MB): still", not plays and top < 600, (top, plays))
+        IN.click(640, 450); time.sleep(2.5); a = see(); time.sleep(.4); top = l.page_mb(); shot("png64-played"); check("png: one click plays it, and is not the link's", a != see() and not loads("/tag") and not l.kills(), (top, SEEN, l.kills())); print(f"     playing, the page holds {top} MB", flush=True)
+        IN.click(640, 450); check("png: the next click is the page's own", wait(lambda: loads("/tag") == 1, 3), SEEN)
+
+
 def peak():
     """The peak in the message is what the page reached, also for a page loaded again by hand."""
     with Lite("peak") as l:
@@ -269,7 +313,7 @@ def peak():
             n = loads("/run"); x, y = m["buttons"][0]["at"]; IN.click(x + 1, y + 26); wait(lambda: loads("/run") > n, 5); wait(lambda: l.crash().get("open"), 15); time.sleep(.5)
 
 
-ALL = ["person", "agent", "loop", "heal", "two", "calm", "picture", "peak"]
+ALL = ["person", "agent", "loop", "heal", "two", "calm", "picture", "png", "peak"]
 if __name__ == "__main__":
     for n in (1, 2, 3):
         s = http.server.ThreadingHTTPServer((f"127.0.0.{n}", PORT), H); s.daemon_threads = True; threading.Thread(target=s.serve_forever, daemon=True).start()
