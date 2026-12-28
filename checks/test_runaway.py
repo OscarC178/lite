@@ -1,13 +1,16 @@
 #!/usr/bin/env python3
 """Checks for a tab that runs away with memory (27 December 2026).
 
-  test_runaway.py [person] [agent] [loop] [heal] [heavy]     (none named: all)
+  test_runaway.py [person] [agent] [loop] [heal] [two] [calm]     (none named: all)
+  CAP=2048 test_runaway.py calm fast     the guard at the real cap (it does nothing under a
+                                         small one); takes that much memory, so by name only
 
 LITECTL=/path/to/litectl picks the build. Local stand-ins only, each in a lite capped at
-900 MB, one at a time. Needs a hidden sway screen of 1280x720 (WAYLAND_DISPLAY): the presses
+900 MB (CAP=MB: another cap), one at a time. Needs a hidden sway screen of 1280x720 (WAYLAND_DISPLAY): the presses
 are real mouse events (realinput.py). SHOTS=FOLDER keeps pictures (needs grim).
-GUARD=off runs `loop` and `heal` with the runaway guard off (the kernel ends the page)."""
-import http.server, json, os, re, subprocess as sp, sys, threading, time
+The runaway guard is on here, though off as lite comes; GUARD=off: without it.
+ROUNDS=N: how often `two` and each page of `calm` are tried (2 and 5)."""
+import http.server, json, os, re, signal, socket, subprocess as sp, sys, threading, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from test_scorecard import check, rows
 import test_popup as P
@@ -17,6 +20,7 @@ from realinput import Input
 PORT = 18911
 A, B, C = (f"http://127.0.0.{n}:{PORT}" for n in (1, 2, 3))     # two sites, and between them the "tracker" (B)
 SEEN = []     # (when, host, path)
+CAP = int(os.environ.get("CAP", 900)); ROUNDS = int(os.environ.get("ROUNDS", 0))
 MODE = (1099, 53)     # the Full / Light switch
 # About 2 GB a second, with a breath between steps, as a page's own timers have.
 RUN = "function run(){const k=[];(function g(){for(let i=0;i<4;i++)k.push(new Uint8Array(4e6).fill(7));setTimeout(g,8)})()}"
@@ -26,9 +30,17 @@ PAGES = {
     "/run": f"<title>Run</title><p>Running</p><script>{RUN};setTimeout(()=>{{throw new Error('before the end')}},50);setTimeout(run,600)</script><script src={B}/tag.js></script>",
     # Does so only when the tag is refused.
     "/when": f"<title>When</title><p>The feed is here</p><script>{RUN}</script><script src={B}/tag.js onerror='setTimeout(run,600)'></script>",
+    # 150 MB a second, by the clock: a hidden tab's timers are slower.
+    "/slow": "<title>Slow</title><p>Slow</p><script>k=[];s=performance.now()+600;setInterval(()=>{while(k.length*15<(performance.now()-s)*.15)k.push(new Uint8Array(15e6).fill(7))},100)</script>",
+    # Pages that take a lot and are fine: 500 (220) MB at once, then rest; 300 (130) MB freed and
+    # taken again each second. In brackets: the same share of a 900 MB cap as of 2048 MB.
+    "/once500": "<title>Once</title><p id=o>filling</p><script>k=[];setTimeout(()=>{for(let i=0;i<50;i++)k.push(new Uint8Array(1e7).fill(7));o.textContent='full and well'},500)</script>",
+    "/churn300": "<title>Churn</title><p id=o>churning</p><script>n=0;a=null;setInterval(()=>{a=new Uint8Array(3e8).fill(n&255|1);if(++n>7)o.textContent='full and well'},1000)</script>",
     # 600 MB over 10 s, then rest.
     "/heavy": "<title>Heavy</title><p id=o>filling</p><script>k=[];t=setInterval(()=>{k.push(new Uint8Array(6e6).fill(7));if(k.length>99){clearInterval(t);o.textContent='full and well'}},100)</script>",
 }
+
+PAGES["/once220"] = PAGES["/once500"].replace("i<50", "i<22"); PAGES["/churn130"] = PAGES["/churn300"].replace("3e8", "1.3e8")
 
 
 class H(http.server.BaseHTTPRequestHandler):
@@ -39,16 +51,22 @@ class H(http.server.BaseHTTPRequestHandler):
         self.send_response(200); self.send_header("Content-Type", "text/javascript" if js else "text/html; charset=utf-8"); self.send_header("Content-Length", str(len(b))); self.end_headers(); self.wfile.write(b)
 
 
-def loads(path): return sum(p == path for _, _, p in SEEN)
+def loads(path, host=None): return sum(p == path and host in (None, h) for _, h, p in SEEN)
 
 
 class Lite(P.Lite):
-    def __init__(self, name, **env): super().__init__(name, LITE_MEM_MAX_MB="900", LITE_BLOCK_TEST_HOSTS="127.0.0.2", **env)
+    def __init__(self, name, **env): super().__init__(name, LITE_MEM_MAX_MB=str(CAP), LITE_BLOCK_TEST_HOSTS="127.0.0.2", **env)
     def agent(self, *a):
         self.env["LITE_SESSION"] = "bot"
         try: return self(*a)
         finally: del self.env["LITE_SESSION"]
-    def crash(self): return self.ui("ui-crash")
+    def crash(self):
+        """The shown tab's crash page, an agent's tab too (`any`, as --any-session)."""
+        s = socket.socket(socket.AF_UNIX); s.settimeout(10); s.connect(self.env["LITE_RUNTIME_DIR"] + "/ctl.sock")
+        s.sendall((json.dumps({"cmd": "ui-crash", "args": [], "any": True}) + "\n").encode()); return json.loads(s.makefile().readline())
+    def kills(self):
+        cg = sp.run(["systemctl", "--user", "show", "-P", "ControlGroup", self.unit], capture_output=True, text=True).stdout.strip()
+        return int(re.search(r"oom_kill (\d+)", open("/sys/fs/cgroup" + cg + "/memory.events").read())[1])
     def lines(self, word): return [x.strip() for x in open(self.log) if word in x]
 
 
@@ -56,7 +74,7 @@ def shot(name):
     if os.environ.get("SHOTS"): sp.run(["grim", f"{os.environ['SHOTS']}/{name}.png"])
 
 
-def guard(): return {"LITE_RUNAWAY_GUARD": "off"} if os.environ.get("GUARD") == "off" else {}
+def guard(): return {"LITE_RUNAWAY_GUARD": os.environ.get("GUARD", "on")}     # off as lite comes
 
 
 def person():
@@ -82,8 +100,9 @@ def loop():
         l("look", C + "/tag"); SEEN.clear(); t = time.time(); l("open", A + "/run")
         up = wait(lambda: loads("/run") == 2, 12); check("loop: loaded again by itself once", up, (loads("/run"), l("tabs")))
         wait(lambda: l.crash().get("open"), 12) if up else time.sleep(5)
-        m = l.crash(); check("loop: then the tab stays crashed, with a plain page", m.get("open") and "too much memory" in m["text"] and "twice" in m["text"] and re.search(r"reached \d{3} MB", m["text"]), m); shot("crashed")
+        m = l.crash(); check("loop: then the tab stays crashed, with a plain page", m.get("open") and "too much memory" in m["text"] and "twice" in m["text"] and re.search(r"reached \d{3,4} MB", m["text"]), m); shot("crashed")
         check("loop: and both buttons", [b["text"] for b in m.get("buttons", [])] == ["Reload", "Reload without tracker blocking"], m)
+        b = l.bar()["text"]; check("loop: the address bar says which page it was", b.endswith("127.0.0.1:18911/run"), b)
         i = l.shown(); o = l("net"); f = o.split("\n")[0]
         check("loop: net answers on the crashed tab, with what was refused", l.code == 0 and f == "tab crashed; records up to the crash" and "blocked tracker script GET" in o and "127.0.0.2" in o, o)
         o = l("net", "--failed"); check("loop: and net --failed", l.code == 0 and "blocked tracker" in o, o)
@@ -111,13 +130,70 @@ def heal():
         SEEN.clear(); o = l.agent("look", C + "/tag"); check("heal: other sites stay blocked", "no tag" in o and not loads("/tag.js"), o)
 
 
-def heavy():
-    with Lite("heavy") as l:
-        l("open", A + "/heavy"); time.sleep(9); ok = wait(lambda: "full and well" in l("read"), 20); t = l("read") + l("tabs")
-        check("heavy: 600 MB over 10 s is left alone", ok and loads("/heavy") and '"crashed":0' in t and not l.lines("runaway guard:"), t + str(l.lines("guard") + l.lines("out of")))
+def held(l, upto):
+    """Hold this lite still (its page processes run on) until the kernel has ended `upto` of
+    them, so that it hears of both ends at once, every time."""
+    pid = int(sp.run(["systemctl", "--user", "show", "-P", "MainPID", l.unit], capture_output=True, text=True).stdout)
+    time.sleep(2.5); k = l.kills(); os.kill(pid, signal.SIGSTOP)
+    try: return wait(lambda: l.kills() >= k + upto, 20)
+    finally: os.kill(pid, signal.SIGCONT)
 
 
-ALL = ["person", "agent", "loop", "heal", "heavy"]
+def two():
+    """Two slow runaways at the same moment, killed close together: each tab says why. The
+    rounds called "held" make the two kills arrive together; the others leave it to chance."""
+    ran = lambda l, new: all(l.all()[i]["state"] == "crashed" for i in new); HOSTS = ("127.0.0.1", "127.0.0.3")
+    rounds = ["held"] + [str(r + 1) for r in range(ROUNDS or 2)]
+    with Lite("two", **guard()) as l:
+        l("look", C + "/tag")
+        for r in rounds:
+            SEEN.clear(); old = set(l.all()); ps = [sp.Popen([P.T.CTL, "open", u + "/slow"], env=l.env | {"LITE_SESSION": f"two{r}{k}"}, stdout=sp.DEVNULL, stderr=sp.DEVNULL) for k, u in enumerate((A, C))]; [p.wait() for p in ps]
+            both = r != "held" or held(l, 2); new = sorted(set(l.all()) - old); wait(lambda: ran(l, new) and len(SEEN) > 3, 25); time.sleep(.5); t = l.all(); why = [t[i].get("why") for i in new]; n = [loads("/slow", h) for h in HOSTS]
+            check(f"two: agents' tabs, round {r}: both say out of memory, each loaded again once", both and len(new) == 2 and all(w and "out of memory again" in w for w in why) and n == [2, 2], (both, why, n))
+            m = []
+            for i in new: l("tab", str(i), "--any-session"); time.sleep(.4); m.append(l.crash()); l("close", str(i), "--any-session")
+            check(f"two: agents' tabs, round {r}: both show the plain page", all("too much memory" in x.get("text", "") for x in m), m)
+    # A person's: every tab kept awake, or the one behind is put to sleep before it runs out.
+    # The one in front is loaded again once; one behind waits for the person ("held": both are
+    # behind, as a page in front does not run on while lite is held).
+    with Lite("twop", LITE_BUDGET="off", **guard()) as l:
+        l("look", C + "/tag"); first = l.shown()
+        for r in rounds:
+            SEEN.clear(); new = []; want = [1, 1 if r == "held" else 2]
+            for u in (A, C): l("open", u + "/slow"); new.append(l.shown())
+            if r == "held": l("tab", str(first))
+            both = r != "held" or held(l, 2); wait(lambda: ran(l, new) and len(SEEN) >= sum(want), 25); time.sleep(.5); t = l.all(); why = [t[i].get("why") for i in new]; n = [loads("/slow", h) for h in HOSTS]; m = []
+            check(f"two: a person's tabs, round {r}: both say out of memory, only one in front loaded again, once", both and all(w and "out of memory" in w for w in why) and n == want, (both, why, n))
+            for i in new: l("tab", str(i)); time.sleep(.4); m.append((l.crash().get("text", ""), l.bar()["text"])); l("close", str(i))
+            check(f"two: a person's tabs, round {r}: both show the plain page", all("too much memory" in x for x, _ in m), m)
+            check(f"two: a person's tabs, round {r}: and the address of the page that crashed", all(b.endswith("/slow") for _, b in m), m)
+
+
+def calm():
+    """Pages that take a lot and are fine: one load, nothing stopped. Under a small cap the
+    kernel itself ends some of them (300 MB a second always, the others now and then), guard or
+    not: there only the guard is judged, and the line below says what the kernel did."""
+    for page in ("/heavy", "/once500", "/churn300", "/once220", "/churn130"):
+        if CAP >= 2048 and page in ("/once220", "/churn130"): continue
+        kernel = CAP < 2048
+        good, said, top, log = 0, [], 0, []
+        for r in range(ROUNDS or 5):     # a fresh lite each time: nothing left in memory or swap by the last page
+            with Lite("calm", **guard()) as l:
+                l("look", C + "/tag"); SEEN.clear(); l("open", A + page); i = l.shown(); full = False; end = time.time() + (12 if page == "/churn300" else 20)
+                while not full and time.time() < end: top = max(top, l.mb()); full = l.all()[i].get("state") == "awake" and "full and well" in l("read"); time.sleep(.2)
+                top = max(top, l.mb()); time.sleep(3.2)     # longer than the guard looks back
+                k, g = l.kills(), len(l.lines("runaway guard:")); ok = not g and (kernel or (full and not k and loads(page) == 1)); good += ok; said.append((loads(page), k, g)); log += l.lines("runaway guard:") + l.lines("out of memory")
+        check(f"calm: {page[1:]} under {CAP} MB: {'not stopped by the guard' if kernel else 'left alone'}, {good} of {len(said)}", good == len(said), log); print(f"     lite reached {top} MB; each time (loads, kernel kills, guard stops): {said}", flush=True)
+
+
+def fast():
+    with Lite("fast", **guard()) as l:
+        l("look", C + "/tag"); SEEN.clear(); l("open", A + "/run"); wait(lambda: loads("/run") == 2 and l.crash().get("open"), 25); time.sleep(.5); m = l.crash()
+        check(f"fast: a fast runaway under {CAP} MB: loaded again once, then the plain page", loads("/run") == 2 and "too much memory" in m.get("text", ""), (m, loads("/run")))
+        print(f"     kernel kills {l.kills()};", "; ".join(x[6:] for x in l.lines("runaway guard:")) or "the guard stopped none", *l.lines("out of memory"), sep="\n     ", flush=True)
+
+
+ALL = ["person", "agent", "loop", "heal", "two", "calm"]
 if __name__ == "__main__":
     for n in (1, 2, 3):
         s = http.server.ThreadingHTTPServer((f"127.0.0.{n}", PORT), H); s.daemon_threads = True; threading.Thread(target=s.serve_forever, daemon=True).start()

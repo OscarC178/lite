@@ -145,40 +145,61 @@ fn linux_used_mb() -> u64 {
 
 /// Build 15: what the watch (tabs.rs `start_mem_thread`) has seen of each page process.
 pub struct Seen {
-    /// (when, resident MB), the last 3 s.
+    /// (when, MB held), the last 3 s.
     last: std::collections::VecDeque<(std::time::Instant, u64)>,
     peak: u64,
     at: std::time::Instant,
     /// The runaway guard ended it.
     stopped: bool,
+    /// Its end was judged for one tab already: was it for memory? Tabs that share the process
+    /// (a real pop-up and its opener) get the same answer.
+    verdict: Option<bool>,
 }
 
 static WATCH: std::sync::Mutex<std::collections::BTreeMap<i32, Seen>> = std::sync::Mutex::new(std::collections::BTreeMap::new());
 /// How far back a rise is measured.
 const RISE_SECS: u64 = 3;
 
-/// Resident memory of a process, in MB; 0 once it has ended (cheap: one small file).
+/// What a process holds, in MB: resident and swapped out (near the cap a page that still
+/// climbs is swapped out as fast as it grows). 0 once it has ended (cheap: one small file).
 #[cfg(target_os = "linux")]
-fn resident_mb(pid: i32) -> u64 {
-    // SAFETY: sysconf only reads a constant of the system.
-    let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) }.max(1) as u64;
-    fs::read_to_string(format!("/proc/{pid}/statm")).ok().and_then(|s| s.split_whitespace().nth(1)?.parse::<u64>().ok()).unwrap_or(0) * page / 1_048_576
+fn held_mb(pid: i32) -> u64 {
+    fs::read_to_string(format!("/proc/{pid}/status")).map(|s| held_in(&s)).unwrap_or(0)
+}
+#[cfg(target_os = "linux")]
+fn held_in(status: &str) -> u64 {
+    status.lines().filter_map(|l| l.strip_prefix("VmRSS:").or_else(|| l.strip_prefix("VmSwap:")))
+        .filter_map(|v| v.split_whitespace().next()?.parse::<u64>().ok()).sum::<u64>() / 1024
 }
 #[cfg(target_os = "macos")]
-fn resident_mb(_: i32) -> u64 {
+fn held_mb(_: i32) -> u64 {
     0
 }
 
-/// The rise a runaway makes within RISE_SECS: 1000 MB, or half the cap where that is less.
-pub fn runaway_rise(cap_mb: u64) -> u64 {
-    1000.min(cap_mb / 2)
+/// The guard acts when all of this is so: lite is at EDGE_PCT of its cap, the page process
+/// has risen by RISE_MB within RISE_SECS, and on a second look LOOK_MS later both still hold
+/// and it has climbed by CLIMB_MB more (half the pace of that rise).
+const EDGE_PCT: u64 = 92;
+const RISE_MB: u64 = 1000;
+pub const LOOK_MS: u64 = 150;
+pub const CLIMB_MB: u64 = 25;
+
+/// The rise that makes a runaway under this cap. None: the cap is too small for the guard to
+/// tell a runaway from a page that only fills up; the kernel ends the page.
+pub fn runaway_rise(cap_mb: u64) -> Option<u64> {
+    (cap_mb * EDGE_PCT / 100 > RISE_MB).then_some(RISE_MB)
+}
+
+/// Is the kernel about to act?
+pub fn at_edge(used_mb: u64, cap_mb: u64) -> bool {
+    cap_mb > 0 && used_mb * 100 >= cap_mb * EDGE_PCT
 }
 
 /// One reading of the page processes `pids` (with their age in ms). Gives those that rose by
-/// more than `rise` MB within RISE_SECS, and how much.
-pub fn watch(pids: &[(i32, u64)], rise: u64) -> Vec<(i32, u64)> {
+/// `rise` MB or more within RISE_SECS: (process, how much, what it holds).
+pub fn watch(pids: &[(i32, u64)], rise: Option<u64>) -> Vec<(i32, u64, u64)> {
     let now = std::time::Instant::now();
-    let read: Vec<(i32, u64, u64)> = pids.iter().map(|(p, age)| (*p, *age, resident_mb(*p))).collect();
+    let read: Vec<(i32, u64, u64)> = pids.iter().map(|(p, age)| (*p, *age, held_mb(*p))).collect();
     let Ok(mut w) = WATCH.lock() else { return vec![] };
     // Kept 10 s after the last reading, for the crash message.
     w.retain(|_, s| now.duration_since(s.at).as_secs() < 10);
@@ -190,7 +211,7 @@ pub fn watch(pids: &[(i32, u64)], rise: u64) -> Vec<(i32, u64)> {
         let s = w.entry(p).or_insert_with(|| Seen {
             // First seen while still young: all it holds is new.
             last: if age < RISE_SECS * 1000 { [(now, 0)].into() } else { Default::default() },
-            peak: 0, at: now, stopped: false,
+            peak: 0, at: now, stopped: false, verdict: None,
         });
         s.last.push_back((now, mb));
         while s.last.front().map(|f| now.duration_since(f.0).as_secs() >= RISE_SECS).unwrap_or(false) {
@@ -199,8 +220,8 @@ pub fn watch(pids: &[(i32, u64)], rise: u64) -> Vec<(i32, u64)> {
         s.peak = s.peak.max(mb);
         s.at = now;
         let up = mb.saturating_sub(s.last.iter().map(|x| x.1).min().unwrap_or(mb));
-        if up > rise && !s.stopped {
-            out.push((p, up));
+        if rise.map(|r| up >= r).unwrap_or(false) && !s.stopped {
+            out.push((p, up, mb));
         }
     }
     out
@@ -213,21 +234,94 @@ pub fn mark_stopped(pid: i32) {
     }
 }
 
-/// A tab's page process has ended: (its peak in MB, did the guard end it?). `own`: the
-/// processes the tab is known to use; else the ended one that was largest. Told once.
-pub fn ended(own: &[i32]) -> Option<(u64, bool)> {
-    let mut w = WATCH.lock().ok()?;
-    let gone: Vec<(i32, u64)> = w.iter().filter(|(p, _)| resident_mb(**p) == 0).map(|(p, s)| (*p, s.peak)).collect();
-    let pid = gone.iter().filter(|(p, _)| own.contains(p)).max_by_key(|x| x.1).or_else(|| gone.iter().max_by_key(|x| x.1))?.0;
-    w.remove(&pid).map(|s| (s.peak, s.stopped))
+/// How a tab's page process ended.
+#[derive(Debug, PartialEq)]
+pub struct End {
+    /// Its peak in MB; 0 when it was never read.
+    pub peak: u64,
+    /// The runaway guard ended it.
+    pub stopped: bool,
+    /// For memory: the guard, WebKit's own limit, or the kernel.
+    pub memory: bool,
+}
+
+/// Which of the ended processes (process, peak, judged already?) was this tab's: one of its
+/// `own`, else the largest that no other tab claims (`others`) and no tab was told of.
+fn pick(gone: &[(i32, u64, bool)], own: &[i32], others: &[i32]) -> Option<i32> {
+    let big = |v: Vec<&(i32, u64, bool)>| v.into_iter().max_by_key(|x| x.1).map(|x| x.0);
+    big(gone.iter().filter(|x| own.contains(&x.0)).collect())
+        .or_else(|| big(gone.iter().filter(|x| !x.2 && !others.contains(&x.0)).collect()))
+}
+
+/// Judge one ended process. `kills` is the kernel's count of memory kills in lite's group and
+/// `seen` how many of them are accounted for. A tab takes one kill, not all of them: two tabs
+/// can be killed before the first is dealt with.
+fn judge(stopped: bool, verdict: Option<bool>, limit: bool, kills: u64, seen: &std::cell::Cell<u64>) -> bool {
+    if stopped || limit {
+        return true;
+    }
+    verdict.unwrap_or_else(|| {
+        let one = kills > seen.get();
+        if one {
+            seen.set(seen.get() + 1);
+        }
+        one
+    })
+}
+
+/// A tab's page process has ended; `own` are the processes the tab uses, `others` those of
+/// the other tabs, `limit`: WebKit says it passed its memory limit.
+pub fn ended(own: &[i32], others: &[i32], limit: bool, kills: u64, seen: &std::cell::Cell<u64>) -> End {
+    let mut w = WATCH.lock().unwrap_or_else(|e| e.into_inner());
+    let gone: Vec<(i32, u64, bool)> = w.iter().filter(|(p, _)| held_mb(**p) == 0).map(|(p, s)| (*p, s.peak, s.verdict.is_some())).collect();
+    let mut s = pick(&gone, own, others).and_then(|p| w.get_mut(&p));
+    let (peak, stopped, verdict) = s.as_ref().map(|s| (s.peak, s.stopped, s.verdict)).unwrap_or((0, false, None));
+    let memory = judge(stopped, verdict, limit, kills, seen);
+    if let Some(s) = s.as_mut() {
+        s.verdict = Some(memory);
+    }
+    End { peak, stopped, memory }
 }
 
 #[cfg(test)]
 mod tests {
     #[test]
     fn rise_for_a_cap() {
-        assert_eq!(super::runaway_rise(2048), 1000);
-        assert_eq!(super::runaway_rise(3000), 1000);
-        assert_eq!(super::runaway_rise(900), 450);
+        assert_eq!(super::runaway_rise(2048), Some(1000));
+        assert_eq!(super::runaway_rise(3000), Some(1000));
+        // Too small to tell: the kernel does it.
+        assert_eq!(super::runaway_rise(900), None);
+        assert_eq!(super::runaway_rise(0), None);
+        assert!(super::at_edge(1885, 2048) && !super::at_edge(1880, 2048) && !super::at_edge(5, 0));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn held_counts_swap() {
+        assert_eq!(super::held_in("Name:\tx\nVmRSS:\t  2048 kB\nRssAnon:\t 9999 kB\nVmSwap:\t  1024 kB\n"), 3);
+        assert_eq!(super::held_in("Name:\tx\nState:\tZ (zombie)\n"), 0);
+    }
+
+    #[test]
+    fn two_tabs_killed_together() {
+        let seen = std::cell::Cell::new(3);
+        // Two kills before either tab is dealt with: each takes one. A third is a plain crash.
+        assert!(super::judge(false, None, false, 5, &seen) && super::judge(false, None, false, 5, &seen));
+        assert!(!super::judge(false, None, false, 5, &seen));
+        // One ended by the guard leaves the kernel's kill for the other tab.
+        assert!(super::judge(true, None, false, 6, &seen) && super::judge(false, None, false, 6, &seen));
+        // Two tabs of one process: one kill, the same answer for both.
+        assert!(super::judge(false, Some(true), false, 6, &seen) && !super::judge(false, Some(false), false, 7, &seen));
+        assert_eq!(seen.get(), 6);
+    }
+
+    #[test]
+    fn whose_process() {
+        let gone = [(10, 400, false), (11, 700, false), (12, 900, true)];
+        assert_eq!(super::pick(&gone, &[10], &[11]), Some(10));
+        // Its own is not known: never another tab's, nor one already told.
+        assert_eq!(super::pick(&gone, &[], &[11]), Some(10));
+        assert_eq!(super::pick(&gone, &[12], &[]), Some(12));
+        assert_eq!(super::pick(&gone, &[], &[10, 11]), None);
     }
 }

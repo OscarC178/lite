@@ -714,7 +714,8 @@ pub struct App {
     pub restored: RefCell<Option<(usize, String)>>,
     /// prod4 (fault 1b): when the fast pressure check last ran the budget.
     pub last_pressure: Cell<Instant>,
-    /// prod4 (fault 1e): oom_kill count in the unit's memory.events at the last crash.
+    /// prod4 (fault 1e): how many of the unit's oom_kill count (memory.events) are accounted
+    /// for: one for each tab the kernel ended, and those that were no tab's page.
     pub oom_seen: Cell<u64>,
     pub freeze_mb: u64,
     pub grace: Duration,
@@ -2004,7 +2005,7 @@ impl App {
     /// once a minute at most, never when that could lose typing, a form result or sound.
     /// prod8 (tester 5 item 3, LITE_OOM_LOG): the kernel ended a web process for memory
     /// (the unit's oom_kill count rose) and, 5 s later, no tab's page process had ended
-    /// (each such tab sets oom_seen in its crash handler). The process was no tab's page
+    /// (each such tab adds its one kill to oom_seen in its crash handler). The process was no tab's page
     /// (a leftover awaiting the end gate, WebKit's spare, or a cached process): it is
     /// written to lite's log and no reply mentions it. Run from the 5 s watchdog timer.
     fn oom_watch(&self) {
@@ -2672,7 +2673,8 @@ impl App {
             if let Some(a) = me.upgrade() {
                 // prod9 (H1): lite's own new-tab page and about:blank show an empty bar.
                 if a.current.get() == Some(id) {
-                    crate::ui::show_in_bar(&a, id, &crate::ui::shown_addr(&v.uri().map(|s| s.to_string()).unwrap_or_default()));
+                    let u = a.crashed_uri(id).unwrap_or_else(|| v.uri().map(|s| s.to_string()).unwrap_or_default());
+                    crate::ui::show_in_bar(&a, id, &crate::ui::shown_addr(&u));
                 }
             }
         }) });
@@ -2712,19 +2714,16 @@ impl App {
                 return;
             }
             a.note(format!("tab {id}: web process ended: {reason:?}"));
-            // prod4 (fault 1e): remember it for the next reply. A rise in the unit's
-            // oom_kill count means the kernel ended it for memory.
+            // prod4 (fault 1e): remember it for the next reply. A kill in the unit's oom_kill
+            // count that no tab has taken yet means the kernel ended it for memory.
             if prod4("LITE_CRASH_NOTE") {
                 let oom = a.cg.as_ref().map(|cg| crate::cgroup::read(&cg.root.join("memory.events")).lines()
                     .find_map(|l| l.strip_prefix("oom_kill ").and_then(|v| v.trim().parse::<u64>().ok())).unwrap_or(0)).unwrap_or(0);
-                let by_kernel = oom > a.oom_seen.get();
-                let own = a.with(id, |t| t.web_pids.clone()).unwrap_or_default();
-                let (peak, stopped) = crate::mem::ended(&own).unwrap_or((0, false));
-                if by_kernel || stopped || reason == WebProcessTerminationReason::ExceededMemoryLimit {
-                    a.oom_seen.set(oom);
-                    return a.out_of_memory(id, v, peak, stopped);
+                let (own, others) = a.pids_of(id);
+                let end = crate::mem::ended(&own, &others, reason == WebProcessTerminationReason::ExceededMemoryLimit, oom, &a.oom_seen);
+                if end.memory {
+                    return a.out_of_memory(id, v, end.peak, end.stopped);
                 }
-                a.oom_seen.set(oom);
                 // prod5 (fault 6, LITE_CRASH_ONCE): once per page.
                 let once = true;
                 a.with(id, |t| {
@@ -2750,6 +2749,7 @@ impl App {
                 crate::ui::crash_show(&t.crash_box, "This page crashed.", false);
             });
             a.refresh_label(id);
+            a.crash_addr(id);
         }) });
         // A page's new window is a new tab: for a person a real pop-up (its page knows its
         // opener), for an agent's session a plain tab (no opener link).
@@ -4855,13 +4855,14 @@ impl App {
                 .ok();
         }
         // Build 15: watch each page process, for the peak in a crash message and for the
-        // runaway guard (LITE_RUNAWAY_GUARD). A page can go from 500 MB to a 2 GB cap in one
+        // runaway guard (LITE_RUNAWAY_GUARD, off as it comes). A page can go from 500 MB to a 2 GB cap in one
         // second, so the unit's figure is read four times a second and, from 40% of the cap
         // on, the page processes twenty times a second (else once a second). The guard ends
         // the process from here: the main thread may be busy, and WebKit itself then tells
         // the right tab, as it does when the kernel ends it (see `out_of_memory`).
         if let Some(cg) = self.cg.clone() {
-            let guard = setting("LITE_RUNAWAY_GUARD", true);
+            // Off as it comes: the kernel ends a runaway just as well, and then the same is said.
+            let guard = setting("LITE_RUNAWAY_GUARD", false);
             let inbox = inbox.clone();
             std::thread::Builder::new().name("lite-runaway".into()).spawn(move || {
                 let mut n = 0u32;
@@ -4879,10 +4880,21 @@ impl App {
                         pids = web_pids(&cg).into_iter().map(|p| (p, age_ms(p))).collect();
                     }
                     let up = crate::mem::watch(&pids, crate::mem::runaway_rise(cap));
-                    let Some(&(pid, mb)) = up.iter().max_by_key(|x| x.1).filter(|_| guard && cap > 0) else { continue };
-                    let st = Cg::mem_stat(&cg.root, &["file", "shmem"]);
-                    let hard = (Cg::mem_current(&cg.root).saturating_sub(st[0].1) + st[1].1) / 1_048_576;
-                    if hard * 100 < cap * 80 || !is_web(pid) {
+                    let Some(&(pid, _, had)) = up.iter().max_by_key(|x| x.1).filter(|_| guard) else { continue };
+                    // What the kernel cannot take back by dropping file cache.
+                    let used = || {
+                        let st = Cg::mem_stat(&cg.root, &["file", "shmem"]);
+                        (Cg::mem_current(&cg.root).saturating_sub(st[0].1) + st[1].1) / 1_048_576
+                    };
+                    if !crate::mem::at_edge(used(), cap) {
+                        continue;
+                    }
+                    // A page that took a lot and now rests, or frees it, is left alone: look again.
+                    std::thread::sleep(Duration::from_millis(crate::mem::LOOK_MS));
+                    let again = crate::mem::watch(&pids, crate::mem::runaway_rise(cap));
+                    let Some(&(_, mb, _)) = again.iter().find(|x| x.0 == pid && x.2 >= had + crate::mem::CLIMB_MB) else { continue };
+                    let hard = used();
+                    if !crate::mem::at_edge(hard, cap) || !is_web(pid) {
                         continue;
                     }
                     crate::mem::mark_stopped(pid);
@@ -5037,11 +5049,36 @@ impl App {
         }
     }
 
+    /// The address of the page that crashed in tab `id`: its view has forgotten it.
+    fn crashed_uri(&self, id: u32) -> Option<String> {
+        self.with(id, |t| (t.state == State::Crashed).then(|| if t.committed_uri.is_empty() { t.uri.clone() } else { t.committed_uri.clone() })).flatten()
+    }
+
+    /// Tab `id` has just crashed: the bar shows which page it was.
+    fn crash_addr(&self, id: u32) {
+        if self.current.get() == Some(id) {
+            self.refresh_chrome();
+        }
+    }
+
+    /// The page processes of tab `id` (with those of the pop-ups and opener it shares one
+    /// with), and those of every other tab.
+    fn pids_of(&self, id: u32) -> (Vec<i32>, Vec<i32>) {
+        let group = self.with(id, |t| t.group).flatten();
+        let (mut own, mut others) = (vec![], vec![]);
+        for t in self.tabs.borrow().iter() {
+            let mine = t.id == id || (group.is_some() && (t.group == group || Some(t.id) == group));
+            if mine { &mut own } else { &mut others }.extend(t.web_pids.iter().copied());
+        }
+        (own, others)
+    }
+
     pub fn refresh_chrome(&self) {
         let Some(id) = self.current.get() else { return };
         let uri = self.with(id, |t| t.uri.clone()).unwrap_or_default();
         let v = self.view_of(id);
-        crate::ui::show_in_bar(self, id, &crate::ui::shown_addr(&v.as_ref().and_then(|v| v.uri()).map(|s| s.to_string()).unwrap_or(uri)));
+        let now = self.crashed_uri(id).or_else(|| v.as_ref().and_then(|v| v.uri()).map(|s| s.to_string())).unwrap_or(uri);
+        crate::ui::show_in_bar(self, id, &crate::ui::shown_addr(&now));
         // prod9 (H5): the loading line follows the shown tab.
         if crate::ui::polish_on() {
             let p = v.as_ref().filter(|v| v.is_loading()).map(|v| v.estimated_load_progress().clamp(0.05, 0.99)).unwrap_or(0.0);
@@ -5130,6 +5167,7 @@ impl App {
             }
         });
         self.refresh_label(id);
+        self.crash_addr(id);
         if again {
             let me = self.me.clone();
             glib::timeout_add_local_once(Duration::from_millis(150), crate::control::g0("tabs.rs out_of_memory", move || {
