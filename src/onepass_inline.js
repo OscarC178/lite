@@ -2,6 +2,9 @@
   'use strict';
   if (window.__lite1pInstalled) return;
   window.__lite1pInstalled = true;
+  // Top frame only (also how Lite injects it): answers and fills go to the main frame
+  // and logins are matched to the tab's address, never to an embedded frame's.
+  if (window.top !== window) return;
 
   // Only run on HTTPS pages or local loopback test servers.
   const proto = location.protocol;
@@ -421,6 +424,9 @@
   }
 
   function closeDropdown() {
+    // A dismissal also drops any answer still on its way: without a new request id a
+    // late op_query reply would pass the id check in show() and reopen the picker.
+    currentReqId = ++reqCounter;
     open = false;
     loading = false;
     fillPending = false;
@@ -522,9 +528,25 @@
     close: closeDropdown
   };
 
+  // The element an event really started on. For an input inside an open shadow root a
+  // document-level listener sees the shadow host as e.target; composedPath()[0] is the input.
+  function deepTarget(e) {
+    const path = typeof e.composedPath === 'function' ? e.composedPath() : null;
+    return (path && path.length && path[0] && path[0].nodeType === 1) ? path[0] : e.target;
+  }
+  // The focused element, followed down through open shadow roots.
+  function deepActive() {
+    let el = document.activeElement;
+    while (el && el.shadowRoot && el.shadowRoot.activeElement) el = el.shadowRoot.activeElement;
+    return el;
+  }
+
   document.addEventListener('focusin', (e) => {
     const el = e.target;
-    if (isLoginInput(el)) {
+    const inp = deepTarget(e);
+    if (isLoginInput(inp)) {
+      openForInput(inp, false);
+    } else if (isLoginInput(el)) {
       openForInput(el, false);
     } else if (popHost && !popHost.contains(el) && el !== badgeHost) {
       closeDropdown();
@@ -535,10 +557,11 @@
     const el = e.target;
     if (popHost && (el === popHost || popHost.contains(el))) return;
     if (badgeHost && (el === badgeHost || badgeHost.contains(el))) return;
-    if (isLoginInput(el)) {
+    const inp = deepTarget(e);
+    if (isLoginInput(inp)) {
       // Allow clicking an already-focused login field to reopen the dropdown.
-      if (!open || activeEl !== el) {
-        openForInput(el, false);
+      if (!open || activeEl !== inp) {
+        openForInput(inp, false);
       }
     } else if (open) {
       closeDropdown();
@@ -560,7 +583,9 @@
       const n = Math.min(MAX_ITEMS, items.length);
       selIdx = (selIdx - 1 + n) % n;
       renderDropdown();
-    } else if (e.key === 'Enter' && items.length && !e.shiftKey && !e.ctrlKey && !e.metaKey) {
+    } else if (e.key === 'Enter' && e.isTrusted && items.length && !e.shiftKey && !e.ctrlKey && !e.metaKey) {
+      // isTrusted: only a key the person pressed may ask for a fill. A page script can
+      // dispatch its own Enter keydown; that one must never release credentials.
       // Let Enter submit the form if the user already filled the field; only trigger
       // autofill when the user navigated down or the active field is empty.
       if (activeEl && !activeEl.value) {
@@ -575,7 +600,8 @@
 
   // If the page auto-focused a login input before our script ran, attach the subtle key badge
   // and open ONLY if 1Password metadata cache is already warm (never ambush with a prompt).
-  if (document.activeElement && isLoginInput(document.activeElement)) {
-    openForInput(document.activeElement, false, true);
+  const focusedAtStart = deepActive();
+  if (focusedAtStart && isLoginInput(focusedAtStart)) {
+    openForInput(focusedAtStart, false, true);
   }
 })();

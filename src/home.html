@@ -241,6 +241,8 @@ html, body {
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.04);
 }
 .split-form.open { display: grid; }
+.split-err { grid-column: 1 / -1; font-size: 0.8rem; color: var(--ink-soft); }
+.split-err:empty { display: none; }
 @media (max-width: 640px) { .split-form.open { grid-template-columns: 1fr; } }
 .split-form input {
   background: var(--surface-2); border: 1px solid var(--line); border-radius: 8px;
@@ -335,6 +337,7 @@ html, body {
     <input id="sp-left" type="text" placeholder="Left URL (e.g. docs.rs)" required>
     <input id="sp-right" type="text" placeholder="Right URL (e.g. claude.ai)" required>
     <button type="submit" class="split-save-btn">Save</button>
+    <div class="split-err" id="sp-err" role="alert"></div>
   </form>
 
   <div class="sec-head"><span>Bookmarks</span><span>Ctrl+D to star a page</span></div>
@@ -614,8 +617,11 @@ function requestLiveSuggestions() {
   }, 150);
 }
 
+let splitCardIds = [];
 function renderSplits() {
   const presets = data.splitPresets || [];
+  splitsDrawn = JSON.stringify(presets);
+  splitCardIds = presets.map(p => p.id);
   splitGrid.innerHTML = '';
   if (!presets.length) {
     const empty = document.createElement('div');
@@ -712,13 +718,55 @@ splitForm.addEventListener('submit', e => {
   const left = document.getElementById('sp-left').value.trim();
   const right = document.getElementById('sp-right').value.trim();
   if (!left || !right) return;
+  document.getElementById('sp-err').textContent = '';
+  // The form keeps what was typed until Lite answers (liteHome.splitAdded): a refused
+  // split (30 saved already, profile not writable) must not lose the draft.
   go('lite-action://split-add?name=' + encodeURIComponent(name || 'Custom split')
     + '&left=' + encodeURIComponent(left)
     + '&right=' + encodeURIComponent(right));
-  splitForm.reset();
-  splitForm.classList.remove('open');
-  splitToggle.textContent = '+ Add split';
 });
+
+function splitAdded(ok, msg) {
+  if (ok) {
+    splitForm.reset();
+    splitForm.classList.remove('open');
+    splitToggle.textContent = '+ Add split';
+    document.getElementById('sp-err').textContent = '';
+  } else {
+    document.getElementById('sp-err').textContent = msg || 'Could not save this split.';
+  }
+}
+
+// Presets as last drawn, as text: memory updates arrive every two seconds with the same
+// list, and redrawing the grid would throw away an open rename box and what is typed in it.
+let splitsDrawn = null;
+function setSplitPresets(list) {
+  const text = JSON.stringify(list);
+  if (text === splitsDrawn) return false;
+  data.splitPresets = list;
+  // A real change while a rename box is open: keep the box's text and focus across the redraw.
+  const row = splitGrid.querySelector('.split-rename-row');
+  const card = row && row.closest('.split-card');
+  const idx = card ? Array.prototype.indexOf.call(splitGrid.children, card) : -1;
+  const openId = idx >= 0 && splitCardIds[idx];
+  const inp = row && row.querySelector('input');
+  const draft = inp ? { value: inp.value, focused: document.activeElement === inp, a: inp.selectionStart, b: inp.selectionEnd } : null;
+  renderSplits();
+  if (openId && draft) {
+    const at = splitCardIds.indexOf(openId);
+    const ren = at >= 0 && splitGrid.children[at] && splitGrid.children[at].querySelector('.split-ren');
+    if (ren) {
+      ren.click();
+      const again = splitGrid.children[at].querySelector('.split-rename-row input');
+      if (again) {
+        again.value = draft.value;
+        if (draft.focused) { again.focus(); try { again.setSelectionRange(draft.a, draft.b); } catch (_) {} }
+        else again.blur();
+      }
+    }
+  }
+  return true;
+}
 
 function renderBookmarks() {
   const items = data.bookmarks || [];
@@ -830,6 +878,7 @@ window.liteHome = {
     q.select();
     renderActions();
   },
+  splitAdded(ok, msg) { splitAdded(!!ok, msg ? String(msg) : ''); },
   setSuggestions(query, list) {
     if (cmdMode || String(query || '').trim() !== q.value.trim()) return;
     liveQuery = q.value.trim();
@@ -859,9 +908,7 @@ window.liteHome = {
     if (info.searchUrlTemplate) data.searchUrlTemplate = info.searchUrlTemplate;
     if (typeof info.focusMainSearch === 'boolean') data.focusMainSearch = info.focusMainSearch;
     if (Array.isArray(info.splitPresets)) {
-      data.splitPresets = info.splitPresets;
-      renderSplits();
-      if (cmdMode) renderActions();
+      if (setSplitPresets(info.splitPresets) && cmdMode) renderActions();
     }
     if (Array.isArray(info.bookmarks)) {
       data.bookmarks = info.bookmarks;

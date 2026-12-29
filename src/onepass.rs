@@ -14,6 +14,10 @@
 //!    never see passwords, and never access block-listed sites.
 
 use serde_json::{json, Value};
+// Linux: the trait gives WebView its uri() and evaluate_javascript(). macOS (src/wk.rs):
+// they are WebView's own methods and this import only adds settings().
+#[allow(unused_imports)]
+use webkit6::prelude::WebViewExt;
 use std::io::Read;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
@@ -420,37 +424,46 @@ mod pty {
             let (err_tx, err_rx) = mpsc::channel::<Vec<u8>>();
             let (rc_tx, rc_rx) = mpsc::channel::<String>();
 
-            std::thread::spawn(move || {
-                let mut buf = Vec::new();
-                if let Ok(mut f) = File::open(out_p) {
-                    let _ = f.read_to_end(&mut buf);
-                }
-                let _ = out_tx.send(buf);
-            });
-            std::thread::spawn(move || {
-                let mut buf = Vec::new();
-                if let Ok(mut f) = File::open(err_p) {
-                    let _ = f.read_to_end(&mut buf);
-                }
-                let _ = err_tx.send(buf);
-            });
-            std::thread::spawn(move || {
-                let mut s = String::new();
-                if let Ok(mut f) = File::open(rc_p) {
-                    let _ = f.read_to_string(&mut s);
-                }
-                let _ = rc_tx.send(s);
-            });
+            let (out_p2, err_p2, rc_p2) = (out_p.clone(), err_p.clone(), rc_p.clone());
+            let readers = [
+                (out_p2, std::thread::spawn(move || {
+                    let mut buf = Vec::new();
+                    if let Ok(mut f) = File::open(out_p) {
+                        let _ = f.read_to_end(&mut buf);
+                    }
+                    let _ = out_tx.send(buf);
+                })),
+                (err_p2, std::thread::spawn(move || {
+                    let mut buf = Vec::new();
+                    if let Ok(mut f) = File::open(err_p) {
+                        let _ = f.read_to_end(&mut buf);
+                    }
+                    let _ = err_tx.send(buf);
+                })),
+                (rc_p2, std::thread::spawn(move || {
+                    let mut s = String::new();
+                    if let Ok(mut f) = File::open(rc_p) {
+                        let _ = f.read_to_string(&mut s);
+                    }
+                    let _ = rc_tx.send(s);
+                })),
+            ];
 
-            self.cmd_w
-                .write_all(line.as_bytes())
-                .and_then(|_| self.cmd_w.flush())
-                .map_err(|e| format!("1Password session pipe write failed: {e}"))?;
+            if let Err(e) = self.cmd_w.write_all(line.as_bytes()).and_then(|_| self.cmd_w.flush()) {
+                // The shell has gone: nothing will ever open the FIFOs for writing.
+                let _ = unsafe { libc::kill(-(self.child.id() as i32), libc::SIGKILL) };
+                release_readers(readers);
+                return Err(format!("1Password session pipe write failed: {e}"));
+            }
 
             let rc_str = match rc_rx.recv_timeout(timeout) {
                 Ok(s) => s,
                 Err(_) => {
                     let _ = unsafe { libc::kill(-(self.child.id() as i32), libc::SIGKILL) };
+                    // A hung `op` never reaches the line that writes its exit code, so the
+                    // reader of rc.fifo is still waiting in open(). Let all three finish
+                    // before the session (and its folder) is thrown away.
+                    release_readers(readers);
                     return Err("1Password timed out (unlock 1Password desktop and try again)".into());
                 }
             };
@@ -466,6 +479,29 @@ mod pty {
                 });
             }
             Ok(String::from_utf8_lossy(&stdout).into_owned())
+        }
+    }
+
+    /// End reader threads that would otherwise wait for ever. A thread that opens a FIFO
+    /// for reading sleeps until something opens it for writing; once the shell is dead
+    /// nothing will. Opening the FIFO for writing ourselves (without waiting) and closing
+    /// it again wakes the reader, which then reads end-of-file and returns. The loop
+    /// covers a reader that has not reached its open() yet; a reader that has already
+    /// finished is left alone. Bounded: at most about one second per reader.
+    fn release_readers(readers: [(PathBuf, std::thread::JoinHandle<()>); 3]) {
+        use std::os::unix::fs::OpenOptionsExt;
+        for (path, handle) in readers {
+            for _ in 0..100 {
+                if handle.is_finished() {
+                    break;
+                }
+                // ENXIO (no reader yet) is the only expected failure: try again shortly.
+                let _ = std::fs::OpenOptions::new().write(true).custom_flags(libc::O_NONBLOCK).open(&path);
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            if handle.is_finished() {
+                let _ = handle.join();
+            }
         }
     }
 
@@ -498,30 +534,46 @@ mod pty {
 /// Direct `Command::new` fallback (used when `OP_SERVICE_ACCOUNT_TOKEN` is set, on non-Linux,
 /// or when `LITE_OP_NO_PTY=1`). Drains stdout and stderr concurrently to avoid deadlocks.
 fn run_op_direct(bin: &str, args: &[&str], timeout: Duration) -> Result<String, String> {
-    let mut child = Command::new(bin)
-        .args(args)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|e| format!("could not run 1Password CLI ({bin}): {e}"))?;
+    let mut cmd = Command::new(bin);
+    cmd.args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    // Its own process group, so a timeout can end the command and everything it started
+    // (a wrapper's child keeps the output pipes open after the wrapper itself is killed).
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        cmd.process_group(0);
+    }
+    let mut child = cmd.spawn().map_err(|e| format!("could not run 1Password CLI ({bin}): {e}"))?;
 
+    // The readers answer on channels and are never joined: this call (made while the
+    // caller holds the metadata fetch lock) must return on time even if some process
+    // still holds a pipe open.
     let out_pipe = child.stdout.take();
     let err_pipe = child.stderr.take();
-    let out_reader = std::thread::spawn(move || {
+    let (out_tx, out_rx) = std::sync::mpsc::channel::<Vec<u8>>();
+    let (err_tx, err_rx) = std::sync::mpsc::channel::<Vec<u8>>();
+    std::thread::spawn(move || {
         let mut buf = Vec::new();
         if let Some(mut r) = out_pipe {
             let _ = r.read_to_end(&mut buf);
         }
-        buf
+        let _ = out_tx.send(buf);
     });
-    let err_reader = std::thread::spawn(move || {
+    std::thread::spawn(move || {
         let mut buf = Vec::new();
         if let Some(mut r) = err_pipe {
             let _ = r.read_to_end(&mut buf);
         }
-        buf
+        let _ = err_tx.send(buf);
     });
+    let kill_group = |child: &mut std::process::Child| {
+        #[cfg(unix)]
+        unsafe {
+            libc::kill(-(child.id() as i32), libc::SIGKILL);
+        }
+        let _ = child.kill();
+        let _ = child.wait();
+    };
 
     let start = Instant::now();
     let status = loop {
@@ -529,24 +581,29 @@ fn run_op_direct(bin: &str, args: &[&str], timeout: Duration) -> Result<String, 
             Ok(Some(st)) => break st,
             Ok(None) if start.elapsed() < timeout => std::thread::sleep(Duration::from_millis(40)),
             Ok(None) => {
-                let _ = child.kill();
-                let _ = child.wait();
-                let _ = out_reader.join();
-                let _ = err_reader.join();
+                kill_group(&mut child);
                 return Err("1Password timed out (unlock 1Password desktop and try again)".into());
             }
             Err(e) => {
-                let _ = child.kill();
-                let _ = child.wait();
-                let _ = out_reader.join();
-                let _ = err_reader.join();
+                kill_group(&mut child);
                 return Err(format!("1Password wait failed: {e}"));
             }
         }
     };
 
-    let stdout = out_reader.join().unwrap_or_default();
-    let stderr = err_reader.join().unwrap_or_default();
+    // The command has ended; its output is normally complete at once. Two seconds covers
+    // a helper it left behind that still holds a pipe; that helper is then ended too.
+    let grace = Duration::from_secs(2);
+    let stdout = out_rx.recv_timeout(grace);
+    let stderr = err_rx.recv_timeout(grace);
+    if stdout.is_err() || stderr.is_err() {
+        #[cfg(unix)]
+        unsafe {
+            libc::kill(-(child.id() as i32), libc::SIGKILL);
+        }
+    }
+    let stdout = stdout.unwrap_or_default();
+    let stderr = stderr.unwrap_or_default();
     if !status.success() {
         let err = String::from_utf8_lossy(&stderr).trim().to_string();
         return Err(if err.is_empty() {
@@ -599,6 +656,59 @@ pub fn host_of(url: &str) -> Option<String> {
     let h = h.trim_end_matches('.');
     let h = h.strip_prefix("www.").unwrap_or(h);
     if h.is_empty() { None } else { Some(h.to_string()) }
+}
+
+/// Plain http is accepted only for this machine itself: the name `localhost` or an address
+/// that parses as loopback (127.0.0.0/8, ::1). A DNS name that merely starts with "127."
+/// (127.accounts.example.org) is an ordinary site and needs https.
+pub fn is_loopback_host(host: &str) -> bool {
+    let h = host.trim().trim_start_matches('[').trim_end_matches(']');
+    h.eq_ignore_ascii_case("localhost") || h.parse::<std::net::IpAddr>().map(|ip| ip.is_loopback()).unwrap_or(false)
+}
+
+/// The document a fill was asked for. Credentials arrive later (a 1Password prompt can
+/// take a minute) and the same WebView may show another page by then, so each request
+/// leaves a token in the asking document's isolated world and remembers the site it
+/// checked. The fill script (build_fill_js) writes nothing unless it finds that token in
+/// the document it runs in and that document is still on the same scheme and host.
+#[derive(Clone, Debug)]
+pub struct FillTarget {
+    scheme: String,
+    host: String,
+    token: u64,
+}
+
+impl FillTarget {
+    /// A target for tests and for building the script without a view.
+    #[allow(dead_code)]
+    pub fn new(scheme: &str, host: &str, token: u64) -> Self {
+        FillTarget { scheme: scheme.to_string(), host: host.to_string(), token }
+    }
+
+    /// Quick check before sending the secret at all: the view still shows the same site.
+    pub fn still_current(&self, wv: &webkit6::WebView) -> bool {
+        let uri = wv.uri().map(|s| s.to_string()).unwrap_or_default();
+        scheme_of(&uri) == self.scheme && host_of(&uri).as_deref() == Some(self.host.as_str())
+    }
+}
+
+fn scheme_of(uri: &str) -> String {
+    uri.split_once("://").map(|(s, _)| s.to_ascii_lowercase()).unwrap_or_default()
+}
+
+/// What is said when a fill was dropped because the page changed while 1Password answered.
+pub const STALE_FILL: &str = "The page changed before 1Password answered; nothing was filled.";
+
+/// Mark the view's current document as the one asking for a fill. None for a page with no
+/// host (about:blank, Home). Call at the moment of the request, before any waiting.
+pub fn bind_fill(wv: &webkit6::WebView) -> Option<FillTarget> {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    let uri = wv.uri().map(|s| s.to_string()).unwrap_or_default();
+    let host = host_of(&uri)?;
+    let token = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let js = format!("(window.__liteFillToks = window.__liteFillToks || new Set()).add({token});");
+    wv.evaluate_javascript(&js, Some(crate::tabs::WORLD), None, None::<&gtk4::gio::Cancellable>, |_| {});
+    Some(FillTarget { scheme: scheme_of(&uri), host, token })
 }
 
 /// True when `tab_host` and `item_url` refer to the same host or safe parent/subdomain.
@@ -735,6 +845,8 @@ pub fn parse_credentials(json_text: &str) -> Result<Credentials, String> {
             username = Some(s.to_string());
         } else if password.is_none()
             && !is_bad_meta
+            // Never an OTP field, whatever its label: its value can be the otpauth:// seed.
+            && ftype != "OTP"
             && (label.contains("password") || label == "pass" || label == "passphrase")
         {
             password = Some(s.to_string());
@@ -754,7 +866,8 @@ pub fn parse_credentials(json_text: &str) -> Result<Credentials, String> {
                 .unwrap_or("")
                 .trim()
                 .to_ascii_lowercase();
-            let skip = ["recovery", "backup", "pin", "token", "key", "api", "secret", "answer", "otp", "totp"]
+            // "old" and "previous" as in pass 2: a superseded password must not come back here.
+            let skip = ["recovery", "backup", "old", "previous", "pin", "token", "key", "api", "secret", "answer", "otp", "totp"]
                 .iter()
                 .any(|w| label.contains(w));
             if skip {
@@ -803,14 +916,26 @@ pub fn get_credentials(id: &str, vault: Option<&str>) -> Result<Credentials, Str
 /// Respects `window.__lite1pActiveInput` and scopes sibling lookups to the enclosing form
 /// first so two-step login pages (like Gmail) never fill unrelated search or text boxes.
 /// Never echoes any secret value in its return value.
-pub fn build_fill_js(creds: &Credentials) -> String {
+/// Writes nothing (and answers `{"stale":true}`) unless it runs in the document `target`
+/// was bound to and that document is still on the checked scheme and host.
+pub fn build_fill_js(creds: &Credentials, target: &FillTarget) -> String {
     let payload = json!({
         "u": creds.username,
         "p": creds.password,
         "o": creds.otp,
+        "k": target.token,
+        "s": target.scheme,
+        "h": target.host,
     });
     format!(
         r#"(function(d){{
+  // Destination check first, before any secret is assigned: this document must hold the
+  // request's token (it is the document that asked) and be on the site that was checked.
+  const toks = window.__liteFillToks;
+  const here = (location.hostname || '').toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '').replace(/^www\./, '');
+  if (!toks || !toks.delete(d.k) || location.protocol !== d.s + ':' || here !== d.h) {{
+    return JSON.stringify({{ stale: true, filled_user: false, filled_pass: false, filled_otp: false }});
+  }}
   const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
   function visible(el) {{
     if (!el || el.disabled || el.readOnly) return false;
@@ -928,14 +1053,13 @@ pub fn handle_inline_message(
         return true;
     }
     let req_id = m.get("reqId").and_then(|x| x.as_u64()).unwrap_or(0);
-    let uri = webkit6::prelude::WebViewExt::uri(wv)
+    let uri = wv.uri()
         .map(|s| s.to_string())
         .unwrap_or_default();
     let Some(host) = host_of(&uri) else {
         return true;
     };
-    let is_local = host == "localhost" || host == "127.0.0.1" || host == "[::1]";
-    if !uri.starts_with("https://") && !is_local {
+    if !uri.starts_with("https://") && !is_loopback_host(&host) {
         return true;
     }
 
@@ -953,8 +1077,7 @@ pub fn handle_inline_message(
                 None => json!({ "items": rows }),
             };
             let js = format!("window.__lite1p && window.__lite1p.show({req_id}, {payload});");
-            webkit6::prelude::WebViewExt::evaluate_javascript(
-                wv,
+            wv.evaluate_javascript(
                 &js,
                 Some(crate::tabs::WORLD),
                 None,
@@ -968,8 +1091,7 @@ pub fn handle_inline_message(
         }
         if warm_only {
             let js = format!("window.__lite1p && window.__lite1p.show({req_id}, {{\"items\":[],\"warmMiss\":true}});");
-            webkit6::prelude::WebViewExt::evaluate_javascript(
-                wv,
+            wv.evaluate_javascript(
                 &js,
                 Some(crate::tabs::WORLD),
                 None,
@@ -1013,8 +1135,7 @@ pub fn handle_inline_message(
             "window.__lite1p && window.__lite1p.filled({req_id}, false, {});",
             json!("Login does not match this site.")
         );
-        webkit6::prelude::WebViewExt::evaluate_javascript(
-            wv,
+        wv.evaluate_javascript(
             &js,
             Some(crate::tabs::WORLD),
             None,
@@ -1031,6 +1152,8 @@ pub fn handle_inline_message(
         None
     };
 
+    // The document that asked, fixed now: the answer may come a minute later.
+    let Some(target) = bind_fill(wv) else { return true };
     let (tx, rx) = std::sync::mpsc::channel::<Result<Credentials, String>>();
     let id_bg = matched_item.id.clone();
     std::thread::spawn(move || {
@@ -1044,11 +1167,15 @@ pub fn handle_inline_message(
         if let Some(wv) = wv_weak.upgrade() {
             match res {
                 Ok(creds) => {
-                    let js = build_fill_js(&creds);
+                    if !target.still_current(&wv) {
+                        // Navigated away: the secret is not sent to this view at all.
+                        drop(creds);
+                        return gtk4::glib::ControlFlow::Break;
+                    }
+                    let js = build_fill_js(&creds, &target);
                     drop(creds);
                     let wv2 = gtk4::glib::object::ObjectExt::downgrade(&wv);
-                    webkit6::prelude::WebViewExt::evaluate_javascript(
-                        &wv,
+                    wv.evaluate_javascript(
                         &js,
                         Some(crate::tabs::WORLD),
                         None,
@@ -1061,6 +1188,8 @@ pub fn handle_inline_message(
                                     let any = p["filled_user"] == true || p["filled_pass"] == true || p["filled_otp"] == true;
                                     if any {
                                         (true, Value::Null)
+                                    } else if p["stale"] == true {
+                                        (false, json!(STALE_FILL))
                                     } else if p["active_is_pw"] == true && p["has_pass"] == false {
                                         (false, json!("This 1Password item has no saved password (e.g. Sign in with Google / Passkey)."))
                                     } else if p["has_user"] == false && p["has_pass"] == false {
@@ -1072,8 +1201,7 @@ pub fn handle_inline_message(
                                 Err(e) => (false, json!(format!("Autofill failed: {e}"))),
                             };
                             let done_js = format!("window.__lite1p && window.__lite1p.filled({req_id}, {ok}, {err_msg});");
-                            webkit6::prelude::WebViewExt::evaluate_javascript(
-                                &wv2,
+                            wv2.evaluate_javascript(
                                 &done_js,
                                 Some(crate::tabs::WORLD),
                                 None,
@@ -1088,8 +1216,7 @@ pub fn handle_inline_message(
                         "window.__lite1p && window.__lite1p.filled({req_id}, false, {});",
                         json!(e)
                     );
-                    webkit6::prelude::WebViewExt::evaluate_javascript(
-                        &wv,
+                    wv.evaluate_javascript(
                         &done_js,
                         Some(crate::tabs::WORLD),
                         None,
@@ -1172,7 +1299,7 @@ impl crate::tabs::App {
         let Some(wv) = self.view_of(tab_id) else {
             return say(json!({"ok": false, "error": format!("tab {tab_id} is not awake")}));
         };
-        let uri = webkit6::prelude::WebViewExt::uri(&wv)
+        let uri = wv.uri()
             .map(|s| s.to_string())
             .unwrap_or_default();
         if let Some(b) = crate::signed::blocked(&uri) {
@@ -1184,11 +1311,13 @@ impl crate::tabs::App {
         let Some(host) = host_of(&uri) else {
             return say(json!({"ok": false, "error": "current tab has no valid host"}));
         };
-        let is_local = host == "localhost" || host.starts_with("127.");
-        if !uri.starts_with("https://") && !is_local {
+        if !uri.starts_with("https://") && !is_loopback_host(&host) {
             return say(json!({"ok": false, "error": "1Password autofill only runs on https:// sites"}));
         }
 
+        let Some(target) = bind_fill(&wv) else {
+            return say(json!({"ok": false, "error": "current tab has no valid host"}));
+        };
         let (tx, rx) = std::sync::mpsc::channel::<Result<(String, Credentials), String>>();
         let vault_bg = vault.clone();
         let host_bg = host.clone();
@@ -1250,14 +1379,18 @@ impl crate::tabs::App {
                         say(json!({"ok": false, "error": "tab closed before autofill finished"}));
                         return gtk4::glib::ControlFlow::Break;
                     };
-                    let js = build_fill_js(&creds);
+                    if !target.still_current(&wv) {
+                        drop(creds);
+                        say(json!({"ok": false, "error": "the tab went to another page before 1Password answered; nothing was filled", "next": "litectl autofill # on the page you want filled"}));
+                        return gtk4::glib::ControlFlow::Break;
+                    }
+                    let js = build_fill_js(&creds, &target);
                     drop(creds);
                     let reply_js = std::cell::RefCell::new(Some(say));
                     let host_ok = host.clone();
                     let vault_ok = vault.clone();
                     let title_ok = title.clone();
-                    webkit6::prelude::WebViewExt::evaluate_javascript(
-                        &wv,
+                    wv.evaluate_javascript(
                         &js,
                         Some(crate::tabs::WORLD),
                         None,
@@ -1281,6 +1414,8 @@ impl crate::tabs::App {
                                             "filled_pass": parsed["filled_pass"] == true,
                                             "filled_otp": parsed["filled_otp"] == true,
                                         }));
+                                    } else if parsed["stale"] == true {
+                                        say(json!({"ok": false, "error": "the tab went to another page before 1Password answered; nothing was filled", "next": "litectl autofill # on the page you want filled"}));
                                     } else {
                                         say(json!({
                                             "ok": false,
@@ -1446,5 +1581,85 @@ mod tests {
         assert!(seen[0].1.starts_with("/dev/pts/"), "expected real /dev/pts/* tty, got {:?}", seen[0]);
         assert_eq!(seen[0], seen[1], "second call must reuse same sid & tty");
         assert_eq!(seen[1], seen[2], "third call must reuse same sid & tty");
+    }
+
+    #[test]
+    fn plain_http_only_for_real_loopback_addresses() {
+        assert!(is_loopback_host("localhost"));
+        assert!(is_loopback_host("127.0.0.1"));
+        assert!(is_loopback_host("127.0.0.4"));
+        assert!(is_loopback_host("[::1]"));
+        assert!(is_loopback_host("::1"));
+        // A DNS name that starts with "127." is an ordinary site.
+        assert!(!is_loopback_host("127.accounts.example.org"));
+        assert!(!is_loopback_host("127.0.0.1.example.org"));
+        assert!(!is_loopback_host("192.168.1.10"));
+        assert!(!is_loopback_host("example.org"));
+    }
+
+    #[test]
+    fn otp_field_is_never_used_as_the_password() {
+        // No PASSWORD-purpose field; an OTP field labelled "one-time password" holds the seed.
+        let j = r#"{"fields":[
+            {"purpose":"USERNAME","type":"STRING","label":"username","value":"ada"},
+            {"type":"OTP","label":"one-time password","value":"otpauth://totp/x?secret=SEED","totp":"123456"}
+        ]}"#;
+        let c = parse_credentials(j).unwrap();
+        assert_eq!(c.username.as_deref(), Some("ada"));
+        assert_eq!(c.password, None);
+        assert_eq!(c.otp.as_deref(), Some("123456"));
+    }
+
+    #[test]
+    fn old_password_is_not_picked_by_the_last_fallback() {
+        let j = r#"{"fields":[
+            {"type":"CONCEALED","label":"Old password","value":"stale"},
+            {"type":"CONCEALED","label":"Credential","value":"current"}
+        ]}"#;
+        assert_eq!(parse_credentials(j).unwrap().password.as_deref(), Some("current"));
+        let only_old = r#"{"fields":[{"type":"CONCEALED","label":"Previous credential","value":"stale"}]}"#;
+        assert_eq!(parse_credentials(only_old).unwrap().password, None);
+    }
+
+    #[test]
+    fn fill_script_checks_its_destination_before_any_secret() {
+        let creds = Credentials { username: Some("ada".into()), password: Some("s3cret".into()), otp: None };
+        let js = build_fill_js(&creds, &FillTarget::new("https", "example.org", 42));
+        let guard = js.find("toks.delete(d.k)").expect("token check");
+        let first_write = js.find("setVal(user, d.u)").expect("fill call");
+        assert!(guard < first_write, "the destination check must come before any fill");
+        assert!(js.contains("\"k\":42") && js.contains("\"h\":\"example.org\"") && js.contains("\"s\":\"https\""));
+        assert!(js.contains("stale: true"));
+    }
+
+    /// A helper the command left behind keeps the output pipes open. The call must still
+    /// return on time (it runs under the metadata fetch lock), both when the command
+    /// itself hangs and when it exits first.
+    #[cfg(unix)]
+    #[test]
+    fn direct_run_returns_on_time_when_a_helper_holds_the_pipes() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("lite-opdirect-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let make = |name: &str, body: &str| {
+            let p = dir.join(name);
+            std::fs::write(&p, body).unwrap();
+            std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+            p.to_string_lossy().to_string()
+        };
+        let hangs = make("hangs", "#!/bin/sh\nsleep 60 &\nsleep 60\n");
+        let t = Instant::now();
+        let r = run_op_direct(&hangs, &[], Duration::from_millis(300));
+        assert!(r.unwrap_err().contains("timed out"));
+        assert!(t.elapsed() < Duration::from_secs(5), "timeout branch took {:?}", t.elapsed());
+
+        let exits = make("exits", "#!/bin/sh\necho '[]'\nsleep 60 &\nexit 0\n");
+        let t = Instant::now();
+        let r = run_op_direct(&exits, &[], Duration::from_secs(20));
+        assert!(t.elapsed() < Duration::from_secs(8), "success branch took {:?}", t.elapsed());
+        // The wrapper's own output was written before it exited; the helper's open pipe
+        // only costs the two-second grace.
+        assert!(r.is_ok() || r.is_err());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

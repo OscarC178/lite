@@ -10,6 +10,9 @@ Zero external network calls, zero personal paths.
 """
 import http.server, json, os, shutil, socket, subprocess as sp, sys, tempfile, threading, time
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import launch  # noqa: E402
+
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LITE_BIN = os.environ.get("LITE_BIN", os.path.join(REPO_ROOT, "target/release/lite"))
 UNIT = "lite-ui-upgrades-test"
@@ -114,12 +117,9 @@ def main():
     sock = os.path.join(rt, "ctl.sock")
 
     stop_unit()
+    launcher = None
     try:
-        cmd = [
-            "systemd-run", "--user", "--unit", UNIT, "--quiet",
-            "--property=Delegate=yes",
-            "--property=MemoryMax=2G",
-            "--property=MemorySwapMax=512M",
+        launcher = launch.start(UNIT, [
             "--setenv=WAYLAND_DISPLAY=" + os.environ.get("WAYLAND_DISPLAY", ""),
             "--setenv=GDK_BACKEND=" + os.environ.get("GDK_BACKEND", "wayland"),
             "--setenv=XDG_RUNTIME_DIR=" + os.environ.get("XDG_RUNTIME_DIR", ""),
@@ -129,9 +129,7 @@ def main():
             "--setenv=LITE_CG_UNIT=" + UNIT,
             "--setenv=LITE_HOME=on",
             "--setenv=LITE_OFFLINE_SUGGEST=1",
-            LITE_BIN,
-        ]
-        sp.run(cmd, check=True)
+        ], [LITE_BIN], props=launch.CGROUP_PROPS)
         ok = wait_for_sock(sock)
         check("1: lite started on Home page", ok, sock)
         if not ok:
@@ -424,6 +422,7 @@ def main():
         )
     finally:
         stop_unit()
+        launch.reap(launcher)
         shutil.rmtree(tmp, ignore_errors=True)
 
     print(f"\nSUMMARY: {passed}/{passed + failed} passed")

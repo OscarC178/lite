@@ -328,6 +328,7 @@ plain_enum!(NavigationType { LinkClicked, FormSubmitted, BackForward, Reload, Fo
 plain_enum!(WebProcessTerminationReason { Crashed, ExceededMemoryLimit, TerminatedByApi });
 plain_enum!(UserContentInjectedFrames { AllFrames, TopFrame });
 plain_enum!(UserScriptInjectionTime { Start, End });
+plain_enum!(UserStyleLevel { User, Author });
 plain_enum!(ScriptDialogType { Alert, Confirm, Prompt, BeforeUnloadConfirm });
 plain_enum!(CacheModel { DocumentViewer, WebBrowser, DocumentBrowser });
 plain_enum!(HardwareAccelerationPolicy { Always, Never });
@@ -951,11 +952,23 @@ impl UserScript {
         Self::build(src, frames, at, Some(world), allow, block)
     }
     /// WKUserScript has no list of addresses to run on, so the script checks for itself.
+    /// An entry with no `*` must equal the address (as before); one with `*` is a pattern
+    /// as WebKitGTK's allow list reads it, each `*` standing for any run of characters
+    /// (`https://*/*`, `https://*.x.com/*`).
     fn build(src: &str, frames: UserContentInjectedFrames, at: UserScriptInjectionTime, w: Option<&str>, allow: &[&str], _block: &[&str]) -> UserScript {
         let src = if allow.is_empty() {
             src.to_string()
         } else {
-            format!("if ({}.includes(location.href.split('#')[0])) {{ {src} }}", serde_json::json!(allow))
+            const MATCHES: &str = r"(function(list){var u=location.href.split('#')[0];return list.some(function(p){if(p.indexOf('*')<0)return p===u;var re=p.split('*').map(function(s){return s.replace(/[.+?^${}()|[\]\\\/]/g,'\\$&');}).join('.*');return new RegExp('^'+re+'$').test(u);});})";
+            let mut out = String::with_capacity(src.len() + 400);
+            out.push_str("if (");
+            out.push_str(MATCHES);
+            out.push('(');
+            out.push_str(&serde_json::json!(allow).to_string());
+            out.push_str(")) { ");
+            out.push_str(src);
+            out.push_str(" }");
+            out
         };
         let at = if at == UserScriptInjectionTime::Start { WKUserScriptInjectionTime::AtDocumentStart } else { WKUserScriptInjectionTime::AtDocumentEnd };
         // SAFETY: plain init.
@@ -963,6 +976,22 @@ impl UserScript {
             WKUserScript::initWithSource_injectionTime_forMainFrameOnly_inContentWorld(
                 WKUserScript::alloc(mt()), &ns(&src), at, frames == UserContentInjectedFrames::TopFrame, &world(w))
         })
+    }
+}
+
+/// A style sheet for pages. WKUserContentController has no public call for one, so it is
+/// a script that adds a <style> element as the document starts, from a world of its own
+/// (WebKit lets a content world's additions past the page's content-security policy).
+/// The level is not kept apart: both kinds are added as page styles.
+pub struct UserStyleSheet(UserScript);
+
+impl UserStyleSheet {
+    pub fn new(css: &str, frames: UserContentInjectedFrames, _level: UserStyleLevel, allow: &[&str], block: &[&str]) -> UserStyleSheet {
+        let mut js = String::with_capacity(css.len() + 200);
+        js.push_str("(function(){var s=document.createElement('style');s.textContent=");
+        js.push_str(&serde_json::json!(css).to_string());
+        js.push_str(";(document.head||document.documentElement).appendChild(s);})();");
+        UserStyleSheet(UserScript::build(&js, frames, UserScriptInjectionTime::Start, Some("lite-style"), allow, block))
     }
 }
 
@@ -1008,6 +1037,9 @@ impl UserContentManager {
     pub fn add_script(&self, s: &UserScript) {
         // SAFETY: plain call.
         unsafe { self.0.wk.addUserScript(&s.0) };
+    }
+    pub fn add_style_sheet(&self, s: &UserStyleSheet) {
+        self.add_script(&s.0);
     }
     pub fn connect_script_message_received(&self, name: Option<&str>, f: impl Fn(&UserContentManager, &Value) + 'static) {
         self.0.plain.borrow_mut().insert(name.unwrap_or("").into(), Rc::new(f));

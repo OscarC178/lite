@@ -67,7 +67,28 @@ const COOKIE_KILLER_JS: &str = r#"(function(){
   const REJECT_RE = /^\s*(reject all cookies|decline all cookies|reject all|reject|decline all|decline|deny all|deny|only necessary|necessary only|only essential cookies|reject non-essential|refuse all|refuse|continue without accepting|no thanks,? reject)\s*$/i;
 
   const seen = new WeakSet();
+  // Consent containers whose dismissal has been counted (one count per banner, whichever
+  // pass dealt with it).
+  const reported = new WeakSet();
   let counted = 0;
+
+  // Mark every known consent container around `el` as counted (vendors nest them).
+  function markBoxes(el) {
+    for (const sel of CONTAINER_SELECTORS) {
+      const box = el.closest(sel);
+      if (box) reported.add(box);
+    }
+  }
+  // Counted already: this container, one around it, or one inside it.
+  function isReported(box) {
+    if (reported.has(box)) return true;
+    for (const sel of CONTAINER_SELECTORS) {
+      const up = box.parentElement && box.parentElement.closest(sel);
+      if (up && reported.has(up)) return true;
+      for (const inner of box.querySelectorAll(sel)) if (reported.has(inner)) return true;
+    }
+    return false;
+  }
 
   function reportCookie() {
     if (counted >= 10) return;
@@ -94,6 +115,7 @@ const COOKIE_KILLER_JS: &str = r#"(function(){
       if (btn && !seen.has(btn) && isVisible(btn)) {
         seen.add(btn);
         try { btn.click(); } catch (_) {}
+        markBoxes(btn);
         reportCookie();
       }
     }
@@ -107,8 +129,12 @@ const COOKIE_KILLER_JS: &str = r#"(function(){
         for (const b of buttons) {
           const txt = (b.innerText || b.textContent || b.value || '').trim();
           if (REJECT_RE.test(txt) && isVisible(b)) {
-            seen.add(b);
-            try { b.click(); } catch (_) {}
+            // Pass 1 may have pressed this very button while the banner is still
+            // closing: no second press, but the left-over wrapper is still cleared below.
+            if (!seen.has(b)) {
+              seen.add(b);
+              try { b.click(); } catch (_) {}
+            }
             clicked = true;
             break;
           }
@@ -126,7 +152,8 @@ const COOKIE_KILLER_JS: &str = r#"(function(){
             } catch (_) {}
           }, 250);
         }
-        reportCookie();
+        if (!isReported(box)) reportCookie();
+        reported.add(box);
       }
     }
     // 3. Explicit cookie-reject buttons anywhere on the page (e.g. Claude.ai uses no role="dialog").
@@ -293,7 +320,7 @@ pub fn set_cookie_killer_enabled(enabled: bool) {
         let mut cfg = c.borrow_mut();
         cfg.cookie_killer = enabled;
         save_config(&cfg);
-    });
+    });    refresh_views();
 }
 
 pub fn set_antislop_enabled(enabled: bool) {
@@ -301,7 +328,7 @@ pub fn set_antislop_enabled(enabled: bool) {
         let mut cfg = c.borrow_mut();
         cfg.antislop.enabled = enabled;
         save_config(&cfg);
-    });
+    });    refresh_views();
 }
 
 pub fn set_antislop_threshold(threshold: u8) {
@@ -309,7 +336,7 @@ pub fn set_antislop_threshold(threshold: u8) {
         let mut cfg = c.borrow_mut();
         cfg.antislop.threshold = threshold.clamp(1, 10);
         save_config(&cfg);
-    });
+    });    refresh_views();
 }
 
 pub fn set_antislop_remove(remove: bool) {
@@ -317,7 +344,7 @@ pub fn set_antislop_remove(remove: bool) {
         let mut cfg = c.borrow_mut();
         cfg.antislop.remove = remove;
         save_config(&cfg);
-    });
+    });    refresh_views();
 }
 
 pub fn is_user_plugin_enabled(id: &str) -> bool {
@@ -332,7 +359,7 @@ pub fn set_user_plugin_enabled(id: &str, enabled: bool) {
             cfg.disabled_user_plugins.push(id.to_string());
         }
         save_config(&cfg);
-    });
+    });    refresh_views();
 }
 
 pub fn user_plugins_dir() -> PathBuf {
@@ -536,6 +563,43 @@ pub fn is_antislop_url(url: &str) -> bool {
             && u.starts_with("http://127.0.0.1:"))
 }
 
+/// What apply_to_ucm put into one view's content manager, so it can be taken out again
+/// when a setting changes (scripts are added with the settings of that moment built in).
+#[cfg(target_os = "linux")]
+struct Installed {
+    ucm: gtk4::glib::WeakRef<UserContentManager>,
+    scripts: Vec<UserScript>,
+    sheets: Vec<UserStyleSheet>,
+}
+
+#[cfg(target_os = "linux")]
+thread_local! {
+    static INSTALLED: RefCell<Vec<Installed>> = const { RefCell::new(Vec::new()) };
+}
+
+/// A plugin setting changed: every open person's view gets its plugin scripts and style
+/// sheets taken out and put in again from the settings as they are now. Turning Anti-Slop
+/// off, on, or to another level then holds from the view's next load (the callers reload
+/// the shown tab), with no need to make the tab again. Views that have gone are dropped.
+/// macOS: WKUserContentController cannot remove one script, so a view there keeps what
+/// it was made with until its tab is opened afresh.
+pub fn refresh_views() {
+    #[cfg(target_os = "linux")]
+    {
+        let old = INSTALLED.with(|i| std::mem::take(&mut *i.borrow_mut()));
+        for e in old {
+            let Some(ucm) = e.ucm.upgrade() else { continue };
+            for sc in &e.scripts {
+                ucm.remove_script(sc);
+            }
+            for sh in &e.sheets {
+                ucm.remove_style_sheet(sh);
+            }
+            apply_to_ucm(&ucm, true);
+        }
+    }
+}
+
 /// Inject enabled plugins (built-in Anti-Slop + user plugins) into a human tab's `UserContentManager`.
 /// Agent tabs always pass `is_human = false` and stay completely untouched.
 pub fn apply_to_ucm(ucm: &UserContentManager, is_human: bool) {
@@ -543,12 +607,25 @@ pub fn apply_to_ucm(ucm: &UserContentManager, is_human: bool) {
         return;
     }
     let cfg = config();
+    // Everything added below goes through these two, which also remember it (Linux) for
+    // refresh_views. A view with nothing installed is remembered too: a plugin turned on
+    // later must reach it.
+    let scripts: RefCell<Vec<UserScript>> = RefCell::new(Vec::new());
+    let sheets: RefCell<Vec<UserStyleSheet>> = RefCell::new(Vec::new());
+    let add_script = |sc: UserScript| {
+        ucm.add_script(&sc);
+        scripts.borrow_mut().push(sc);
+    };
+    let add_sheet = |sh: UserStyleSheet| {
+        ucm.add_style_sheet(&sh);
+        sheets.borrow_mut().push(sh);
+    };
 
     // 1. Built-in Anti-Slop filter (isolated script world so pages cannot spoof metrics).
     if cfg.antislop.enabled {
         let pats = antislop_match_patterns();
         let allow: Vec<&str> = pats.iter().map(|s| s.as_str()).collect();
-        ucm.add_style_sheet(&UserStyleSheet::new(
+        add_sheet(UserStyleSheet::new(
             ANTISLOP_CSS,
             UserContentInjectedFrames::TopFrame,
             UserStyleLevel::Author,
@@ -556,7 +633,7 @@ pub fn apply_to_ucm(ucm: &UserContentManager, is_human: bool) {
             &[],
         ));
         let bundle = antislop_bundle(&cfg.antislop);
-        ucm.add_script(&UserScript::for_world(
+        add_script(UserScript::for_world(
             &bundle,
             UserContentInjectedFrames::TopFrame,
             UserScriptInjectionTime::End,
@@ -568,7 +645,7 @@ pub fn apply_to_ucm(ucm: &UserContentManager, is_human: bool) {
 
     // 1b. Built-in Cookie Banner Auto-Reject (#24, isolated script world).
     if cfg.cookie_killer {
-        ucm.add_script(&UserScript::for_world(
+        add_script(UserScript::for_world(
             COOKIE_KILLER_JS,
             UserContentInjectedFrames::TopFrame,
             UserScriptInjectionTime::End,
@@ -587,7 +664,7 @@ pub fn apply_to_ucm(ucm: &UserContentManager, is_human: bool) {
         for css_rel in &plugin.css {
             if let Some(full) = safe_rel_path(&plugin.dir, css_rel) {
                 if let Ok(src) = std::fs::read_to_string(&full) {
-                    ucm.add_style_sheet(&UserStyleSheet::new(
+                    add_sheet(UserStyleSheet::new(
                         &src,
                         UserContentInjectedFrames::TopFrame,
                         UserStyleLevel::User,
@@ -605,7 +682,7 @@ pub fn apply_to_ucm(ucm: &UserContentManager, is_human: bool) {
         for js_rel in &plugin.js {
             if let Some(full) = safe_rel_path(&plugin.dir, js_rel) {
                 if let Ok(src) = std::fs::read_to_string(&full) {
-                    ucm.add_script(&UserScript::new(
+                    add_script(UserScript::new(
                         &src,
                         UserContentInjectedFrames::TopFrame,
                         inj,
@@ -616,6 +693,15 @@ pub fn apply_to_ucm(ucm: &UserContentManager, is_human: bool) {
             }
         }
     }
+    #[cfg(target_os = "linux")]
+    INSTALLED.with(|i| {
+        use gtk4::glib::object::ObjectExt;
+        let mut i = i.borrow_mut();
+        i.retain(|e| e.ucm.upgrade().is_some());
+        i.push(Installed { ucm: ucm.downgrade(), scripts: scripts.into_inner(), sheets: sheets.into_inner() });
+    });
+    #[cfg(not(target_os = "linux"))]
+    let _ = (scripts, sheets);
 }
 
 #[cfg(test)]

@@ -745,6 +745,24 @@ mod tests {
         assert_eq!(super::read_fill_file(&ok_file.to_string_lossy()).unwrap(), "hello post");
         let _ = std::fs::remove_dir_all(&dir);
     }
+    /// A FIFO nobody writes to: refused at once, not waited on for ever.
+    #[test]
+    fn fill_file_refuses_a_fifo_without_waiting() {
+        let dir = std::env::temp_dir().join(format!("lite-fill-fifo-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let fifo = dir.join("pipe.txt");
+        let c = std::ffi::CString::new(fifo.to_string_lossy().as_bytes()).unwrap();
+        assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
+        let (tx, rx) = std::sync::mpsc::channel();
+        let p = fifo.to_string_lossy().to_string();
+        std::thread::spawn(move || {
+            let _ = tx.send(super::read_fill_file(&p));
+        });
+        let got = rx.recv_timeout(std::time::Duration::from_secs(3)).expect("read_fill_file waited on the FIFO");
+        assert!(got.unwrap_err().contains("regular file"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn a_next_line_is_a_step() {
@@ -4247,7 +4265,13 @@ fn read_fill_file(path: &str) -> Result<String, String> {
     if has_hidden(&real) {
         return Err("--file does not follow links to hidden files or hidden folders".into());
     }
-    let mut f = std::fs::File::open(&real).map_err(|e| format!("cannot read --file {path}: {e}"))?;
+    // O_NONBLOCK: opening a FIFO with no writer would otherwise wait for ever, before the
+    // regular-file check below can refuse it. It changes nothing for a regular file.
+    let mut f = {
+        use std::os::unix::fs::OpenOptionsExt;
+        std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NONBLOCK).open(&real)
+    }
+    .map_err(|e| format!("cannot read --file {path}: {e}"))?;
     let meta = f.metadata().map_err(|e| format!("cannot inspect --file {path}: {e}"))?;
     if !meta.is_file() || meta.len() > 100 * 1024 {
         return Err("--file takes a regular file of 100 KB or less".into());

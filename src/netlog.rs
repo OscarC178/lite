@@ -179,7 +179,11 @@ pub fn watch(tab: u32, view: &WebView, res: &WebResource, req: &URIRequest) {
             t.page = seq;
             // A main-page load to a tracker host was noted as a blocked frame by
             // nav_asked (it cannot tell frames from the main page); it is not one.
-            t.rows.retain(|r| !(r.fail.as_deref() == Some("blocked") && r.url == url));
+            // Its count on the Protection Scorecard is taken back with the row.
+            let provisional = |r: &Row| r.fail.as_deref() == Some("blocked") && r.url == url;
+            let counted = t.rows.iter().filter(|r| provisional(r) && r.kind == "frame" && crate::modes::tracker_url(&r.url)).count();
+            crate::stats::dec("trackers", counted as u64);
+            t.rows.retain(|r| !provisional(r));
         }
         t.rows.push_back(Row {
             seq, at: Instant::now(), url, method, kind, status: 0, mime: String::new(), bytes: 0,

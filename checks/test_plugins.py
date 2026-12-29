@@ -6,6 +6,9 @@ Zero external network calls, zero personal paths.
 """
 import http.server, json, os, shutil, socket, subprocess as sp, sys, tempfile, threading, time
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import launch  # noqa: E402
+
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LITE_BIN = os.environ.get("LITE_BIN", os.path.join(REPO_ROOT, "target/release/lite"))
 UNIT = "lite-plugins-test"
@@ -22,6 +25,7 @@ FEED_HTML = """<!doctype html><meta charset="utf-8"><title>Feed</title>
 • Transform outcomes
 Let that sink in. What do you think?</div>
   </div>
+  <div id="site-hidden" hidden>Controls the site itself keeps hidden</div>
 </article>
 <article data-testid="tweet" id="human-post">
   <div data-testid="User-Name">Ada @ada</div>
@@ -77,6 +81,13 @@ def sock_call(sock_path, cmd, *args):
     s.close()
     return json.loads(buf.decode())
 
+def one_match(q):
+    """The one line `query` found, or None unless it worked and matched exactly one element."""
+    found = q.get("found") or []
+    if q.get("ok") is not True or q.get("count") != 1 or len(found) != 1:
+        return None
+    return found[0]
+
 def wait_for_sock(sock_path, timeout=15):
     end = time.time() + timeout
     while time.time() < end:
@@ -112,9 +123,9 @@ def main():
 
     sock = os.path.join(rt, "ctl.sock")
     stop_unit()
+    launcher = None
     try:
-        cmd = [
-            "systemd-run", "--user", "--unit", UNIT, "--quiet",
+        launcher = launch.start(UNIT, [
             "--setenv=WAYLAND_DISPLAY=" + os.environ.get("WAYLAND_DISPLAY", ""),
             "--setenv=GDK_BACKEND=" + os.environ.get("GDK_BACKEND", "wayland"),
             "--setenv=XDG_RUNTIME_DIR=" + os.environ.get("XDG_RUNTIME_DIR", ""),
@@ -124,9 +135,7 @@ def main():
             "--setenv=LITE_HOME=off",
             "--setenv=LITE_PLUGINS_DIR=" + pdir,
             "--setenv=LITE_ANTISLOP_MATCHES=http://127.0.0.1/*",
-            LITE_BIN, url,
-        ]
-        sp.run(cmd, check=True)
+        ], [LITE_BIN, url])
         ok = wait_for_sock(sock)
         check("lite started with plugin config", ok, sock)
         if not ok:
@@ -154,9 +163,12 @@ def main():
             q_ph.get("ok") and (q_ph.get("count", 0) or len(q_ph.get("items") or [])) >= 1,
             q_ph,
         )
+        # A negative check only counts once the element was really found: an empty
+        # answer (post missing, query failed) holds no "antislop-hidden" either.
+        human = one_match(q_human)
         check(
-            "3: Human post stays untouched",
-            "antislop-hidden" not in json.dumps(q_human),
+            "3: Human post is found, shown and untouched",
+            human is not None and "antislop-hidden" not in human and "(hidden)" not in human,
             q_human,
         )
         check(
@@ -165,16 +177,30 @@ def main():
             q_mark,
         )
         # Clicking Show restores the post body cleanly.
-        sock_call(sock, "click", "Show")
+        r_show = sock_call(sock, "click", "Show")
+        check("5a: the Show button was pressed", r_show.get("ok") is True, r_show)
         time.sleep(0.4)
         q_restored = sock_call(sock, "query", "#slop-body", "--attrs")
+        restored = one_match(q_restored)
         check(
-            "5: Clicking Show restores hidden post body",
-            "display: none" not in json.dumps(q_restored) and "hidden=" not in json.dumps(q_restored),
+            "5: Clicking Show restores hidden post body (found, and visible)",
+            restored is not None and "(hidden)" not in restored and "display: none" not in restored
+            and " hidden" not in restored.split('"')[0],
             q_restored,
         )
+        # What the site itself had hidden inside the post stays hidden after Show.
+        q_site = sock_call(sock, "query", "#site-hidden", "--attrs")
+        site_hidden = one_match(q_site)
+        check(
+            "5b: Show does not reveal a child the site had hidden itself",
+            site_hidden is not None and "(hidden)" in site_hidden,
+            q_site,
+        )
+        q_slop2 = one_match(sock_call(sock, "query", "#slop-post", "--attrs"))
+        check("5c: the post is no longer marked hidden", q_slop2 is not None and "antislop-hidden" not in q_slop2, q_slop2)
     finally:
         stop_unit()
+        launch.reap(launcher)
         shutil.rmtree(tmp, ignore_errors=True)
 
     print(f"\nSUMMARY: {passed}/{passed + failed} passed")

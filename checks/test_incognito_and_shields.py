@@ -7,6 +7,9 @@ Zero external network calls, zero personal paths.
 """
 import http.server, json, os, shutil, socket, subprocess as sp, sys, tempfile, threading, time
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import launch  # noqa: E402
+
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LITE_BIN = os.environ.get("LITE_BIN", os.path.join(REPO_ROOT, "target/release/lite"))
 UNIT = "lite-shields-test"
@@ -114,12 +117,9 @@ def main():
 
     before_incog = set(list_units("lite-incog-*"))
     stop_unit(f"{UNIT}.service")
+    launcher = None
     try:
-        cmd = [
-            "systemd-run", "--user", "--unit", UNIT, "--quiet",
-            "--property=Delegate=yes",
-            "--property=MemoryMax=2G",
-            "--property=MemorySwapMax=512M",
+        launcher = launch.start(UNIT, [
             "--setenv=WAYLAND_DISPLAY=" + os.environ.get("WAYLAND_DISPLAY", ""),
             "--setenv=GDK_BACKEND=" + os.environ.get("GDK_BACKEND", "wayland"),
             "--setenv=XDG_RUNTIME_DIR=" + os.environ.get("XDG_RUNTIME_DIR", ""),
@@ -129,9 +129,7 @@ def main():
             "--setenv=LITE_CG_UNIT=" + UNIT,
             "--setenv=LITE_HOME=on",
             "--setenv=LITE_ANTISLOP_MATCHES=http://127.0.0.1/*",
-            LITE_BIN, cookie_url,
-        ]
-        sp.run(cmd, check=True)
+        ], [LITE_BIN, cookie_url], props=launch.CGROUP_PROPS)
         ok = wait_for_sock(sock)
         check("1: Parent lite started in delegated cgroup", ok, sock)
         if not ok:
@@ -218,6 +216,7 @@ def main():
         for u in set(list_units("lite-incog-*")) - before_incog:
             stop_unit(u)
         stop_unit(f"{UNIT}.service")
+        launch.reap(launcher)
         shutil.rmtree(tmp, ignore_errors=True)
 
     print(f"\nSUMMARY: {passed}/{passed + failed} passed")

@@ -55,7 +55,9 @@ const READER_JS: &str = r#"(function(){
   // Strip noisy / active elements and inline handlers.
   const dropSel = 'script, style, noscript, iframe, object, embed, form, nav, aside, footer, button, input, select, textarea, svg.icon, .ad, .ads, .advert, [role="banner"], [role="navigation"], [role="complementary"], [aria-hidden="true"]';
   clone.querySelectorAll(dropSel).forEach(n => n.remove());
-  clone.querySelectorAll('*').forEach(el => {
+  // The clone's own root too: querySelectorAll('*') gives descendants only, and an article
+  // root's inline style, class and id would override the Reader theme.
+  [clone, ...clone.querySelectorAll('*')].forEach(el => {
     for (const attr of Array.from(el.attributes)) {
       const k = attr.name.toLowerCase();
       if (k.startsWith('on') || k === 'style' || k === 'class' || k === 'id') {

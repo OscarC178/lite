@@ -170,7 +170,7 @@ fn parse_split_json(val: &Value, store: &mut SplitStore) {
                 let name = x.get("name").and_then(|v| v.as_str()).map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).unwrap_or_else(|| id.clone());
                 Some(SplitPreset { id, name, left, right, builtin: false })
             })
-            .take(30)
+            .take(MAX_SPLITS)
             .collect()
     };
     // Current editable format: { "default": [...], "presets": [...] }
@@ -180,12 +180,16 @@ fn parse_split_json(val: &Value, store: &mut SplitStore) {
     }
     // Migrate previous format: { "default": [...], "custom": [...] }
     if let Some(arr) = val.get("custom").and_then(|x| x.as_array()) {
-        let mut merged = builtin_split_presets();
-        for p in parse_list(arr) {
-            if !merged.iter().any(|m| m.id == p.id) {
-                merged.push(p);
-            }
-        }
+        // The person's own presets come first for room: the starters fill only what is
+        // left of MAX_SPLITS, so nothing saved here is cut off by the next load.
+        let custom = parse_list(arr);
+        let room = MAX_SPLITS.saturating_sub(custom.len());
+        let mut merged: Vec<SplitPreset> = builtin_split_presets()
+            .into_iter()
+            .filter(|b| !custom.iter().any(|c| c.id == b.id))
+            .take(room)
+            .collect();
+        merged.extend(custom);
         store.presets = merged;
     }
 }
@@ -195,8 +199,33 @@ fn valid_http_url(u: &str) -> bool {
     l.starts_with("http://") || l.starts_with("https://")
 }
 
-fn save_splits(store: &SplitStore) {
-    let Some(path) = &store.path else { return };
+/// Most split presets kept (loading, migrating and adding all use this one figure).
+const MAX_SPLITS: usize = 30;
+
+/// Why a split preset was not added.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SplitError {
+    /// An address that is not http:// or https://.
+    BadUrl,
+    /// MAX_SPLITS presets are already saved.
+    Full,
+    /// The profile file could not be written; nothing was kept.
+    NotSaved,
+}
+
+impl SplitError {
+    pub fn message(self) -> &'static str {
+        match self {
+            SplitError::BadUrl => "Both sides need a web address (http or https).",
+            SplitError::Full => "30 splits are saved already. Delete one first.",
+            SplitError::NotSaved => "Could not save the split (the profile folder cannot be written).",
+        }
+    }
+}
+
+/// Write the presets to the profile. Ok with no profile (Incognito, tests): memory only.
+fn save_splits(store: &SplitStore) -> std::io::Result<()> {
+    let Some(path) = &store.path else { return Ok(()) };
     let presets: Vec<Value> = store
         .presets
         .iter()
@@ -206,9 +235,8 @@ fn save_splits(store: &SplitStore) {
         "default": [store.default_pair[0], store.default_pair[1]],
         "presets": presets,
     });
-    if let Ok(text) = serde_json::to_string_pretty(&val) {
-        let _ = crate::modes::write_private(path, &(text + "\n"));
-    }
+    let text = serde_json::to_string_pretty(&val).map_err(std::io::Error::other)?;
+    crate::modes::write_private(path, &(text + "\n"))
 }
 
 fn slugify(s: &str) -> String {
@@ -292,7 +320,7 @@ pub fn set_split_preset(left: &str, right: &str) {
     SPLITS.with(|s| {
         let mut st = s.borrow_mut();
         st.default_pair = pair;
-        save_splits(&st);
+        let _ = save_splits(&st);
     });
 }
 
@@ -305,12 +333,14 @@ pub fn find_split_preset(id: &str) -> Option<SplitPreset> {
     split_presets().into_iter().find(|p| p.id == id)
 }
 
-/// Save a new split preset (`http://` or `https://` URLs only, capped at 30).
-pub fn add_split_preset(name: &str, left: &str, right: &str) -> Option<SplitPreset> {
+/// Save a new split preset (`http://` or `https://` URLs only, capped at MAX_SPLITS).
+/// A preset that could not be written to the profile is not kept in memory either, so
+/// "saved" always means it will still be there after a restart.
+pub fn add_split_preset(name: &str, left: &str, right: &str) -> Result<SplitPreset, SplitError> {
     let l = left.trim();
     let r = right.trim();
     if !valid_http_url(l) || !valid_http_url(r) {
-        return None;
+        return Err(SplitError::BadUrl);
     }
     let clean_name: String = {
         let t = name.trim();
@@ -326,8 +356,8 @@ pub fn add_split_preset(name: &str, left: &str, right: &str) -> Option<SplitPres
     };
     SPLITS.with(|s| {
         let mut st = s.borrow_mut();
-        if st.presets.len() >= 30 {
-            return None;
+        if st.presets.len() >= MAX_SPLITS {
+            return Err(SplitError::Full);
         }
         let mut id = base_slug.clone();
         let mut n = 2usize;
@@ -343,8 +373,11 @@ pub fn add_split_preset(name: &str, left: &str, right: &str) -> Option<SplitPres
             builtin: false,
         };
         st.presets.push(preset.clone());
-        save_splits(&st);
-        Some(preset)
+        if save_splits(&st).is_err() {
+            st.presets.pop();
+            return Err(SplitError::NotSaved);
+        }
+        Ok(preset)
     })
 }
 
@@ -356,12 +389,13 @@ pub fn rename_split_preset(id: &str, name: &str) -> bool {
     }
     SPLITS.with(|s| {
         let mut st = s.borrow_mut();
-        if let Some(p) = st.presets.iter_mut().find(|p| p.id == id) {
-            p.name = clean;
-            save_splits(&st);
-            return true;
+        let Some(i) = st.presets.iter().position(|p| p.id == id) else { return false };
+        let old = std::mem::replace(&mut st.presets[i].name, clean);
+        if save_splits(&st).is_err() {
+            st.presets[i].name = old;
+            return false;
         }
-        false
+        true
     })
 }
 
@@ -369,13 +403,13 @@ pub fn rename_split_preset(id: &str, name: &str) -> bool {
 pub fn remove_split_preset(id: &str) -> bool {
     SPLITS.with(|s| {
         let mut st = s.borrow_mut();
-        let before = st.presets.len();
-        st.presets.retain(|p| p.id != id);
-        let removed = st.presets.len() != before;
-        if removed {
-            save_splits(&st);
+        let Some(i) = st.presets.iter().position(|p| p.id == id) else { return false };
+        let gone = st.presets.remove(i);
+        if save_splits(&st).is_err() {
+            st.presets.insert(i, gone);
+            return false;
         }
-        removed
+        true
     })
 }
 
@@ -384,7 +418,7 @@ pub fn reset_split_presets() {
     SPLITS.with(|s| {
         let mut st = s.borrow_mut();
         st.presets = builtin_split_presets();
-        save_splits(&st);
+        let _ = save_splits(&st);
     });
 }
 
@@ -432,7 +466,7 @@ mod tests {
         assert!(find_split_preset("x-claude").is_some());
 
         // Add & reject bad scheme.
-        assert!(add_split_preset("Bad", "javascript:alert(1)", "https://example.org").is_none());
+        assert!(add_split_preset("Bad", "javascript:alert(1)", "https://example.org").is_err());
         let added = add_split_preset("Docs + AI", "https://docs.rs", "https://claude.ai").expect("valid custom split");
         assert_eq!(added.id, "docs-ai");
         assert!(!added.builtin);
@@ -468,6 +502,45 @@ mod tests {
         assert!(find_split_preset("migrated").is_some());
         assert!(find_split_preset("x-claude").is_some());
 
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn split_migration_keeps_every_custom_preset_within_the_cap() {
+        let dir = std::env::temp_dir().join(format!("lite-splits-cap-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        // 30 custom presets in the previous format: migration must not add 3 starters on
+        // top (33 saved, 30 read back next start, the last 3 custom ones gone).
+        let custom: Vec<Value> = (0..30)
+            .map(|i| json!({"id": format!("c{i}"), "name": format!("C{i}"), "left": "https://docs.rs", "right": "https://claude.ai"}))
+            .collect();
+        std::fs::write(dir.join("split.json"), json!({"default": ["https://x.com", "https://claude.ai"], "custom": custom}).to_string()).unwrap();
+        init(Some(&dir));
+        assert_eq!(split_presets().len(), 30);
+        assert!(find_split_preset("c29").is_some());
+        // A rename saves the list; the next start must read back the same 30.
+        assert!(rename_split_preset("c0", "Renamed"));
+        init(Some(&dir));
+        assert_eq!(split_presets().len(), 30);
+        assert!(find_split_preset("c29").is_some());
+        assert_eq!(add_split_preset("One more", "https://docs.rs", "https://claude.ai"), Err(SplitError::Full));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn split_add_reports_a_failed_write_and_keeps_nothing() {
+        let dir = std::env::temp_dir().join(format!("lite-splits-ro-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        // split.json is a folder: the write (a rename onto it) fails.
+        std::fs::create_dir_all(dir.join("split.json")).unwrap();
+        init(Some(&dir));
+        let before = split_presets().len();
+        assert_eq!(add_split_preset("Docs", "https://docs.rs", "https://claude.ai"), Err(SplitError::NotSaved));
+        assert_eq!(split_presets().len(), before);
+        // With no profile (Incognito) memory-only saving still works.
+        init(None);
+        assert!(add_split_preset("Docs", "https://docs.rs", "https://claude.ai").is_ok());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

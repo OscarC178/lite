@@ -502,8 +502,8 @@ pub fn command(args: &[String]) -> Value {
 }
 
 /// prod4 (fault 5Q): the words of a search-engine results address for the common
-/// engines (DuckDuckGo, Google, Bing, Brave, Ecosia, Startpage, Yahoo, Wikipedia's
-/// search), else None. Used for addresses an agent opens (`open`, `look`, `steps`).
+/// engines (DuckDuckGo, Google, Bing, Brave, Ecosia, Kagi, Perplexity, Startpage, Yahoo,
+/// Wikipedia's search: every engine Home can be set to, prefs.rs), else None. Used for addresses an agent opens (`open`, `look`, `steps`).
 pub fn search_words_of(url: &str) -> Option<String> {
     let u = glib::Uri::parse(url, glib::UriFlags::NONE).ok()?;
     let host = u.host()?.to_lowercase();
@@ -511,7 +511,7 @@ pub fn search_words_of(url: &str) -> Option<String> {
     let path = u.path().to_string();
     let key = if host == "duckduckgo.com" {
         "q"
-    } else if (host.starts_with("google.") || host == "bing.com" || host == "search.brave.com" || host == "ecosia.org") && path.starts_with("/search") {
+    } else if (host.starts_with("google.") || host == "bing.com" || host == "search.brave.com" || host == "ecosia.org" || host == "kagi.com" || host == "perplexity.ai") && path.starts_with("/search") {
         "q"
     } else if host.ends_with("startpage.com") {
         "query"
@@ -690,6 +690,10 @@ mod tests {
         assert_eq!(search_words_of("https://www.google.com/search?q=rust&hl=en").as_deref(), Some("rust"));
         assert_eq!(search_words_of("https://www.bing.com/search?q=premier+league+table").as_deref(), Some("premier league table"));
         assert_eq!(search_words_of("https://en.wikipedia.org/w/index.php?search=London+bridge&title=Special:Search").as_deref(), Some("London bridge"));
+        // The two other engines Home can be set to (prefs.rs).
+        assert_eq!(search_words_of("https://kagi.com/search?q=quiet+keyboards").as_deref(), Some("quiet keyboards"));
+        assert_eq!(search_words_of("https://www.perplexity.ai/search?q=low%20memory%20browser").as_deref(), Some("low memory browser"));
+        assert_eq!(search_words_of("https://kagi.com/settings?q=x"), None);
         assert_eq!(search_words_of("https://www.bbc.co.uk/news?q=x"), None);
         assert_eq!(search_words_of("https://duckduckgo.com/"), None);
     }

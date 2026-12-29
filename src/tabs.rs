@@ -529,6 +529,9 @@ pub struct Tab {
     pub opener: Option<u32>,
     /// A real pop-up (LITE_POPUP_OPENER): its page and its opener's know each other.
     pub popup: bool,
+    /// A pop-up opened from the split pane: WebKit made its view in the split pane's own
+    /// web process (related-view), so that process must never be ended for this tab.
+    pub shares_split_process: bool,
     /// The tabs tied together by real pop-ups (the first opener's number). They share one web
     /// process, so none of them sleeps, freezes or has its process ended while another lives.
     pub group: Option<u32>,
@@ -1153,6 +1156,7 @@ impl App {
             session_keep: false,
             opener: None,
             popup: false,
+            shares_split_process: false,
             group: None,
             opener_asked: None,
             foreign_nav: None,
@@ -2310,9 +2314,7 @@ impl App {
             if m["t"] == "blocked" {
                 let is_human = a.with(id, |t| t.owner.is_none() && t.signin.is_none()).unwrap_or(false);
                 if is_human {
-                    let kind = m["kind"].as_str().unwrap_or("");
-                    let n = m["n"].as_u64().unwrap_or(1).clamp(1, 50);
-                    crate::stats::inc(kind, n);
+                    crate::stats::count_message(&m);
                 }
                 return;
             }
@@ -2395,7 +2397,12 @@ impl App {
         if is_human && !crate::signed::agent_only() {
             ucm.add_script(&UserScript::for_world(
                 crate::onepass::INLINE_JS,
-                UserContentInjectedFrames::AllFrames,
+                // Top frame only. Messages from the picker carry no frame identity that
+                // WebKit vouches for, answers and fills go to the main frame, and logins
+                // are matched against the tab's own address; a picker inside an iframe
+                // could only ever show an empty list, and must never be offered the
+                // embedding site's logins.
+                UserContentInjectedFrames::TopFrame,
                 UserScriptInjectionTime::End,
                 WORLD,
                 &[],
@@ -3028,8 +3035,12 @@ impl App {
                                         }
                                         let l_url = crate::ui::to_url(&left);
                                         let r_url = crate::ui::to_url(&right);
-                                        let _ = crate::bookmarks::add_split_preset(&name, &l_url, &r_url);
+                                        let added = crate::bookmarks::add_split_preset(&name, &l_url, &r_url);
                                         crate::ui::push_home_update(&a);
+                                        // Tell Home whether it was kept: it clears the form only on success.
+                                        let msg = serde_json::to_string(added.as_ref().err().map(|e| e.message()).unwrap_or("")).unwrap_or_else(|_| "\"\"".into());
+                                        let js = format!("window.liteHome && window.liteHome.splitAdded({}, {msg});", added.is_ok());
+                                        wv.evaluate_javascript(&js, None, None, None::<&gtk4::gio::Cancellable>, |_| {});
                                     }
                                     _ => {}
                                 }
@@ -4202,6 +4213,7 @@ const SPLIT_PING_ID: u32 = u32::MAX - 1;
     pub fn shutdown(&self) -> ! {
         // prod1 (history): write any change not yet saved.
         crate::history::save_now();
+        crate::stats::flush();
         crate::session::mark_clean(); // prod3
         if let Some(cg) = &self.cg {
             let ids: Vec<u32> = self.tabs.borrow().iter().chain(self.closing.borrow().iter()).map(|t| t.id).collect();
@@ -4276,7 +4288,10 @@ const SPLIT_PING_ID: u32 = u32::MAX - 1;
     /// Does tab `t` share its web process with another living tab, as pop-up or opener?
     fn tied(&self, t: &Tab) -> bool {
         let other = |o: &Tab| o.id != t.id && o.group == t.group && o.view.is_some() && matches!(o.state, State::Awake | State::Frozen);
-        t.group.is_some() && (self.tabs.borrow().iter().any(other) || self.closing.borrow().iter().any(other))
+        // A split-pane pop-up shares the pane's process; the pane is not a Tab and the
+        // pop-up has no group, so it is tied by its flag. (Closing, sleeping or freezing
+        // it must leave the process to the pane; with no page left WebKit ends it itself.)
+        t.shares_split_process || (t.group.is_some() && (self.tabs.borrow().iter().any(other) || self.closing.borrow().iter().any(other)))
     }
 
     fn tied_id(&self, id: u32) -> bool {
@@ -4347,6 +4362,7 @@ const SPLIT_PING_ID: u32 = u32::MAX - 1;
         let id = self.tab_record(first);
         self.with(id, |t| {
             t.popup = true;
+            t.shares_split_process = true;
             t.plain_open = false;
             t.hidden_since = Some(Instant::now());
         });
@@ -6476,6 +6492,9 @@ impl App {
         s.set_enable_write_console_messages_to_stdout(b.enables_write_console_messages_to_stdout());
         // prod2: camera/microphone access (off unless LITE_PROD2=off, see main.rs).
         s.set_enable_media_stream(b.enables_media_stream());
+        // Linux only, like the override in main.rs: the Mac adapter (src/wk.rs) has no
+        // user-agent setting and keeps WKWebView's own.
+        #[cfg(target_os = "linux")]
         if let Some(ua) = b.user_agent() {
             s.set_user_agent(Some(&ua));
         }

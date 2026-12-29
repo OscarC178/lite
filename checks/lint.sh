@@ -62,7 +62,11 @@ cargo clippy --release -j1 -- -A clippy::all -D clippy::correctness -D clippy::s
 echo "PASS cargo clippy"
 
 echo "=== 5. Public-repo hygiene check ==="
-BAD_HOME="$(git grep -nE '/home/[a-zA-Z0-9._-]+' -- ':!checks/lint.sh' | grep -vE '(/home/(user|username|x)(/|$|\)|`|\.)|https?://[^ ]+/home/|file:///?home/)' || true)"
+# Every /home/<name> is checked on its own (one allowed path on a line does not excuse
+# another). Allowed: the placeholder names user, username and x, and /home/ inside the
+# path of a web address, and a literal "/home/..." in help text. file:///home/<name> is a real home path and is reported.
+HOME_HITS="$(git grep -noE "(https?://[^[:space:]\"'<>)]*)?/home/[a-zA-Z0-9._-]+" -- ':!checks/lint.sh' || true)"
+BAD_HOME="$(printf '%s\n' "$HOME_HITS" | grep -vE '^[^:]+:[0-9]+:https?://' | grep -vE '/home/((user|username|x)\.*|\.+)$' | grep -v '^$' || true)"
 BAD_COAUTH="$(git grep -niE 'co-authored-by:' -- ':!checks/lint.sh' || true)"
 if [[ -n "$BAD_HOME" || -n "$BAD_COAUTH" ]]; then
   echo "FAIL hygiene check:"

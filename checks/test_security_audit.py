@@ -9,9 +9,13 @@
 """
 import http.server, json, os, re, shutil, socket, subprocess as sp, sys, tempfile, threading, time
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import launch  # noqa: E402
+
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LITE_BIN = os.environ.get("LITE_BIN", os.path.join(REPO_ROOT, "target/release/lite"))
 LITECTL = os.environ.get("LITECTL", os.path.join(REPO_ROOT, "target/release/litectl"))
+PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
 UNIT = "lite-security-audit-test"
 RO_SECRET = "SuperSecretReadOnly-991!"
 
@@ -120,6 +124,23 @@ def main():
     )
     check("CWE-59: run-headless.sh refuses planted symlink sway.pid", r_hl.returncode == 1, (r_hl.returncode, r_hl.stderr))
 
+    # "link/" names the folder a symlink points at: it must be refused like "link", and
+    # the folder behind it must keep its permissions.
+    target_dir = os.path.join(tmp, "someone-elses")
+    os.makedirs(target_dir, mode=0o755)
+    os.chmod(target_dir, 0o755)
+    os.symlink(target_dir, os.path.join(tmp, "rt-link"))
+    r_slash = sp.run(
+        [os.path.join(REPO_ROOT, "cloud/run-headless.sh"), "--", "true"],
+        env=dict(os.environ, XDG_RUNTIME_DIR=os.path.join(tmp, "rt-link") + "/"),
+        capture_output=True, text=True,
+    )
+    check(
+        "CWE-59: run-headless.sh refuses a symlinked folder given with a trailing slash",
+        r_slash.returncode == 1 and (os.stat(target_dir).st_mode & 0o777) == 0o755,
+        (r_slash.returncode, r_slash.stderr, oct(os.stat(target_dir).st_mode & 0o777)),
+    )
+
     # 2. Live browser checks (CWE-61, CWE-209, CWE-863, symlink shot).
     hidden = os.path.join(tmp, ".secret.txt")
     open(hidden, "w").write("secret-content")
@@ -127,9 +148,9 @@ def main():
     os.symlink(hidden, link)
 
     stop_unit()
+    launcher = None
     try:
-        sp.run([
-            "systemd-run", "--user", "--unit", UNIT, "--quiet",
+        launcher = launch.start(UNIT, [
             "--setenv=WAYLAND_DISPLAY=" + os.environ.get("WAYLAND_DISPLAY", ""),
             "--setenv=GDK_BACKEND=" + os.environ.get("GDK_BACKEND", "wayland"),
             "--setenv=XDG_RUNTIME_DIR=" + os.environ.get("XDG_RUNTIME_DIR", ""),
@@ -137,8 +158,7 @@ def main():
             "--setenv=LITE_PROFILE=" + prof,
             "--setenv=LITE_DOWNLOAD_DIR=" + dl,
             "--setenv=LITE_HOME=off",
-            LITE_BIN, url,
-        ], check=True)
+        ], [LITE_BIN, url])
         for _ in range(40):
             if os.path.exists(sock):
                 try:
@@ -184,9 +204,33 @@ def main():
             r_tx,
         )
 
+        # The window screenshot works at all (no session), so a refusal below is the
+        # guard and not a renderer that cannot draw.
+        free_png = os.path.join(tmp, "free-win.png")
+        r_free = sock_call(sock, "ui-shot", free_png)
+        free_bytes = b""
+        if os.path.exists(free_png):
+            with open(free_png, "rb") as f:
+                free_bytes = f.read()
+        check(
+            "ui-shot with no session writes a PNG",
+            r_free.get("ok") is True and free_bytes.startswith(PNG_MAGIC),
+            r_free,
+        )
+        # Session `bot` needs a tab of its own: without one the router answers
+        # "no tab yet" before the ui-shot guard is ever reached.
+        r_open = sock_call(sock, "open", url, session="bot")
+        check("agent session `bot` has its own tab", r_open.get("ok") is True, r_open)
+        time.sleep(1.0)
+
         # CWE-863: agent session cannot call ui-shot or ui-tab.
         shot_out = os.path.join(tmp, "agent-win.png")
         r_uishot = sock_call(sock, "ui-shot", shot_out, session="bot")
+        check(
+            "CWE-863: the ui-shot refusal is the guard, not a missing tab",
+            "no tab yet" not in json.dumps(r_uishot),
+            r_uishot,
+        )
         check(
             "CWE-863: agent session refused ui-shot",
             r_uishot.get("ok") is False and not os.path.exists(shot_out),
@@ -196,17 +240,30 @@ def main():
         check("CWE-863: agent session refused ui-tab", r_uitab.get("ok") is False, r_uitab)
 
         # CWE-59: symlink target refused by shot & ui-shot.
+        # The victim is a real PNG: `shot` also refuses to replace a file that is not a
+        # picture, and that older rule would hide a missing symlink check.
+        ok_png = os.path.join(tmp, "page.png")
+        r_shot_ok = sock_call(sock, "shot", ok_png)
+        check("shot to a plain path writes a PNG", r_shot_ok.get("ok") is True and os.path.exists(ok_png), r_shot_ok)
+        png_victim = os.path.join(tmp, "victim.png")
+        with open(png_victim, "wb") as f:
+            f.write(free_bytes or PNG_MAGIC)
+        with open(png_victim, "rb") as f:
+            before = f.read()
         sym_png = os.path.join(tmp, "link.png")
-        os.symlink(victim, sym_png)
+        os.symlink(png_victim, sym_png)
         r_shot_sym = sock_call(sock, "shot", sym_png)
         r_uishot_sym = sock_call(sock, "ui-shot", sym_png)
+        with open(png_victim, "rb") as f:
+            after = f.read()
         check(
             "CWE-59: shot & ui-shot refuse symlink targets",
-            r_shot_sym.get("ok") is False and r_uishot_sym.get("ok") is False and open(victim).read() == "keep",
+            r_shot_sym.get("ok") is False and r_uishot_sym.get("ok") is False and after == before,
             (r_shot_sym, r_uishot_sym),
         )
     finally:
         stop_unit()
+        launch.reap(launcher)
         shutil.rmtree(tmp, ignore_errors=True)
 
     print(f"\nSUMMARY: {passed}/{passed + failed} passed")

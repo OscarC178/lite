@@ -19,6 +19,9 @@ here="$(cd "$(dirname "$0")/.." && pwd)"
 # Create or verify a private 0700 directory owned by the current user, never following symlinks (CWE-59).
 ensure_private_dir() {
   local d="$1"
+  # "link/" names the folder a symlink points at, so -L would say "not a link". Drop
+  # trailing separators (keeping a bare "/") before any check.
+  while [ "${#d}" -gt 1 ] && [ "${d%/}" != "$d" ]; do d="${d%/}"; done
   if [ -L "$d" ]; then
     echo "run-headless: refusing symlinked directory: $d" >&2
     exit 1

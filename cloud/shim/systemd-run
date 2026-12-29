@@ -69,6 +69,15 @@ base=("PATH=$PATH" "HOME=${HOME:-/root}" "USER=${USER:-root}" "LANG=${LANG:-C.UT
 for v in https_proxy HTTPS_PROXY no_proxy NO_PROXY SSL_CERT_FILE; do
   [ -n "${!v:-}" ] && base+=("$v=${!v}")
 done
+# The PID file's temporary name is made before the command starts: a failure here must
+# not leave a running command that `systemctl stop` cannot find.
+tmp_pid=$(mktemp "$state/.pid.XXXXXX") || {
+  echo "systemd-run shim: cannot make a pid file in $state" >&2
+  rmdir "$cg" 2>/dev/null
+  [ -n "$memcg" ] && rmdir "$memcg" 2>/dev/null
+  exit 1
+}
+chmod 600 "$tmp_pid"
 (
   echo "$BASHPID" > "$cg/cgroup.procs" || exit 1
   [ -n "$memcg" ] && echo "$BASHPID" > "$memcg/cgroup.procs"
@@ -76,8 +85,6 @@ done
     bash -c 'mount -t cgroup2 none /sys/fs/cgroup && exec "$@"' start "$@"
 ) &
 pid=$!
-tmp_pid=$(mktemp "$state/.pid.XXXXXX") || exit 1
-chmod 600 "$tmp_pid"
 printf '%s\n' "$pid" > "$tmp_pid"
 mv -f "$tmp_pid" "$pidfile"
 trap 'kill -TERM "$pid" 2>/dev/null' TERM INT

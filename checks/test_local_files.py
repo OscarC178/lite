@@ -13,6 +13,9 @@ Uses LITE_BIN / LITECTL env vars (default target/release next to repo root).
 """
 import json, os, shutil, socket, subprocess as sp, sys, tempfile, time
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import launch  # noqa: E402
+
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LITE_BIN = os.environ.get("LITE_BIN", os.path.join(REPO_ROOT, "target/release/lite"))
 LITECTL = os.environ.get("LITECTL", os.path.join(REPO_ROOT, "target/release/litectl"))
@@ -126,10 +129,10 @@ def main():
         LITE_HOME="on",
     )
     stop_unit()
+    launcher = None
     try:
         # 1. CLI startup with raw path containing spaces and '#'.
-        cmd = [
-            "systemd-run", "--user", "--unit", UNIT, "--quiet",
+        launcher = launch.start(UNIT, [
             "--setenv=WAYLAND_DISPLAY=" + env.get("WAYLAND_DISPLAY", ""),
             "--setenv=GDK_BACKEND=" + env.get("GDK_BACKEND", "wayland"),
             "--setenv=XDG_RUNTIME_DIR=" + env.get("XDG_RUNTIME_DIR", ""),
@@ -138,9 +141,7 @@ def main():
             "--setenv=LITE_DOWNLOAD_DIR=" + dl,
             "--setenv=LITE_ALLOW_FILE=off",
             "--setenv=LITE_HOME=on",
-            LITE_BIN, page1,
-        ]
-        sp.run(cmd, check=True)
+        ], [LITE_BIN, page1])
         ok = wait_for_sock(sock)
         check("lite started on hidden display", ok, sock)
         if not ok:
@@ -217,6 +218,7 @@ def main():
         )
     finally:
         stop_unit()
+        launch.reap(launcher)
         shutil.rmtree(tmp, ignore_errors=True)
 
     print(f"\nSUMMARY: {passed}/{passed + failed} passed")

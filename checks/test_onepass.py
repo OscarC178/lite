@@ -6,6 +6,10 @@ Runs against a stand-in HTTP login form on an isolated headless display.
 """
 import http.server, json, os, shutil, socket, stat, subprocess as sp, sys, tempfile, threading, time, urllib.parse
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import launch  # noqa: E402
+from realinput import Input  # noqa: E402
+
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LITE_BIN = os.environ.get("LITE_BIN", os.path.join(REPO_ROOT, "target/release/lite"))
 LITECTL = os.environ.get("LITECTL", os.path.join(REPO_ROOT, "target/release/litectl"))
@@ -30,7 +34,15 @@ class H(http.server.BaseHTTPRequestHandler):
                 "<label>Password</label><input id=p name=password type=password placeholder='Password'>"
                 "<button id=go type=submit>Sign in</button>"
                 "</form></div>"
-            ).encode()
+            )
+            if "attack" in self.path:
+                # A hostile page: its own script keeps sending an Enter keydown to the
+                # email field, hoping the open 1Password picker takes it for the person's.
+                body += (
+                    "<script>setInterval(function(){var u=document.getElementById('u');"
+                    "u.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));},250);</script>"
+                )
+            body = body.encode()
         elif self.path.startswith("/gmail-step1"):
             body = (
                 "<!doctype html><meta charset=utf-8><title>Sign in - Email</title>"
@@ -206,9 +218,9 @@ def main():
     )
     sock = os.path.join(rt, "ctl.sock")
     stop_unit()
+    launcher = None
     try:
-        sp.run([
-            "systemd-run", "--user", "--unit", UNIT, "--quiet",
+        launcher = launch.start(UNIT, [
             "--setenv=WAYLAND_DISPLAY=" + env.get("WAYLAND_DISPLAY", ""),
             "--setenv=GDK_BACKEND=" + env.get("GDK_BACKEND", "wayland"),
             "--setenv=XDG_RUNTIME_DIR=" + env.get("XDG_RUNTIME_DIR", ""),
@@ -219,8 +231,7 @@ def main():
             "--setenv=LITE_OP_BIN=" + mock_op,
             "--setenv=LITE_1PASSWORD_CONFIG=" + cfg,
             "--setenv=LITE_BLOCKED_SITES=" + blocked,
-            LITE_BIN, login_url,
-        ], check=True)
+        ], [LITE_BIN, login_url])
         for _ in range(40):
             if os.path.exists(sock):
                 try:
@@ -289,6 +300,13 @@ def main():
         # 7. Human tab inline 1Password dropdown on single-step /login (no toolbar click needed).
         sock_call(sock, "open", login_url)
         time.sleep(1.3)
+        # A real click on the page first (before any picker is open): it gives the page
+        # the window's keyboard, so the real Enter below reaches it.
+        # Bottom left, on the page's empty background: the pointer must not rest over the
+        # picker, whose rows select themselves under it.
+        keys = Input()
+        keys.click(150, 660)
+        time.sleep(0.4)
         # Focus/click the email field (#u) — inline dropdown must open right underneath.
         sock_call(sock, "click", "Email")
         time.sleep(0.9)
@@ -302,8 +320,9 @@ def main():
         if os.environ.get("LITE_1P_SHOT_DIR"):
             os.makedirs(os.environ["LITE_1P_SHOT_DIR"], exist_ok=True)
             sock_call(sock, "ui-shot", os.path.join(os.environ["LITE_1P_SHOT_DIR"], "lite-1p-inline.png"))
-        # Press Enter while #u is empty and dropdown is open to trigger one-click/Enter autofill.
-        sock_call(sock, "press", "Enter")
+        # A real Enter (hidden screen's virtual keyboard) while #u is empty and the
+        # dropdown is open triggers the autofill.
+        keys.key("enter")
         time.sleep(0.9)
         q_closed = sock_call(sock, "query", "#lite-1p-host", "--attrs")
         _, snap_h = run_ctl(env, "snapshot")
@@ -318,16 +337,34 @@ def main():
         if os.environ.get("LITE_1P_SHOT_DIR"):
             sock_call(sock, "ui-shot", os.path.join(os.environ["LITE_1P_SHOT_DIR"], "lite-1p-filled.png"))
 
+        # 7c. CWE-807: an Enter made by the page's own script must not release
+        # credentials; only a key the person pressed may. The page sends one every 250 ms.
+        sock_call(sock, "open", login_url + "?attack=1")
+        time.sleep(1.3)
+        sock_call(sock, "click", "Email")
+        time.sleep(1.6)
+        q_att = sock_call(sock, "query", "#lite-1p-host", "--attrs")
+        _, snap_att = run_ctl(env, "snapshot")
+        check(
+            "7c: a script-made Enter does not autofill (picker open with items, field still empty)",
+            "data-state=open" in " ".join(q_att.get("found") or [])
+            and "data-count=3" in " ".join(q_att.get("found") or [])
+            and "agent@example.org" not in snap_att and SECRET not in snap_att,
+            (q_att, snap_att[:300]),
+        )
+
         # 8. Gmail-style two-step login: email step ignores search box, password step ignores note box.
         SUBMITTED.clear()
         sock_call(sock, "open", f"http://127.0.0.1:{port}/gmail-step1")
         time.sleep(1.1)
+        keys.click(150, 660)
+        time.sleep(0.3)
         sock_call(sock, "click", "Email or phone")
         time.sleep(0.8)
         g1_pop = sock_call(sock, "query", "#lite-1p-host", "--attrs")
         if os.environ.get("LITE_1P_SHOT_DIR"):
             sock_call(sock, "ui-shot", os.path.join(os.environ["LITE_1P_SHOT_DIR"], "lite-1p-gmail-step1.png"))
-        sock_call(sock, "press", "Enter")
+        keys.key("enter")
         time.sleep(0.8)
         _, snap_g1 = run_ctl(env, "snapshot")
         check(
@@ -339,10 +376,12 @@ def main():
         )
         sock_call(sock, "click", "Next")
         time.sleep(1.1)
+        keys.click(150, 660)
+        time.sleep(0.3)
         sock_call(sock, "click", "Enter your password")
         time.sleep(0.8)
         g2_pop = sock_call(sock, "query", "#lite-1p-host", "--attrs")
-        sock_call(sock, "press", "Enter")
+        keys.key("enter")
         time.sleep(0.8)
         sock_call(sock, "click", "Sign in")
         time.sleep(0.9)
@@ -377,6 +416,7 @@ def main():
         )
     finally:
         stop_unit()
+        launch.reap(launcher)
         shutil.rmtree(tmp, ignore_errors=True)
 
     print(f"\nSUMMARY: {passed}/{passed + failed} passed")

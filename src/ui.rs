@@ -962,6 +962,8 @@ pub fn open_new_tab(a: &App) {
     if crate::home::enabled() && crate::prefs::focus_main_search() && u != "about:blank" {
         a.with(id, |t| t.focus_home_search = true);
     } else {
+        // Shown first: the tab left behind may have been Home with the bar hidden.
+        a.addr.set_visible(true);
         a.addr.grab_focus();
     }
 }
@@ -1037,10 +1039,13 @@ pub fn current_is_home(a: &App) -> bool {
 
 /// Hide the top address bar, bookmark star, reader button, and bookmark strip on the Home page.
 pub fn sync_home_chrome(a: &App, on_home: bool) {
-    a.addr.set_visible(!on_home);
+    // With "new tab focus: address bar" chosen the bar stays on Home: it is where the
+    // cursor is put (open_new_tab), and Home leaves its own search box unfocused then.
+    let hide_addr = on_home && crate::prefs::focus_main_search();
+    a.addr.set_visible(!hide_addr);
     ADDR_SPACER.with(|s| {
         if let Some(w) = s.borrow().as_ref() {
-            w.set_visible(on_home);
+            w.set_visible(hide_addr);
         }
     });
     STAR_BTN.with(|s| {
@@ -1900,7 +1905,11 @@ fn menu_button(app: &Rc<App>) {
                 b.connect_clicked(move |_| {
                     crate::prefs::set_new_tab_focus(val);
                     if let Some(p) = pw2.upgrade() { p.popdown(); }
-                    if let Some(a) = m.upgrade() { push_home_update(&a); }
+                    if let Some(a) = m.upgrade() {
+                        push_home_update(&a);
+                        // The address bar shows or hides on Home with this choice, at once.
+                        sync_home_chrome(&a, current_is_home(&a));
+                    }
                 });
                 focus_row.append(&b);
             }
@@ -2071,14 +2080,28 @@ pub fn launch_incognito() {
             }
         }
         cmd.arg("--").arg(&exe).arg("--incognito");
-        if cmd.spawn().is_ok() {
+        // A started launcher is not a started window: systemd-run exits with an error
+        // when there is no user manager or the unit is refused. It is waited for off the
+        // GTK thread (and so collected), and the plain start is used if it failed.
+        if let Ok(mut launcher) = cmd.spawn() {
+            let (exe2, rt2) = (exe.clone(), rt.clone());
+            std::thread::spawn(move || {
+                if !launcher.wait().map(|st| st.success()).unwrap_or(false) {
+                    launch_incognito_direct(&exe2, &rt2);
+                }
+            });
             return;
         }
     }
 
+    launch_incognito_direct(&exe, &rt);
+}
+
+/// Start the Incognito window as a plain child, with no unit and no memory cap of its own.
+fn launch_incognito_direct(exe: &std::path::Path, rt: &str) {
     let _ = std::process::Command::new(exe)
         .arg("--incognito")
-        .env("LITE_RUNTIME_DIR", &rt)
+        .env("LITE_RUNTIME_DIR", rt)
         .env("LITE_CG_DISABLE", "1")
         .env_remove("LITE_SESSION")
         .env_remove("LITE_CG_UNIT")
@@ -2157,7 +2180,8 @@ pub fn toggle_split(a: &App, url: Option<&str>) {
         ucm.register_script_message_handler("lite", Some(crate::tabs::WORLD));
         ucm.add_script(&webkit6::UserScript::for_world(
             crate::onepass::INLINE_JS,
-            webkit6::UserContentInjectedFrames::AllFrames,
+            // Top frame only: see the note in tabs.rs where the same script is added.
+            webkit6::UserContentInjectedFrames::TopFrame,
             webkit6::UserScriptInjectionTime::End,
             crate::tabs::WORLD,
             &[],
@@ -2175,6 +2199,12 @@ pub fn toggle_split(a: &App, url: Option<&str>) {
         ucm.connect_script_message_received(Some("lite"), move |_, v| {
             let s = v.to_str().to_string();
             let m: serde_json::Value = serde_json::from_str(&s).unwrap_or_default();
+            // The pane carries the same plugin scripts as a tab (Anti-Slop, cookie banner):
+            // what they hide here counts on the Protection Scorecard too.
+            if m["t"] == "blocked" {
+                crate::stats::count_message(&m);
+                return;
+            }
             if let Some(wv) = wv_weak.upgrade() {
                 let _ = crate::onepass::handle_inline_message(&wv, true, &m);
             }
@@ -2257,16 +2287,22 @@ pub fn toggle_split(a: &App, url: Option<&str>) {
             } else {
                 typed
             };
-            if crate::bookmarks::add_split_preset(&name, &left, &right).is_some() {
+            // "Saved!" only when the preset is on disk; otherwise say so on the button
+            // (its tooltip gives the reason) and keep the pop-over open with what was typed.
+            let res = crate::bookmarks::add_split_preset(&name, &left, &right);
+            if res.is_ok() {
                 if let Some(p) = p_save.upgrade() { p.popdown(); }
-                if let Some(b) = b_save.upgrade() {
-                    b.set_label("Saved!");
-                    let bw = b.downgrade();
-                    glib::timeout_add_local_once(std::time::Duration::from_secs(2), crate::control::g0("ui.rs save_split", move || {
-                        if let Some(b) = bw.upgrade() { b.set_label("Save split"); }
-                    }));
-                }
                 push_home_update(&a);
+            }
+            if let Some(b) = b_save.upgrade() {
+                match &res {
+                    Ok(_) => { b.set_label("Saved!"); b.set_tooltip_text(None); }
+                    Err(e) => { b.set_label("Not saved"); b.set_tooltip_text(Some(e.message())); }
+                }
+                let bw = b.downgrade();
+                glib::timeout_add_local_once(std::time::Duration::from_secs(if res.is_ok() { 2 } else { 4 }), crate::control::g0("ui.rs save_split", move || {
+                    if let Some(b) = bw.upgrade() { b.set_label("Save split"); b.set_tooltip_text(None); }
+                }));
             }
         })
     };
@@ -3342,6 +3378,9 @@ fn populate_onepass_popover_opts(a: &Rc<App>, pop: &gtk4::Popover, force: bool, 
                 let wv_w2 = wv_w.clone();
                 let st_w2 = st_w.clone();
                 b.connect_clicked(move |_| {
+                    // Bound to the page shown at the click: if the tab has moved on by the
+                    // time 1Password answers, nothing is filled.
+                    let target = wv_w2.as_ref().and_then(|w| w.upgrade()).and_then(|wv| crate::onepass::bind_fill(&wv));
                     let (tx2, rx2) = std::sync::mpsc::channel::<Result<crate::onepass::Credentials, String>>();
                     let id_bg = id.clone();
                     let v_bg = vname.clone();
@@ -3355,12 +3394,22 @@ fn populate_onepass_popover_opts(a: &Rc<App>, pop: &gtk4::Popover, force: bool, 
                         let Ok(res) = rx2.try_recv() else { return glib::ControlFlow::Continue };
                         match res {
                             Ok(creds) => {
-                                if let Some(wv) = wv_w3.as_ref().and_then(|w| w.upgrade()) {
-                                    let js = crate::onepass::build_fill_js(&creds);
-                                    drop(creds);
-                                    wv.evaluate_javascript(&js, Some(crate::tabs::WORLD), None, None::<&gtk4::gio::Cancellable>, |_| {});
+                                let wv = wv_w3.as_ref().and_then(|w| w.upgrade());
+                                match (wv, target.as_ref()) {
+                                    (Some(wv), Some(t)) if t.still_current(&wv) => {
+                                        let js = crate::onepass::build_fill_js(&creds, t);
+                                        drop(creds);
+                                        wv.evaluate_javascript(&js, Some(crate::tabs::WORLD), None, None::<&gtk4::gio::Cancellable>, |_| {});
+                                        if let Some(p) = pop_w3.upgrade() { p.popdown(); }
+                                    }
+                                    _ => {
+                                        drop(creds);
+                                        if let Some(st) = st_w3.upgrade() {
+                                            st.set_visible(true);
+                                            st.set_text(crate::onepass::STALE_FILL);
+                                        }
+                                    }
                                 }
-                                if let Some(p) = pop_w3.upgrade() { p.popdown(); }
                             }
                             Err(e) => {
                                 if let Some(st) = st_w3.upgrade() {
@@ -3592,7 +3641,18 @@ fn profile_list(a: &App) {
     while let Some(w) = p.list.first_child() {
         p.list.remove(&w);
     }
-    let leases = crate::signed::list_leases();
+    let leases = match crate::signed::list_leases() {
+        Ok(l) => l,
+        Err(e) => {
+            // Unreadable lease file: say so instead of showing an empty list as if none existed.
+            let l = gtk4::Label::new(Some(&format!("Sign-ins could not be listed: {e}")));
+            l.set_xalign(0.0);
+            l.set_wrap(true);
+            l.add_css_class("dim-label");
+            p.list.append(&l);
+            return;
+        }
+    };
     let now = crate::signed::now_secs();
     if leases.is_empty() {
         let l = gtk4::Label::new(Some("None yet"));
@@ -3629,9 +3689,13 @@ fn profile_list(a: &App) {
         let me_auto = a.me.clone();
         auto.connect_toggled(move |cb| {
             let on = cb.is_active();
-            crate::signed::set_auto_renew(&site_auto, on);
-            if let Some(a) = me_auto.upgrade() {
-                a.note(format!("signed-in store: auto-renew {} for {site_auto}", if on { "on" } else { "off" }));
+            match crate::signed::set_auto_renew(&site_auto, on) {
+                Ok(_) => {
+                    if let Some(a) = me_auto.upgrade() {
+                        a.note(format!("signed-in store: auto-renew {} for {site_auto}", if on { "on" } else { "off" }));
+                    }
+                }
+                Err(e) => profile_say(&format!("Auto-renew was not changed: {e}")),
             }
         });
 
@@ -3640,11 +3704,14 @@ fn profile_list(a: &App) {
         let site_ext = site.clone();
         let me_ext = a.me.clone();
         ext.connect_clicked(move |_| {
-            if let Some(updated) = crate::signed::extend_lease(&site_ext, crate::signed::EXTEND_LEASE_SECS / 86_400) {
-                if let Some(a) = me_ext.upgrade() {
-                    profile_list(&a);
-                    profile_say(&format!("Extended {} ({})", updated.site, crate::signed::remaining_label(updated.expires_at, crate::signed::now_secs())));
+            match crate::signed::extend_lease(&site_ext, crate::signed::EXTEND_LEASE_SECS / 86_400) {
+                Ok(updated) => {
+                    if let Some(a) = me_ext.upgrade() {
+                        profile_list(&a);
+                        profile_say(&format!("Extended {} ({})", updated.site, crate::signed::remaining_label(updated.expires_at, crate::signed::now_secs())));
+                    }
                 }
+                Err(e) => profile_say(&format!("Not extended: {e}")),
             }
         });
 
@@ -3704,6 +3771,7 @@ pub fn test_profile(a: &App) -> serde_json::Value {
         }
     }
     let leases: Vec<serde_json::Value> = crate::signed::list_leases()
+        .unwrap_or_default()
         .into_iter()
         .map(|x| serde_json::json!({
             "site": x.site,

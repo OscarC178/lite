@@ -90,28 +90,35 @@
   function collapseChildren(target, hideOn) {
     for (const child of Array.from(target.children)) {
       if (child.classList && child.classList.contains('antislop-placeholder')) continue;
-      if (hideOn) {
-        if (child.dataset.antislopPrevDisplay === undefined) {
-          child.dataset.antislopPrevDisplay = child.style.display || '';
-        }
-        child.style.setProperty('display', 'none', 'important');
-        child.setAttribute('hidden', '');
-      } else {
-        if (child.dataset.antislopPrevDisplay !== undefined) {
-          if (child.dataset.antislopPrevDisplay) child.style.display = child.dataset.antislopPrevDisplay;
-          else child.style.removeProperty('display');
-          delete child.dataset.antislopPrevDisplay;
-        } else {
-          child.style.removeProperty('display');
-        }
-        child.removeAttribute('hidden');
-      }
+      if (hideOn) saveAndHide(child, true);
+      else restoreShown(child);
     }
-    if (hideOn && settings.mode === 'remove') {
-      target.style.setProperty('display', 'none', 'important');
-    } else if (!hideOn) {
-      target.style.removeProperty('display');
+    if (hideOn && settings.mode === 'remove') saveAndHide(target, false);
+    else if (!hideOn) restoreShown(target);
+  }
+
+  // Hide one element, remembering first what the site had set: its inline display (with
+  // its priority) and, for `withAttr`, whether it already carried the `hidden` attribute.
+  function saveAndHide(el, withAttr) {
+    if (el.dataset.antislopPrevDisplay === undefined) {
+      el.dataset.antislopPrevDisplay = el.style.getPropertyValue('display') || '';
+      el.dataset.antislopPrevPrio = el.style.getPropertyPriority('display') || '';
+      if (withAttr) el.dataset.antislopPrevHidden = el.hasAttribute('hidden') ? '1' : '0';
     }
+    el.style.setProperty('display', 'none', 'important');
+    if (withAttr) el.setAttribute('hidden', '');
+  }
+
+  // Put back exactly what saveAndHide found; an element the site itself had hidden stays hidden.
+  function restoreShown(el) {
+    if (el.dataset.antislopPrevDisplay === undefined) return;
+    const prev = el.dataset.antislopPrevDisplay;
+    if (prev) el.style.setProperty('display', prev, el.dataset.antislopPrevPrio || '');
+    else el.style.removeProperty('display');
+    if (el.dataset.antislopPrevHidden === '0') el.removeAttribute('hidden');
+    delete el.dataset.antislopPrevDisplay;
+    delete el.dataset.antislopPrevPrio;
+    delete el.dataset.antislopPrevHidden;
   }
 
   function hide(post, key, reason) {
@@ -222,7 +229,9 @@
     }
 
     // Level 2: heuristic signals.
-    if (!body) return;
+    // Same post, new text that no rule matches any more: show it again.
+    const showIfStale = () => { if (target.dataset.antislopHidden === key) unhide(target); };
+    if (!body) { showIfStale(); return; }
     const result = Signals.score(body, settings.signals);
     if (result.points >= settings.threshold) {
       const names = result.hits.map(h => h.name);
@@ -234,6 +243,7 @@
       });
       return;
     }
+    showIfStale();
     peekBehindMore(post, result.points);
   }
 
@@ -241,7 +251,9 @@
   // and the rest is not in the page. If the preview is already borderline, press the button
   // so the full text gets scored; the observer re-runs evaluate() when the text changes.
   function peekBehindMore(post, previewPoints) {
-    if (!settings.peek || !site.more || post.dataset.antislopPeeked) return;
+    // The marker holds the key of the post that was expanded, so a recycled element
+    // showing a new post can be expanded once more (and each post only once).
+    if (!settings.peek || !site.more || post.dataset.antislopPeeked === post.dataset[PROCESSED]) return;
     if (previewPoints < Math.max(1, settings.threshold - 2)) return;
     let btn = null;
     if (site.moreText) {
@@ -256,7 +268,7 @@
     // A "more" inside a link opens the post rather than expanding it (LinkedIn profile Activity
     // wraps each preview in a link to the post). Pressing it would yank the user off the page.
     if (btn.closest('a[href]')) return;
-    post.dataset.antislopPeeked = '1';
+    post.dataset.antislopPeeked = post.dataset[PROCESSED];
     try { btn.click(); } catch (e) { /* ignore */ }
   }
 
@@ -280,7 +292,10 @@
       for (const n of nodes) {
         if (!n.isConnected) continue;
         // Text may arrive after the post shell; re-check the enclosing post.
-        const post = n.nodeType === 1 && n.closest ? n.closest(site.post.join(',')) : null;
+        // Nested wrappers: scan() only judges the outermost match, so walk up to it.
+        const sel = site.post.join(',');
+        let post = n.nodeType === 1 && n.closest ? n.closest(sel) : null;
+        for (let up = post; up; up = up.parentElement && up.parentElement.closest(sel)) post = up;
         if (post) { delete post.dataset[PROCESSED]; }
         scan(post || n);
       }

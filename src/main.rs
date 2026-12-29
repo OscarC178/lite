@@ -124,8 +124,10 @@ fn main() {
     if wp_limit_mb > 0 {
         let mut net_mps = webkit6::MemoryPressureSettings::new();
         net_mps.set_memory_limit(180);
-        net_mps.set_conservative_threshold(0.55);
+        // Strict first: WebKit only accepts a conservative threshold below the strict one
+        // in force (0.50 by default), so the other order is refused with a GLib critical.
         net_mps.set_strict_threshold(0.80);
+        net_mps.set_conservative_threshold(0.55);
         net_mps.set_kill_threshold(0.0);
         net_mps.set_poll_interval(5.0);
         NetworkSession::set_memory_pressure_settings(&mut net_mps);
@@ -184,8 +186,10 @@ fn main() {
         if wp_limit_mb > 0 {
             let mut mps = webkit6::MemoryPressureSettings::new();
             mps.set_memory_limit(wp_limit_mb);
-            mps.set_conservative_threshold(0.50);
+            // Strict first: WebKit only accepts a conservative threshold below the strict one
+            // in force (0.50 by default), so the other order is refused with a GLib critical.
             mps.set_strict_threshold(0.75);
+            mps.set_conservative_threshold(0.50);
             mps.set_kill_threshold(0.0);
             mps.set_poll_interval(2.0);
             WebContext::builder().memory_pressure_settings(&mps).build()
