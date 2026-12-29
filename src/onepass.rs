@@ -142,6 +142,7 @@ pub struct LoginItem {
 /// Intentionally does NOT implement `Debug` so secrets can never be accidentally logged.
 pub struct Credentials {
     pub username: Option<String>,
+    pub email: Option<String>,
     pub password: Option<String>,
     pub otp: Option<String>,
 }
@@ -797,6 +798,7 @@ pub fn parse_credentials(json_text: &str) -> Result<Credentials, String> {
     let v: Value = serde_json::from_str(json_text).map_err(|e| format!("bad 1Password item detail JSON: {e}"))?;
     let fields = v.get("fields").and_then(|f| f.as_array()).ok_or("item has no fields")?;
     let mut username = None;
+    let mut email = None;
     let mut password = None;
     let mut otp = None;
 
@@ -837,6 +839,12 @@ pub fn parse_credentials(json_text: &str) -> Result<Credentials, String> {
             || label.contains("backup")
             || label.contains("old")
             || label.contains("previous");
+        if email.is_none()
+            && !is_bad_meta
+            && (ftype == "EMAIL" || label.contains("email") || label.contains("e-mail"))
+        {
+            email = Some(s.to_string());
+        }
         if username.is_none()
             && !is_bad_meta
             && (ftype == "EMAIL"
@@ -851,6 +859,15 @@ pub fn parse_credentials(json_text: &str) -> Result<Credentials, String> {
         {
             password = Some(s.to_string());
         }
+    }
+
+    if email.is_none() {
+        if let Some(u) = username.as_ref().filter(|u| u.contains('@')) {
+            email = Some(u.clone());
+        }
+    }
+    if username.is_none() {
+        username = email.clone();
     }
 
     // Pass 3: last-resort CONCEALED field fallback (excluding tokens, keys, PINs, OTPs, secrets).
@@ -882,6 +899,7 @@ pub fn parse_credentials(json_text: &str) -> Result<Credentials, String> {
 
     Ok(Credentials {
         username,
+        email,
         password,
         otp,
     })
@@ -921,6 +939,7 @@ pub fn get_credentials(id: &str, vault: Option<&str>) -> Result<Credentials, Str
 pub fn build_fill_js(creds: &Credentials, target: &FillTarget) -> String {
     let payload = json!({
         "u": creds.username,
+        "e": creds.email,
         "p": creds.password,
         "o": creds.otp,
         "k": target.token,
@@ -949,6 +968,24 @@ pub fn build_fill_js(creds: &Credentials, target: &FillTarget) -> String {
     el.dispatchEvent(new Event('input', {{ bubbles: true }}));
     el.dispatchEvent(new Event('change', {{ bubbles: true }}));
     return true;
+  }}
+  function fieldMeta(i) {{
+    let lbl = '';
+    if (i.id) {{
+      try {{
+        const l = document.querySelector('label[for="' + CSS.escape(i.id) + '"]');
+        if (l) lbl = l.textContent || '';
+      }} catch (_) {{}}
+    }}
+    return [i.name || '', i.id || '', i.placeholder || '', i.getAttribute('aria-label') || '', lbl].join(' ').toLowerCase();
+  }}
+  function isEmailOnlyField(i) {{
+    if (!i) return false;
+    const t = (i.type || 'text').toLowerCase();
+    const ac = (i.autocomplete || '').toLowerCase();
+    if (t === 'email' || ac === 'email') return true;
+    const nm = fieldMeta(i);
+    return /\be-?mail\b/.test(nm) && !/\b(user(name)?|handle|login)\b/.test(nm);
   }}
   function isUserField(i) {{
     const t = (i.type || 'text').toLowerCase();
@@ -1018,7 +1055,10 @@ pub fn build_fill_js(creds: &Credentials, target: &FillTarget) -> String {
     user = scopedInputs.find(isUserField) || allInputs.find(isUserField) || null;
   }}
 
-  const filledUser = !!(d.u && user && setVal(user, d.u));
+  const userVal = (user && isEmailOnlyField(user))
+    ? (d.e || (d.u && d.u.includes('@') ? d.u : null) || d.u)
+    : (d.u || d.e);
+  const filledUser = !!(userVal && user && setVal(user, userVal));
   const filledPass = !!(d.p && pw && setVal(pw, d.p));
   const filledOtp = !!(d.o && otp && setVal(otp, d.o));
   if (active && visible(active)) active.focus();
@@ -1026,8 +1066,10 @@ pub fn build_fill_js(creds: &Credentials, target: &FillTarget) -> String {
     filled_user: filledUser,
     filled_pass: filledPass,
     filled_otp: filledOtp,
-    has_user: !!d.u,
+    has_user: !!(d.u || d.e),
+    has_email: !!d.e,
     has_pass: !!d.p,
+    has_pw_field: !!pw,
     active_is_pw: !!(active && isPasswordField(active))
   }});
 }})({payload})"#
@@ -1186,7 +1228,9 @@ pub fn handle_inline_message(
                                 Ok(val) => {
                                     let p: Value = serde_json::from_str(&val.to_str()).unwrap_or(json!({}));
                                     let any = p["filled_user"] == true || p["filled_pass"] == true || p["filled_otp"] == true;
-                                    if any {
+                                    if p["filled_user"] == true && p["has_pw_field"] == true && p["filled_pass"] == false && p["has_pass"] == false {
+                                        (false, json!("Filled username — this 1Password item has no saved password."))
+                                    } else if any {
                                         (true, Value::Null)
                                     } else if p["stale"] == true {
                                         (false, json!(STALE_FILL))
@@ -1622,11 +1666,26 @@ mod tests {
     }
 
     #[test]
+    fn parse_credentials_keeps_email_alongside_username() {
+        let j = r#"{
+          "fields": [
+            {"purpose":"USERNAME","label":"username","value":"octocat"},
+            {"type":"EMAIL","label":"email address","value":"octocat@example.com"},
+            {"purpose":"PASSWORD","label":"password","value":"s3cret"}
+          ]
+        }"#;
+        let creds = parse_credentials(j).unwrap();
+        assert_eq!(creds.username.as_deref(), Some("octocat"));
+        assert_eq!(creds.email.as_deref(), Some("octocat@example.com"));
+        assert_eq!(creds.password.as_deref(), Some("s3cret"));
+    }
+
+    #[test]
     fn fill_script_checks_its_destination_before_any_secret() {
-        let creds = Credentials { username: Some("ada".into()), password: Some("s3cret".into()), otp: None };
+        let creds = Credentials { username: Some("ada".into()), email: None, password: Some("s3cret".into()), otp: None };
         let js = build_fill_js(&creds, &FillTarget::new("https", "example.org", 42));
         let guard = js.find("toks.delete(d.k)").expect("token check");
-        let first_write = js.find("setVal(user, d.u)").expect("fill call");
+        let first_write = js.find("setVal(user, userVal)").expect("fill call");
         assert!(guard < first_write, "the destination check must come before any fill");
         assert!(js.contains("\"k\":42") && js.contains("\"h\":\"example.org\"") && js.contains("\"s\":\"https\""));
         assert!(js.contains("stale: true"));

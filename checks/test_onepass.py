@@ -73,6 +73,17 @@ class H(http.server.BaseHTTPRequestHandler):
                 "<button id=go2 type=submit>Sign in</button>"
                 "</form></div>"
             ).encode()
+        elif self.path.startswith("/github-login"):
+            body = (
+                "<!doctype html><meta charset=utf-8><title>Sign in to GitHub</title>"
+                "<form method=post action=/submit>"
+                "<label for='login_field'>Username or email address</label>"
+                "<input id='login_field' name='login' type='text' autocomplete='username'>"
+                "<label for='password'>Password</label>"
+                "<input id='password' name='password' type='password' autocomplete='current-password'>"
+                "<button type='submit'>Sign in</button>"
+                "</form>"
+            ).encode()
         else:
             body = b"<!doctype html><title>Home</title><p>Other page</p>"
         self.send_response(200)
@@ -113,7 +124,8 @@ elif args[:2] == ["item", "list"]:
         print(json.dumps([
             {{"id": "a1", "title": "Agent Standin", "additional_information": "agent@example.org", "vault": {{"name": "Lite Agents"}}, "urls": [{{"href": "http://127.0.0.1:{port}/login"}}]}},
             {{"id": "c1", "title": "Concealed Custom", "additional_information": "custom@example.org", "vault": {{"name": "Lite Agents"}}, "urls": [{{"href": "http://127.0.0.1:{port}/login"}}]}},
-            {{"id": "s1", "title": "SSO Only", "additional_information": "sso@example.org", "vault": {{"name": "Lite Agents"}}, "urls": [{{"href": "http://127.0.0.1:{port}/login"}}]}}
+            {{"id": "s1", "title": "SSO Only", "additional_information": "sso@example.org", "vault": {{"name": "Lite Agents"}}, "urls": [{{"href": "http://127.0.0.1:{port}/login"}}]}},
+            {{"id": "g1", "title": "GitHub Both", "additional_information": "octocat", "vault": {{"name": "Lite Agents"}}, "urls": [{{"href": "http://127.0.0.1:{port}/login"}}]}}
         ]))
 elif args[:2] == ["item", "get"]:
     item_id = args[2]
@@ -130,6 +142,12 @@ elif args[:2] == ["item", "get"]:
     elif item_id == "s1":
         print(json.dumps({{"fields": [
             {{"purpose": "USERNAME", "label": "username", "value": "sso@example.org"}}
+        ]}}))
+    elif item_id == "g1":
+        print(json.dumps({{"fields": [
+            {{"purpose": "USERNAME", "label": "username", "value": "octocat"}},
+            {{"type": "EMAIL", "label": "email address", "value": "octocat@example.com"}},
+            {{"purpose": "PASSWORD", "label": "password", "value": "{SECRET}"}}
         ]}}))
     else:
         print(json.dumps({{"fields": [
@@ -314,7 +332,7 @@ def main():
         pop_text = " ".join(q_pop.get("found") or [])
         check(
             "7a: clicking login email input opens inline #lite-1p-host dropdown with matching items",
-            q_pop.get("count") == 1 and "data-state=open" in pop_text and "data-count=3" in pop_text,
+            q_pop.get("count") == 1 and "data-state=open" in pop_text and "data-count=4" in pop_text,
             q_pop,
         )
         if os.environ.get("LITE_1P_SHOT_DIR"):
@@ -348,7 +366,7 @@ def main():
         check(
             "7c: a script-made Enter does not autofill (picker open with items, field still empty)",
             "data-state=open" in " ".join(q_att.get("found") or [])
-            and "data-count=3" in " ".join(q_att.get("found") or [])
+            and "data-count=4" in " ".join(q_att.get("found") or [])
             and "agent@example.org" not in snap_att and SECRET not in snap_att,
             (q_att, snap_att[:300]),
         )
@@ -405,6 +423,33 @@ def main():
             "8c: custom CONCEALED password item fills both username & password",
             rc_c == 0 and got_c.get("username") == ["custom@example.org"] and got_c.get("password") == [SECRET],
             (rc_c, out_c, got_c),
+        )
+
+        # 8d. Item with BOTH username ("octocat") and email ("octocat@example.com"):
+        # email-only field gets email, GitHub-style username-or-email field gets username.
+        SUBMITTED.clear()
+        run_ctl(env, "open", login_url, session="bot")
+        time.sleep(1.0)
+        rc_em, out_em = run_ctl(env, "autofill", "GitHub Both", session="bot")
+        run_ctl(env, "click", "Sign in", session="bot")
+        time.sleep(0.8)
+        got_em = SUBMITTED[-1] if SUBMITTED else {}
+        check(
+            "8d: email-only login input receives email (not username) plus password",
+            rc_em == 0 and got_em.get("username") == ["octocat@example.com"] and got_em.get("password") == [SECRET],
+            (rc_em, out_em, got_em),
+        )
+        SUBMITTED.clear()
+        run_ctl(env, "open", f"http://127.0.0.1:{port}/github-login", session="bot")
+        time.sleep(1.0)
+        rc_gh, out_gh = run_ctl(env, "autofill", "GitHub Both", session="bot")
+        run_ctl(env, "click", "Sign in", session="bot")
+        time.sleep(0.8)
+        got_gh = SUBMITTED[-1] if SUBMITTED else {}
+        check(
+            "8e: GitHub-style username-or-email field receives username plus password",
+            rc_gh == 0 and got_gh.get("login") == ["octocat"] and got_gh.get("password") == [SECRET],
+            (rc_gh, out_gh, got_gh),
         )
 
         # 9. Confirm zero passwords written to disk in 1password.json.
