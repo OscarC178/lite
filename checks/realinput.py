@@ -12,11 +12,26 @@ MODS = {"shift": (42, 1), "ctrl": (29, 4), "alt": (56, 8)}
 
 class Input:
     def __init__(self, w=1280, h=720, layout=("gb", "mac")):
-        d = os.environ["WAYLAND_DISPLAY"]
-        assert d != "wayland-1", "not on a person's own screen"
+        d = os.environ.get("WAYLAND_DISPLAY", "")
+        assert d and d not in ("wayland-0", "wayland-1"), f"not on a person's own screen ({d!r})"
         self.w, self.h, self.n, self.at = w, h, 2, (0, 0)
         self.s = socket.socket(socket.AF_UNIX); self.s.connect(os.environ["XDG_RUNTIME_DIR"] + "/" + d); self.s.settimeout(2)
-        reg = self.new(); self.send(1, 1, struct.pack("I", reg)); names = self.sync(reg)
+        # Confirm the connected Wayland compositor is genuinely headless before sending input.
+        pid = struct.unpack("3i", self.s.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i")))[0]
+        env_headless = False
+        try:
+            with open(f"/proc/{pid}/environ", "rb") as ef:
+                env_headless = b"WLR_BACKENDS=headless" in ef.read().split(b"\0")
+                assert env_headless, f"refusing non-headless Wayland compositor pid={pid} ({d})"
+        except PermissionError:
+            pass
+        reg = self.new(); self.send(1, 1, struct.pack("I", reg)); names, outs = self.sync(reg)
+        if not env_headless:
+            # Hardened sway hides /proc/<pid>/environ (0400 root); verify via wl_output v4 names.
+            out_names = self._output_names(reg, outs)
+            assert out_names and all(n.startswith("HEADLESS-") for n in out_names), (
+                f"refusing non-headless Wayland outputs {out_names!r} on {d} (pid={pid})"
+            )
         def bind(iface):
             i, b = self.new(), iface.encode() + b"\0"
             self.send(reg, 0, struct.pack("II", names[iface], len(b)) + b.ljust(-(-len(b) // 4) * 4, b"\0") + struct.pack("II", 1, i)); return i
@@ -34,17 +49,46 @@ class Input:
         m = struct.pack("II", obj, (len(args) + 8) << 16 | op) + args
         self.s.sendmsg([m], [(socket.SOL_SOCKET, socket.SCM_RIGHTS, array.array("i", [fd]))] if fd is not None else [])
 
-    def sync(self, reg=0):
-        """Wait until the compositor has done all of it; the names it offered on `reg`."""
-        cb = self.new(); self.send(1, 0, struct.pack("I", cb)); buf, names = b"", {}
+    def _output_names(self, reg, outs):
+        if not outs:
+            return []
+        ids = {}
+        for gname, gver in outs:
+            i = self.new()
+            b = b"wl_output\0"
+            self.send(reg, 0, struct.pack("II", gname, len(b)) + b.ljust(-(-len(b) // 4) * 4, b"\0") + struct.pack("II", min(gver, 4), i))
+            ids[i] = None
+        cb = self.new(); self.send(1, 0, struct.pack("I", cb)); buf = b""
         while True:
             while len(buf) >= 8:
                 obj, x = struct.unpack("II", buf[:8]); size, op = x >> 16, x & 0xffff
                 if len(buf) < size: break
                 a, buf = buf[8:size], buf[size:]
                 if obj == 1 and op == 0: raise OSError("Wayland: " + repr(a))
-                if obj == reg and op == 0: n, l = struct.unpack("II", a[:8]); names[a[8:7 + l].decode()] = n
-                if obj == cb: return names
+                if obj in ids and op == 4:
+                    l = struct.unpack("I", a[:4])[0]
+                    ids[obj] = a[4:3 + l].decode(errors="replace")
+                if obj == cb:
+                    return [v for v in ids.values() if v]
+            buf += self.s.recv(65536)
+
+    def sync(self, reg=0):
+        """Wait until the compositor has done all of it; the names it offered on `reg`."""
+        cb = self.new(); self.send(1, 0, struct.pack("I", cb)); buf, names, outs = b"", {}, []
+        while True:
+            while len(buf) >= 8:
+                obj, x = struct.unpack("II", buf[:8]); size, op = x >> 16, x & 0xffff
+                if len(buf) < size: break
+                a, buf = buf[8:size], buf[size:]
+                if obj == 1 and op == 0: raise OSError("Wayland: " + repr(a))
+                if obj == reg and op == 0:
+                    n, l = struct.unpack("II", a[:8])
+                    iface = a[8:7 + l].decode()
+                    ver = struct.unpack("I", a[8 + (-(-l // 4) * 4):12 + (-(-l // 4) * 4)])[0]
+                    names[iface] = n
+                    if iface == "wl_output":
+                        outs.append((n, ver))
+                if obj == cb: return (names, outs) if reg else names
             buf += self.s.recv(65536)
 
     def key(self, combo, caps=False):

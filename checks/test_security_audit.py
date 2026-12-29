@@ -206,7 +206,7 @@ def main():
 
         # The window screenshot works at all (no session), so a refusal below is the
         # guard and not a renderer that cannot draw.
-        free_png = os.path.join(tmp, "free-win.png")
+        free_png = os.path.join(rt, "free-win.png")
         r_free = sock_call(sock, "ui-shot", free_png)
         free_bytes = b""
         if os.path.exists(free_png):
@@ -224,7 +224,7 @@ def main():
         time.sleep(1.0)
 
         # CWE-863: agent session cannot call ui-shot or ui-tab.
-        shot_out = os.path.join(tmp, "agent-win.png")
+        shot_out = os.path.join(rt, "agent-win.png")
         r_uishot = sock_call(sock, "ui-shot", shot_out, session="bot")
         check(
             "CWE-863: the ui-shot refusal is the guard, not a missing tab",

@@ -618,6 +618,36 @@ function requestLiveSuggestions() {
 }
 
 let splitCardIds = [];
+function openRename(card, p, focus = true) {
+  if (card.querySelector('.split-rename-row')) return null;
+  const row = document.createElement('div');
+  row.className = 'split-rename-row';
+  const inp = document.createElement('input');
+  inp.type = 'text';
+  inp.maxLength = 40;
+  inp.value = p.name;
+  const ok = document.createElement('button');
+  ok.type = 'button';
+  ok.textContent = 'Save';
+  const submitRename = () => {
+    const next = inp.value.trim();
+    if (next) go('lite-action://split-rename/' + encodeURIComponent(p.id) + '?name=' + encodeURIComponent(next));
+  };
+  ok.onclick = ev => { ev.preventDefault(); ev.stopPropagation(); submitRename(); };
+  inp.onclick = ev => { ev.preventDefault(); ev.stopPropagation(); };
+  inp.onkeydown = ev => {
+    if (ev.key === 'Enter') { ev.preventDefault(); ev.stopPropagation(); submitRename(); }
+    else if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); row.remove(); }
+  };
+  row.append(inp, ok);
+  card.appendChild(row);
+  if (focus) {
+    inp.focus();
+    inp.select();
+  }
+  return inp;
+}
+
 function renderSplits() {
   const presets = data.splitPresets || [];
   splitsDrawn = JSON.stringify(presets);
@@ -663,30 +693,7 @@ function renderSplits() {
     ren.onclick = e => {
       e.preventDefault();
       e.stopPropagation();
-      if (card.querySelector('.split-rename-row')) return;
-      const row = document.createElement('div');
-      row.className = 'split-rename-row';
-      const inp = document.createElement('input');
-      inp.type = 'text';
-      inp.maxLength = 40;
-      inp.value = p.name;
-      const ok = document.createElement('button');
-      ok.type = 'button';
-      ok.textContent = 'Save';
-      const submitRename = () => {
-        const next = inp.value.trim();
-        if (next) go('lite-action://split-rename/' + encodeURIComponent(p.id) + '?name=' + encodeURIComponent(next));
-      };
-      ok.onclick = ev => { ev.preventDefault(); ev.stopPropagation(); submitRename(); };
-      inp.onclick = ev => { ev.preventDefault(); ev.stopPropagation(); };
-      inp.onkeydown = ev => {
-        if (ev.key === 'Enter') { ev.preventDefault(); ev.stopPropagation(); submitRename(); }
-        else if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); row.remove(); }
-      };
-      row.append(inp, ok);
-      card.appendChild(row);
-      inp.focus();
-      inp.select();
+      openRename(card, p, true);
     };
 
     const del = document.createElement('button');
@@ -754,14 +761,13 @@ function setSplitPresets(list) {
   renderSplits();
   if (openId && draft) {
     const at = splitCardIds.indexOf(openId);
-    const ren = at >= 0 && splitGrid.children[at] && splitGrid.children[at].querySelector('.split-ren');
-    if (ren) {
-      ren.click();
-      const again = splitGrid.children[at].querySelector('.split-rename-row input');
+    const p = (data.splitPresets || []).find(x => x.id === openId);
+    const targetCard = at >= 0 && splitGrid.children[at];
+    if (targetCard && p) {
+      const again = openRename(targetCard, p, draft.focused);
       if (again) {
         again.value = draft.value;
-        if (draft.focused) { again.focus(); try { again.setSelectionRange(draft.a, draft.b); } catch (_) {} }
-        else again.blur();
+        if (draft.focused) { try { again.setSelectionRange(draft.a, draft.b); } catch (_) {} }
       }
     }
   }

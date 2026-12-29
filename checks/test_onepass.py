@@ -226,6 +226,10 @@ def sock_call(sock_path, cmd, *args, session=None):
     return json.loads(buf.decode())
 
 def main():
+    wd = os.environ.get("WAYLAND_DISPLAY", "")
+    if not wd or wd in ("wayland-0", "wayland-1"):
+        print(f"FAIL: test_onepass.py requires an isolated headless WAYLAND_DISPLAY (got {wd!r})")
+        return 1
     srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
     port = srv.server_address[1]
     threading.Thread(target=srv.serve_forever, daemon=True).start()

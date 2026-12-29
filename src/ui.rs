@@ -3399,8 +3399,36 @@ fn populate_onepass_popover_opts(a: &Rc<App>, pop: &gtk4::Popover, force: bool, 
                                     (Some(wv), Some(t)) if t.still_current(&wv) => {
                                         let js = crate::onepass::build_fill_js(&creds, t);
                                         drop(creds);
-                                        wv.evaluate_javascript(&js, Some(crate::tabs::WORLD), None, None::<&gtk4::gio::Cancellable>, |_| {});
-                                        if let Some(p) = pop_w3.upgrade() { p.popdown(); }
+                                        let pop_w4 = pop_w3.clone();
+                                        let st_w4 = st_w3.clone();
+                                        wv.evaluate_javascript(&js, Some(crate::tabs::WORLD), None, None::<&gtk4::gio::Cancellable>, move |res| {
+                                            let val = res.ok()
+                                                .and_then(|v| v.to_json(0))
+                                                .and_then(|s| serde_json::from_str::<serde_json::Value>(s.as_str()).ok());
+                                            match val {
+                                                Some(v) if v["stale"] == true => {
+                                                    if let Some(st) = st_w4.upgrade() {
+                                                        st.set_visible(true);
+                                                        st.set_text(crate::onepass::STALE_FILL);
+                                                    }
+                                                }
+                                                Some(v) if v["ok"] == true => {
+                                                    if let Some(p) = pop_w4.upgrade() { p.popdown(); }
+                                                }
+                                                Some(v) => {
+                                                    if let Some(st) = st_w4.upgrade() {
+                                                        st.set_visible(true);
+                                                        st.set_text(v["error"].as_str().unwrap_or("Could not autofill this login."));
+                                                    }
+                                                }
+                                                None => {
+                                                    if let Some(st) = st_w4.upgrade() {
+                                                        st.set_visible(true);
+                                                        st.set_text("Could not autofill this login.");
+                                                    }
+                                                }
+                                            }
+                                        });
                                     }
                                     _ => {
                                         drop(creds);

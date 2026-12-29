@@ -952,14 +952,14 @@ impl UserScript {
         Self::build(src, frames, at, Some(world), allow, block)
     }
     /// WKUserScript has no list of addresses to run on, so the script checks for itself.
-    /// An entry with no `*` must equal the address (as before); one with `*` is a pattern
-    /// as WebKitGTK's allow list reads it, each `*` standing for any run of characters
+    /// An entry with no `*` must equal the address (as before); one with `*` matches scheme,
+    /// hostname, and path separately so a hostname wildcard never spans into the path
     /// (`https://*/*`, `https://*.x.com/*`).
     fn build(src: &str, frames: UserContentInjectedFrames, at: UserScriptInjectionTime, w: Option<&str>, allow: &[&str], _block: &[&str]) -> UserScript {
         let src = if allow.is_empty() {
             src.to_string()
         } else {
-            const MATCHES: &str = r"(function(list){var u=location.href.split('#')[0];return list.some(function(p){if(p.indexOf('*')<0)return p===u;var re=p.split('*').map(function(s){return s.replace(/[.+?^${}()|[\]\\\/]/g,'\\$&');}).join('.*');return new RegExp('^'+re+'$').test(u);});})";
+            const MATCHES: &str = r"(function(list){var u=location.href.split('#')[0];var parsed;try{parsed=new URL(u);}catch(_){return false;}var esc=function(s){return s.replace(/[.+?^${}()|[\]\\]/g,'\\$&');};return list.some(function(p){if(p.indexOf('*')<0)return p===u;var m=p.match(/^([^:]+):\/\/([^/]+)(\/.*)?$/);if(!m)return false;var sp=m[1],hp=m[2],pp=m[3]||'/*';if(sp!=='*'&&parsed.protocol!==sp+':')return false;var host=parsed.hostname.toLowerCase();var hpl=hp.toLowerCase();var hostOk=false;if(hpl==='*'){hostOk=true;}else if(hpl.indexOf('*.')===0){var base=hpl.slice(2);hostOk=host===base||host.endsWith('.'+base);}else{hostOk=new RegExp('^'+hpl.split('*').map(esc).join('[^/]*')+'$').test(host);}if(!hostOk)return false;var pathRe=new RegExp('^'+pp.split('*').map(esc).join('.*')+'$');return pathRe.test(parsed.pathname+parsed.search);});})";
             let mut out = String::with_capacity(src.len() + 400);
             out.push_str("if (");
             out.push_str(MATCHES);

@@ -428,14 +428,23 @@ fn lock_store(dir: &Path) -> Result<StoreLock, String> {
         .mode(0o600)
         .open(dir.join("leases.lock"))
         .map_err(|e| format!("the signed-in store could not be locked ({e})"))?;
+    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(500);
     loop {
-        if unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX) } == 0 {
+        if unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 {
             return Ok(StoreLock(f));
         }
         let e = std::io::Error::last_os_error();
-        if e.kind() != std::io::ErrorKind::Interrupted {
-            return Err(format!("the signed-in store could not be locked ({e})"));
+        if e.kind() == std::io::ErrorKind::Interrupted {
+            continue;
         }
+        if e.raw_os_error() == Some(libc::EWOULDBLOCK) || e.kind() == std::io::ErrorKind::WouldBlock {
+            if std::time::Instant::now() >= deadline {
+                return Err("the signed-in store is busy".into());
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            continue;
+        }
+        return Err(format!("the signed-in store could not be locked ({e})"));
     }
 }
 
@@ -499,17 +508,27 @@ fn write_sites_in(dir: &Path, l: &[String]) -> Result<(), String> {
 /// Sites still to be cleared. `wipe-providers.json` is the previous version's list of
 /// sign-in providers whose clearing had not finished (after a crash or a failed clear);
 /// its entries are taken over here so they are cleared rather than left with no expiry.
-fn read_wipes_in(dir: &Path) -> Vec<String> {
-    let read = |name: &str| -> Vec<String> {
-        std::fs::read_to_string(dir.join(name)).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
+/// Fails closed on any read or JSON error other than `NotFound`.
+fn read_wipes_in(dir: &Path) -> Result<Vec<String>, String> {
+    let read = |name: &str| -> Result<Vec<String>, String> {
+        let text = match std::fs::read_to_string(dir.join(name)) {
+            Ok(t) => t,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(vec![]),
+            Err(e) => return Err(format!("{name} could not be read ({e})")),
+        };
+        let val = serde_json::from_str::<Value>(&text).map_err(|e| format!("{name} is damaged ({e})"))?;
+        let arr = val.as_array().ok_or_else(|| format!("{name} is damaged (not a list)"))?;
+        arr.iter()
+            .map(|v| v.as_str().map(String::from).ok_or_else(|| format!("{name} is damaged (non-string entry)")))
+            .collect()
     };
-    let mut out = read("wipes.json");
-    for s in read("wipe-providers.json") {
+    let mut out = read("wipes.json")?;
+    for s in read("wipe-providers.json")? {
         if !out.contains(&s) {
             out.push(s);
         }
     }
-    out
+    Ok(out)
 }
 
 /// Write the pending list; once it is safely in `wipes.json` the old file goes.
@@ -556,8 +575,7 @@ pub fn list_leases() -> Result<Vec<Lease>, String> {
     list_leases_in(&store_dir(), now_secs())
 }
 
-/// A deliberate sign-in (the person opened the sign-in window for `site`): a 30-day lease
-/// from now, keeping an existing lease's auto-renew choice. Err: it was not saved.
+#[cfg(test)]
 fn renew_lease_in(dir: &Path, site: &str, provider: bool, now: u64) -> Result<Lease, String> {
     let key = site.trim().to_lowercase();
     let _lock = lock_store(dir)?;
@@ -575,29 +593,80 @@ fn renew_lease_in(dir: &Path, site: &str, provider: bool, now: u64) -> Result<Le
     Ok(out)
 }
 
-pub fn renew_lease(site: &str, provider: bool) -> Result<Lease, String> {
-    renew_lease_in(&store_dir(), site, provider, now_secs())
+#[derive(Debug, PartialEq, Eq)]
+enum ProviderNote {
+    Created(Lease),
+    Existing,
+    ExistingMetaErr(String),
 }
 
 /// A visit to a sign-in provider's page during sign-in. It starts a lease only when the
 /// provider has none; a lease that exists is left exactly as it is (a visit is not a new
 /// sign-in: it must not shorten an extension nor renew a lease whose auto-renew is off).
-/// Ok(Some(lease)): newly created and saved. Ok(None): there was one already.
-fn note_provider_in(dir: &Path, site: &str, now: u64) -> Result<Option<Lease>, String> {
+fn note_provider_in(dir: &Path, site: &str, now: u64) -> Result<ProviderNote, String> {
     let key = site.trim().to_lowercase();
     let _lock = lock_store(dir)?;
     let mut leases = read_leases_in(dir)?;
     if let Some(existing) = leases.iter_mut().find(|l| l.site == key) {
         if !existing.provider {
             existing.provider = true;
-            write_leases_in(dir, &leases)?;
+            if let Err(e) = write_leases_in(dir, &leases) {
+                return Ok(ProviderNote::ExistingMetaErr(e));
+            }
         }
-        return Ok(None);
+        return Ok(ProviderNote::Existing);
     }
     let created = Lease { site: key, expires_at: now + DEFAULT_LEASE_SECS, auto_renew: true, provider: true };
     leases.push(created.clone());
     write_leases_in(dir, &leases)?;
-    Ok(Some(created))
+    Ok(ProviderNote::Created(created))
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum SigninErr {
+    WipePending,
+    Sites(String),
+    Lease(String),
+    Store(String),
+}
+
+/// Record a deliberate sign-in and its lease as one locked transaction, rolling back
+/// `sites.json` under the same lock if writing `leases.json` fails.
+fn record_signin_in(dir: &Path, site: &str, now: u64) -> Result<(), SigninErr> {
+    let key = site.trim().to_lowercase();
+    let _lock = lock_store(dir).map_err(SigninErr::Store)?;
+    if read_wipes_in(dir).map_err(SigninErr::Store)?.iter().any(|w| w == &key) {
+        return Err(SigninErr::WipePending);
+    }
+    let mut sites = sites_in(dir);
+    let added = !sites.contains(&key);
+    if added {
+        sites.push(key.clone());
+        write_sites_in(dir, &sites).map_err(SigninErr::Sites)?;
+    }
+    let mut leases = match read_leases_in(dir) {
+        Ok(l) => l,
+        Err(e) => {
+            if added {
+                sites.retain(|x| x != &key);
+                let _ = write_sites_in(dir, &sites);
+            }
+            return Err(SigninErr::Lease(e));
+        }
+    };
+    if let Some(existing) = leases.iter_mut().find(|l| l.site == key) {
+        existing.expires_at = now + DEFAULT_LEASE_SECS;
+    } else {
+        leases.push(Lease { site: key.clone(), expires_at: now + DEFAULT_LEASE_SECS, auto_renew: true, provider: false });
+    }
+    if let Err(e) = write_leases_in(dir, &leases) {
+        if added {
+            sites.retain(|x| x != &key);
+            let _ = write_sites_in(dir, &sites);
+        }
+        return Err(SigninErr::Lease(e));
+    }
+    Ok(())
 }
 
 /// Change one lease under the store lock. Err says why: no such lease, or not saved.
@@ -631,7 +700,7 @@ pub fn set_auto_renew(site: &str, on: bool) -> Result<Lease, String> {
 fn remove_site_in(dir: &Path, site: &str) -> Result<Option<Vec<String>>, String> {
     let _lock = lock_store(dir)?;
     let leases = read_leases_in(dir)?;
-    let mut wipes = read_wipes_in(dir);
+    let mut wipes = read_wipes_in(dir)?;
     if !wipes.iter().any(|w| w == site) {
         wipes.push(site.to_string());
     }
@@ -652,7 +721,7 @@ fn remove_site_in(dir: &Path, site: &str) -> Result<Option<Vec<String>>, String>
 /// `site`'s data has been cleared: its pending entry goes.
 fn wipe_done_in(dir: &Path, site: &str) -> Result<(), String> {
     let _lock = lock_store(dir)?;
-    let left: Vec<String> = read_wipes_in(dir).into_iter().filter(|w| w != site).collect();
+    let left: Vec<String> = read_wipes_in(dir)?.into_iter().filter(|w| w != site).collect();
     write_wipes_in(dir, &left)
 }
 
@@ -663,6 +732,8 @@ struct ExpiryPass {
     wipe: Vec<String>,
     /// The site list as written, when expired sites left it.
     live_sites: Option<Vec<String>>,
+    /// Set if writing updated leases failed after wipes were safely recorded.
+    lease_err: Option<String>,
 }
 
 /// One expiry check, read-decide-write under the store lock so an extension made by
@@ -675,7 +746,7 @@ fn expiry_pass_in(dir: &Path, now: u64) -> Result<ExpiryPass, String> {
     let sites = sites_in(dir);
     let (merged, merged_changed) = merge_leases(read_leases_in(dir)?, &sites, now);
     let (kept, expired, eval_changed) = evaluate_expiries(merged, now);
-    let mut wipes = read_wipes_in(dir);
+    let mut wipes = read_wipes_in(dir)?;
     let mut live_sites = None;
     if !expired.is_empty() {
         for d in &expired {
@@ -693,15 +764,12 @@ fn expiry_pass_in(dir: &Path, now: u64) -> Result<ExpiryPass, String> {
         // The previous version's list, taken over: put it in wipes.json now.
         write_wipes_in(dir, &wipes)?;
     }
-    if merged_changed || eval_changed {
-        write_leases_in(dir, &kept)?;
-    }
-    Ok(ExpiryPass { wipe: wipes, live_sites })
-}
-
-/// Is `site`'s old data still waiting to be cleared?
-fn wipe_pending(site: &str) -> bool {
-    read_wipes_in(&store_dir()).iter().any(|w| w == site)
+    let lease_err = if merged_changed || eval_changed {
+        write_leases_in(dir, &kept).err()
+    } else {
+        None
+    };
+    Ok(ExpiryPass { wipe: wipes, live_sites, lease_err })
 }
 
 thread_local! {
@@ -753,10 +821,6 @@ fn evaluate_expiries(mut leases: Vec<Lease>, now: u64) -> (Vec<Lease>, Vec<Strin
         }
     }
     (kept, expired, changed)
-}
-
-fn sites_write(l: &[String]) -> std::io::Result<()> {
-    crate::modes::write_private(&store_dir().join("sites.json"), &json!(l).to_string())
 }
 
 /// Cookies must not travel in the clear; this machine is let through for checks.
@@ -1047,11 +1111,15 @@ impl App {
         }
         match note_provider_in(&store_dir(), &d, now_secs()) {
             // Said once, when the lease starts; later visits change nothing.
-            Ok(Some(lease)) => self.note(format!(
+            Ok(ProviderNote::Created(lease)) => self.note(format!(
                 "signed-in store: kept sign-in provider {d} ({}, auto-renew on)",
                 remaining_label(lease.expires_at, now_secs())
             )),
-            Ok(None) => {}
+            Ok(ProviderNote::Existing) => {}
+            // Valid lease remains on disk; keep the existing sign-in and report metadata failure.
+            Ok(ProviderNote::ExistingMetaErr(e)) => self.note(format!(
+                "signed-in store: could not mark {d} as sign-in provider ({e}); existing lease kept"
+            )),
             // Not saved: the provider's cookies would stay with no expiry on record. Its
             // data is cleared instead (sign in again once the store can be written).
             Err(e) => {
@@ -1102,10 +1170,7 @@ impl App {
     /// non-auto-renew leases.
     pub fn process_expiries(&self, now: u64) {
         let pass = match expiry_pass_in(&store_dir(), now) {
-            Ok(p) => {
-                LEASE_ERR.with(|e| e.borrow_mut().clear());
-                p
-            }
+            Ok(p) => p,
             Err(e) => {
                 // Nothing was decided on unreadable data and nothing was overwritten.
                 if LEASE_ERR.with(|last| last.replace(e.clone())) != e {
@@ -1114,6 +1179,13 @@ impl App {
                 return;
             }
         };
+        if let Some(e) = pass.lease_err {
+            if LEASE_ERR.with(|last| last.replace(e.clone())) != e {
+                self.note(format!("signed-in store: sign-in leases could not be updated: {e}"));
+            }
+        } else {
+            LEASE_ERR.with(|e| e.borrow_mut().clear());
+        }
         if let Some(live) = pass.live_sites {
             *self.signed_known.borrow_mut() = live;
         }
@@ -1226,27 +1298,22 @@ impl App {
         if !safe_scheme(&u) {
             return no("agents are only signed in over https".into());
         }
-        // Its old data is still being cleared (signed out, or a lease ran out): a sign-in
-        // made now would be cleared with it.
-        if wipe_pending(&site) {
-            self.process_expiries(now_secs());
-            return json!({"ok":false,"error":format!("the earlier sign-in data of {site} is still being cleared; nothing was opened"),"next":format!("litectl signin {site} # in a moment")});
-        }
-        let mut l = signed_sites();
-        let added = !l.contains(&site);
-        if added {
-            l.push(site.clone());
-            if let Err(e) = sites_write(&l) {
+        // Check wipe journal, record site, and save lease as one locked transaction.
+        match record_signin_in(&store_dir(), &site, now_secs()) {
+            Ok(()) => {}
+            Err(SigninErr::WipePending) => {
+                self.process_expiries(now_secs());
+                return json!({"ok":false,"error":format!("the earlier sign-in data of {site} is still being cleared; nothing was opened"),"next":format!("litectl signin {site} # in a moment")});
+            }
+            Err(SigninErr::Sites(e)) => {
                 return json!({"ok":false,"error":format!("could not note the site in the signed-in store ({e}); nothing was opened"),"next":"litectl help"});
             }
-        }
-        // No lease on disk, no sign-in window: the sign-in would have no expiry on record.
-        if let Err(e) = renew_lease(&site, false) {
-            if added {
-                l.retain(|x| *x != site);
-                let _ = sites_write(&l);
+            Err(SigninErr::Lease(e)) => {
+                return json!({"ok":false,"error":format!("the sign-in lease for {site} could not be saved ({e}); nothing was opened"),"next":"litectl log"});
             }
-            return json!({"ok":false,"error":format!("the sign-in lease for {site} could not be saved ({e}); nothing was opened"),"next":"litectl log"});
+            Err(SigninErr::Store(e)) => {
+                return json!({"ok":false,"error":format!("the signed-in store could not be checked ({e}); nothing was opened"),"next":"litectl log"});
+            }
         }
         *self.next_signin.borrow_mut() = Some(site.clone());
         let id = self.open_tab(&u, true);
@@ -1662,12 +1729,15 @@ mod tests {
     fn provider_visit_never_changes_an_existing_lease() {
         let d = lease_dir("visit");
         let now = 1_800_000_000;
-        let made = note_provider_in(&d, "Google.com", now).unwrap().expect("first visit starts a lease");
+        let made = match note_provider_in(&d, "Google.com", now).unwrap() {
+            ProviderNote::Created(l) => l,
+            other => panic!("expected Created lease, got {other:?}"),
+        };
         assert_eq!((made.site.as_str(), made.expires_at, made.provider), ("google.com", now + DEFAULT_LEASE_SECS, true));
         // Extended to 33 days and auto-renew turned off by the person.
         let ext = change_lease_in(&d, "google.com", now, |l| { l.expires_at += EXTEND_LEASE_SECS; l.auto_renew = false; }).unwrap();
         // A later visit (ten days on) leaves both as they are.
-        assert_eq!(note_provider_in(&d, "google.com", now + 10 * 86_400), Ok(None));
+        assert_eq!(note_provider_in(&d, "google.com", now + 10 * 86_400), Ok(ProviderNote::Existing));
         assert_eq!(read_leases_in(&d).unwrap(), vec![ext.clone()]);
         // A deliberate sign-in renews, and keeps the auto-renew choice.
         let renewed = renew_lease_in(&d, "google.com", true, now + 10 * 86_400).unwrap();
@@ -1748,7 +1818,7 @@ mod tests {
         // A provider-only lease can be removed; the site list is untouched.
         assert_eq!(remove_site_in(&d, "google.com"), Ok(None));
         assert_eq!(remove_site_in(&d, "example.org"), Ok(Some(vec![])));
-        assert_eq!(read_wipes_in(&d), vec!["google.com", "example.org"]);
+        assert_eq!(read_wipes_in(&d), Ok(vec!["google.com".to_string(), "example.org".to_string()]));
         assert_eq!(read_leases_in(&d), Ok(vec![]));
         let _ = std::fs::remove_dir_all(&d);
     }
@@ -1774,6 +1844,54 @@ mod tests {
         ext.join().unwrap();
         chk.join().unwrap();
         assert_eq!(read_leases_in(&d).unwrap()[0].expires_at, now + DEFAULT_LEASE_SECS + 40 * 86_400);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn damaged_wipe_journal_fails_closed() {
+        let d = lease_dir("badwipe");
+        std::fs::write(d.join("wipes.json"), "{broken").unwrap();
+        assert!(read_wipes_in(&d).is_err());
+        assert!(remove_site_in(&d, "example.org").is_err());
+        assert!(matches!(record_signin_in(&d, "example.org", 1_800_000_000), Err(SigninErr::Store(_))));
+        assert_eq!(std::fs::read_to_string(d.join("wipes.json")).unwrap(), "{broken");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn provider_metadata_write_failure_preserves_existing_lease() {
+        let d = lease_dir("metaerr");
+        let now = 1_800_000_000;
+        write_leases_in(&d, &[Lease { site: "google.com".into(), expires_at: now + 86_400, auto_renew: true, provider: false }]).unwrap();
+        std::fs::create_dir_all(d.join("leases.tmp")).unwrap();
+        assert!(matches!(note_provider_in(&d, "google.com", now), Ok(ProviderNote::ExistingMetaErr(_))));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn expiry_pass_returns_pending_wipes_when_lease_write_fails() {
+        let d = lease_dir("wipeleaseerr");
+        let now = 1_800_000_000;
+        std::fs::write(d.join("sites.json"), r#"["old.org","keep.org"]"#).unwrap();
+        write_leases_in(&d, &[
+            Lease { site: "old.org".into(), expires_at: now - 10, auto_renew: false, provider: false },
+            Lease { site: "keep.org".into(), expires_at: now + 86_400, auto_renew: false, provider: false },
+        ]).unwrap();
+        std::fs::create_dir_all(d.join("leases.tmp")).unwrap();
+        let pass = expiry_pass_in(&d, now).unwrap();
+        assert_eq!(pass.wipe, vec!["old.org".to_string()]);
+        assert_eq!(pass.live_sites, Some(vec!["keep.org".to_string()]));
+        assert!(pass.lease_err.is_some());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn record_signin_rolls_back_under_lock_when_lease_write_fails() {
+        let d = lease_dir("signinroll");
+        std::fs::write(d.join("sites.json"), r#"["existing.org"]"#).unwrap();
+        std::fs::create_dir_all(d.join("leases.tmp")).unwrap();
+        assert!(matches!(record_signin_in(&d, "new.org", 1_800_000_000), Err(SigninErr::Lease(_))));
+        assert_eq!(sites_in(&d), vec!["existing.org".to_string()]);
         let _ = std::fs::remove_dir_all(&d);
     }
 }

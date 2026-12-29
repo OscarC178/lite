@@ -68,6 +68,8 @@ struct TabNet {
     rows: VecDeque<Row>,
     /// Sequence number of the current page's own request (rows before it are an older page).
     page: u64,
+    /// Sequence number of the most recent provisional blocked-frame row added by nav_asked.
+    provisional_nav: Option<u64>,
 }
 
 thread_local! {
@@ -178,12 +180,16 @@ pub fn watch(tab: u32, view: &WebView, res: &WebResource, req: &URIRequest) {
         if main {
             t.page = seq;
             // A main-page load to a tracker host was noted as a blocked frame by
-            // nav_asked (it cannot tell frames from the main page); it is not one.
-            // Its count on the Protection Scorecard is taken back with the row.
-            let provisional = |r: &Row| r.fail.as_deref() == Some("blocked") && r.url == url;
-            let counted = t.rows.iter().filter(|r| provisional(r) && r.kind == "frame" && crate::modes::tracker_url(&r.url)).count();
-            crate::stats::dec("trackers", counted as u64);
-            t.rows.retain(|r| !provisional(r));
+            // nav_asked (it cannot tell frames from the main page); revoke only that row.
+            if let Some(pseq) = t.provisional_nav.take() {
+                if let Some(pos) = t.rows.iter().position(|r| r.seq == pseq && r.fail.as_deref() == Some("blocked") && r.url == url) {
+                    if let Some(removed) = t.rows.remove(pos) {
+                        if removed.kind == "frame" && crate::modes::tracker_url(&removed.url) {
+                            crate::stats::dec("trackers", 1);
+                        }
+                    }
+                }
+            }
         }
         t.rows.push_back(Row {
             seq, at: Instant::now(), url, method, kind, status: 0, mime: String::new(), bytes: 0,
@@ -241,7 +247,11 @@ pub fn nav_asked(tab: u32, view: &WebView, url: &str) {
     if top.is_empty() || crate::tabs::site(&top) == crate::tabs::site(url) {
         return;
     }
-    blocked(tab, url, "frame");
+    if let Some(pseq) = blocked(tab, url, "frame") {
+        LOG.with(|l| {
+            l.borrow_mut().entry(tab).or_default().provisional_nav = Some(pseq);
+        });
+    }
 }
 
 /// Hosts of the tracker list this tab's page was refused, as recorded (at most 10).
@@ -262,10 +272,10 @@ pub fn blocked_hosts(tab: u32) -> Vec<String> {
 /// signal, so it comes from decide-policy (frames) or from the element's own load error
 /// (scripts, pictures, style sheets in any frame: LOST_JS). A page's fetch, XHR and beacon
 /// leave no trace lite can see. The same address again adds no row.
-pub fn blocked(tab: u32, url: &str, kind: &'static str) {
+pub fn blocked(tab: u32, url: &str, kind: &'static str) -> Option<u64> {
     let url: String = url.chars().take(300).collect();
     if LOG.with(|l| l.borrow().get(&tab).map(|t| t.rows.iter().any(|r| r.seq > t.page && r.url == url && r.fail.as_deref() == Some("blocked"))).unwrap_or(false)) {
-        return;
+        return None;
     }
     if crate::modes::tracker_url(&url) {
         crate::stats::inc("trackers", 1);
@@ -287,6 +297,7 @@ pub fn blocked(tab: u32, url: &str, kind: &'static str) {
             t.rows.pop_front();
         }
     });
+    Some(seq)
 }
 
 fn short(u: &str, n: usize) -> String {
