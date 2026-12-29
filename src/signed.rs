@@ -872,6 +872,20 @@ fn is_expiry_blocked(host: &str) -> bool {
     BLOCKED_EXPIRED.with(|b| b.borrow().iter().any(|s| covers(s, host)))
 }
 
+/// Lock-free check that any lease covering `uri` is still active (fails closed on damaged
+/// `leases.json` or an expired non-renewing lease, without blocking on `leases.lock`).
+fn lease_active_in(dir: &Path, uri: &str, now: u64) -> bool {
+    if !uri.starts_with("http://") && !uri.starts_with("https://") {
+        return true;
+    }
+    let Some((_, host, _)) = parts(uri) else { return false };
+    if is_expiry_blocked(&host) {
+        return false;
+    }
+    let Ok(leases) = read_leases_in(dir) else { return false };
+    !leases.iter().any(|l| !l.auto_renew && l.expires_at <= now && covers(&l.site, &host))
+}
+
 /// Do agents' tabs open `uri` in the signed-in store? A site a person signed in to there, not
 /// on the block list and not covered by an expired non-renewing lease.
 pub fn in_store(uri: &str) -> bool {
@@ -886,11 +900,7 @@ fn in_store_in(dir: &Path, uri: &str, now: u64) -> bool {
     if !sites_in(dir).iter().any(|s| covers(s, &host)) {
         return false;
     }
-    let Ok(leases) = read_leases_in(dir) else { return false };
-    if leases.iter().any(|l| !l.auto_renew && l.expires_at <= now && covers(&l.site, &host)) {
-        return false;
-    }
-    true
+    lease_active_in(dir, uri, now)
 }
 
 /// An address that by itself deletes something or signs out.
@@ -1177,7 +1187,9 @@ impl App {
                 let me = self.me.clone();
                 glib::timeout_add_local_once(std::time::Duration::from_millis(delay_ms), crate::control::g0("signed.rs provider retry", move || {
                     if let Some(a) = me.upgrade() {
-                        a.record_provider_signin_try(&d, next_attempt);
+                        if PROVIDER_RETRY.with(|p| p.borrow().contains(&d)) {
+                            a.record_provider_signin_try(&d, next_attempt);
+                        }
                     } else {
                         PROVIDER_RETRY.with(|p| p.borrow_mut().remove(&d));
                     }
@@ -1442,6 +1454,7 @@ impl App {
             Err(e) => return done(json!({"ok":false,"error":format!("{e}; {site} is not fully signed out yet"),"next":format!("litectl signin --remove {site} # again")})),
         }
         self.signed_store();
+        PROVIDER_RETRY.with(|p| p.borrow_mut().remove(&site));
         WIPING.with(|w| w.borrow_mut().insert(site.clone()));
         let d = site.clone();
         self.forget_site(site, move |v| {
@@ -1603,6 +1616,15 @@ impl App {
         // A command with no session is a person's own.
         if r.session.is_none() || about_tabs {
             return None;
+        }
+        if signed {
+            let now = now_secs();
+            let dir = store_dir();
+            let u = self.uri_now(id);
+            let cu = self.with(id, |t| t.committed_uri.clone()).unwrap_or_default();
+            if !lease_active_in(&dir, &u, now) || !lease_active_in(&dir, &cu, now) {
+                return no("the sign-in lease for this site has expired or could not be verified", "litectl tabs # sign in again to continue");
+            }
         }
         if signed && matches!(c, "eval" | "login") {
             return no("not on a signed-in site", "litectl read # or litectl find WORDS");
@@ -2013,6 +2035,34 @@ mod tests {
         std::fs::write(d.join("sites.json"), r#"["keep.org"]"#).unwrap();
         std::fs::write(d.join("leases.json"), "{broken").unwrap();
         assert!(!in_store_in(&d, "https://keep.org/page", 1_800_000_000));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn busy_expiry_check_still_blocks_expired_lease() {
+        let d = lease_dir("busylease");
+        let now = 1_800_000_000;
+        std::fs::write(d.join("sites.json"), r#"["old.org","keep.org"]"#).unwrap();
+        write_leases_in(&d, &[
+            Lease { site: "old.org".into(), expires_at: now - 10, auto_renew: false, provider: false },
+            Lease { site: "keep.org".into(), expires_at: now + 86_400, auto_renew: false, provider: false },
+        ]).unwrap();
+        // Hold leases.lock from another thread so lock_store times out with STORE_BUSY_ERR.
+        let d_lock = d.clone();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let (rel_tx, rel_rx) = std::sync::mpsc::channel();
+        let holder = std::thread::spawn(move || {
+            let _lk = lock_store(&d_lock).unwrap();
+            tx.send(()).unwrap();
+            rel_rx.recv().unwrap();
+        });
+        rx.recv().unwrap();
+        let err = expiry_pass_in(&d, now).unwrap_err();
+        assert_eq!(err.msg, STORE_BUSY_ERR);
+        assert!(!lease_active_in(&d, "https://old.org/page", now));
+        assert!(lease_active_in(&d, "https://keep.org/page", now));
+        rel_tx.send(()).unwrap();
+        holder.join().unwrap();
         let _ = std::fs::remove_dir_all(&d);
     }
 }

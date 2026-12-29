@@ -3227,6 +3227,8 @@ thread_local! {
 
 thread_local! {
     static ONEPASS_BTN: std::cell::RefCell<Option<(gtk4::MenuButton, gtk4::Popover)>> = const { std::cell::RefCell::new(None) };
+    /// Bumped each time the 1Password popover is populated so stale fill callbacks cannot close a reopened menu.
+    static ONEPASS_POP_GEN: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
 pub(crate) fn open_onepass_popover() {
@@ -3251,6 +3253,7 @@ fn populate_onepass_popover(a: &Rc<App>, pop: &gtk4::Popover, force: bool) {
 }
 
 fn populate_onepass_popover_opts(a: &Rc<App>, pop: &gtk4::Popover, force: bool, include_all_vaults: bool) {
+    ONEPASS_POP_GEN.with(|g| g.set(g.get().wrapping_add(1)));
     let col = gtk4::Box::new(gtk4::Orientation::Vertical, 8);
     col.set_width_request(340);
     for set in [gtk4::Widget::set_margin_top, gtk4::Widget::set_margin_bottom, gtk4::Widget::set_margin_start, gtk4::Widget::set_margin_end] {
@@ -3419,11 +3422,15 @@ fn populate_onepass_popover_opts(a: &Rc<App>, pop: &gtk4::Popover, force: bool, 
                     std::thread::spawn(move || {
                         let _ = tx2.send(crate::onepass::get_credentials(&id_bg, Some(&v_bg)));
                     });
+                    let pop_gen = ONEPASS_POP_GEN.with(|g| g.get());
                     let pop_w3 = pop_w2.clone();
                     let wv_w3 = wv_w2.clone();
                     let st_w3 = st_w2.clone();
                     glib::timeout_add_local(std::time::Duration::from_millis(40), move || {
                         let Ok(res) = rx2.try_recv() else { return glib::ControlFlow::Continue };
+                        if ONEPASS_POP_GEN.with(|g| g.get()) != pop_gen {
+                            return glib::ControlFlow::Break;
+                        }
                         match res {
                             Ok(creds) => {
                                 let wv = wv_w3.as_ref().and_then(|w| w.upgrade());
@@ -3434,6 +3441,9 @@ fn populate_onepass_popover_opts(a: &Rc<App>, pop: &gtk4::Popover, force: bool, 
                                         let pop_w4 = pop_w3.clone();
                                         let st_w4 = st_w3.clone();
                                         wv.evaluate_javascript(&js, Some(crate::tabs::WORLD), None, None::<&gtk4::gio::Cancellable>, move |res| {
+                                            if ONEPASS_POP_GEN.with(|g| g.get()) != pop_gen {
+                                                return;
+                                            }
                                             match res {
                                                 Ok(val) => {
                                                     let p: serde_json::Value = serde_json::from_str(&val.to_str()).unwrap_or(serde_json::json!({}));

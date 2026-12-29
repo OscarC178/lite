@@ -120,9 +120,16 @@ strictEl.addEventListener('paste', (e) => {
     strictBtn.disabled = true;
     return;
   }
+  // Capture whether the existing text is selected BEFORE the async commit: if the caret is
+  // collapsed with existing text present, append instead of replacing so tests catch missing selection.
+  const sel = getSelection();
+  const hasSelection = !!(sel && !sel.isCollapsed && sel.toString().length > 0);
+  const existing = strictLines.join('\\n');
   // Simulate React/DraftJS committing the pasted text asynchronously on the next tick.
   setTimeout(() => {
-    strictLines = txt.replace(/\\r\\n/g, '\\n').split('\\n');
+    const pasted = txt.replace(/\\r\\n/g, '\\n');
+    const next = (!existing || hasSelection) ? pasted : (existing + pasted);
+    strictLines = next.split('\\n');
     renderStrict();
   }, 25);
 });
@@ -143,11 +150,18 @@ strictEl.addEventListener('input', () => {
   }
 });
 
-// Fallback DraftJS mock: paste calls preventDefault() without mutating the DOM.
+// Unhandled DraftJS mock: does not call preventDefault(), so agent falls back to insertText.
 const fbEl = document.getElementById('fallback-draft');
-fbEl.addEventListener('paste', (e) => {
-  e.preventDefault();
-});
+// Noop-accepted DraftJS mock: calls preventDefault() without mutating DOM (must error, never double-insert).
+const noopEl = document.createElement('div');
+noopEl.id = 'noop-draft';
+noopEl.className = 'public-DraftEditor-content';
+noopEl.setAttribute('role', 'textbox');
+noopEl.setAttribute('aria-label', 'Noop Draft');
+noopEl.setAttribute('contenteditable', 'true');
+noopEl.innerHTML = '<div data-contents="true"><div data-block="true"><span data-offset-key="0"><br data-text="true"></span></div></div>';
+noopEl.addEventListener('paste', (e) => { e.preventDefault(); });
+document.body.appendChild(noopEl);
 </script>
 </body>"""
 
@@ -286,10 +300,20 @@ def main():
             f"{fs2.stdout}{fs2.stderr} | {cs2} | {dc2} | {dt2_node}",
         )
 
-        # 10. Paste that calls preventDefault() without mutating DOM triggers insertText fallback
+        # 10. Unhandled paste triggers insertText fallback; accepted-but-empty paste returns error (never double-inserts)
         ff1 = ctl("fill", "Fallback Draft", "--literal", "Fallback line 1\nFallback line 2")
         fq1 = ctl("query", "#fallback-draft").stdout
-        check("draftjs_paste_noop_triggers_fallback", ff1.returncode == 0 and "Fallback line 1" in fq1 and "Fallback line 2" in fq1, f"{ff1.stdout}{ff1.stderr} | {fq1}")
+        fn1 = ctl("fill", "Noop Draft", "--literal", "Should not double insert")
+        fnq = ctl("query", "#noop-draft").stdout
+        check(
+            "draftjs_paste_unhandled_fallback_and_accepted_noop_error",
+            ff1.returncode == 0
+            and "Fallback line 1" in fq1
+            and "Fallback line 2" in fq1
+            and fn1.returncode != 0
+            and "Should not double insert" not in fnq,
+            f"ff1={ff1.returncode} {fq1} | fn1={fn1.returncode} {fn1.stdout}{fn1.stderr} {fnq}",
+        )
 
         # 11. Accessible-label wait & --gone (aria-label="Remove media" on icon button)
         # Ensure Remove media starts hidden (prior upload tests left it visible).

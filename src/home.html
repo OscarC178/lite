@@ -560,10 +560,20 @@ function buildSearchSuggestions(term) {
     .sort((a, b) => b.score - a.score || b.visits - a.visits || a.url.length - b.url.length)
     .slice(0, 5);
 
+  const urlDedupKey = (raw) => {
+    try {
+      const u = new URL(raw);
+      return u.protocol.toLowerCase() + '//' + u.host.toLowerCase() + u.pathname + u.search + u.hash;
+    } catch (_) {
+      return raw;
+    }
+  };
+  const seenUrls = new Set();
+
   pageMatches.forEach(({ url, title }) => {
-    const key = url.toLowerCase();
-    if (seen.has(key)) return;
-    seen.add(key);
+    const key = urlDedupKey(url);
+    if (seenUrls.has(key)) return;
+    seenUrls.add(key);
     list.push({
       svg: 'hist',
       title: title || url,
@@ -942,14 +952,21 @@ window.liteHome = {
       data.stats = info.stats;
       renderStats();
     }
+    let histChanged = false;
     if (Array.isArray(info.searches)) {
       data.searches = info.searches;
+      histChanged = true;
     }
     if (Array.isArray(info.history)) {
       data.history = info.history;
+      histChanged = true;
     }
     if (typeof info.historyCount === 'number') {
       data.historyCount = info.historyCount;
+      histChanged = true;
+    }
+    if (histChanged && (cmdMode || q.value.trim().length > 0)) {
+      renderActions();
     }
     if (info.searchEngineLabel) data.searchEngineLabel = info.searchEngineLabel;
     if (info.searchUrlTemplate) data.searchUrlTemplate = info.searchUrlTemplate;

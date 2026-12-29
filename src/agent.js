@@ -91,7 +91,7 @@
       if (!noteTouched) return;
       for (const m of ms) {
         if (touched.size >= 200) break;
-        if (m.type === 'attributes') continue;
+        if (m.type === 'attributes' && !/^(aria-label|title|placeholder)$/.test(m.attributeName || '')) continue;
         const e = m.target.nodeType === 1 ? m.target : m.target.parentElement;
         if (e) touched.add(e);
       }
@@ -2534,7 +2534,16 @@
     document.dispatchEvent(new Event('selectionchange'));
   };
 
-  const tick = (ms = 30) => new Promise((r) => setTimeout(r, ms));
+  const tick = async (ms = 30) => {
+    const wasTyping = !!window.__liteAgentTyping;
+    if (wasTyping) window.__liteAgentTyping = false;
+    try {
+      await new Promise((r) => setTimeout(r, ms));
+    } finally {
+      if (wasTyping) window.__liteAgentTyping = true;
+    }
+  };
+  const removedErr = () => ({ ok: false, error: 'field was removed from the page while filling' });
   const sendPaste = (el, text) => {
     if (!el.isConnected) return false;
     try {
@@ -2552,21 +2561,23 @@
     }
   };
   const clearRich = async (el) => {
-    if (!el.isConnected || edText(el).trim() === '') return;
+    if (!el.isConnected) return false;
+    if (edText(el) === '') return true;
     selectRich(el, true);
     await tick(25);
-    if (!el.isConnected) return;
+    if (!el.isConnected) return false;
     el.dispatchEvent(new InputEvent('beforeinput', {
       inputType: 'deleteContentBackward', bubbles: true, cancelable: true, composed: true,
     }));
     await tick(40);
-    if (!el.isConnected) return;
-    for (let pass = 0; pass < 2 && edText(el).trim() !== ''; pass++) {
-      if (!el.isConnected) return;
+    if (!el.isConnected) return false;
+    for (let pass = 0; pass < 2 && edText(el) !== ''; pass++) {
+      if (!el.isConnected) return false;
       selectRich(el, true);
       document.execCommand('delete');
       await tick(20);
     }
+    return el.isConnected;
   };
 
   // Replace the text in a text field. execCommand gives the page real-looking
@@ -2581,64 +2592,67 @@
       const wantTrim = wantNorm.trim();
       if (isRich) {
         if (text === '') {
-          await clearRich(el);
-          if (!el.isConnected) return;
+          if (!await clearRich(el)) return removedErr();
           el.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
           el.dispatchEvent(new Event('change', { bubbles: true }));
-          return;
+          return { ok: true };
         }
-        const prev = edText(el).trim();
+        const prev = edText(el);
+        let handled = false;
         if (prev !== '') {
           // Select inside [data-contents] and let DraftJS commit selection + paste
           // asynchronously before falling back to clearing or execCommand.
           selectRich(el, true);
           await tick(30);
-          if (!el.isConnected) return;
-          const handled = sendPaste(el, text);
-          for (let i = 0; i < 4; i++) {
+          if (!el.isConnected) return removedErr();
+          handled = sendPaste(el, text);
+          for (let i = 0; i < 8; i++) {
             await tick(30);
-            if (!el.isConnected) return;
-            if (edText(el).trim() !== prev) break;
+            if (!el.isConnected) return removedErr();
+            if (edText(el) !== prev) break;
           }
-          let got = edText(el).trim();
-          if (got !== '' && (got === wantTrim || (handled && got !== prev && !got.startsWith(prev)))) {
+          let got = edText(el);
+          if (got !== '' && (got.trim() === wantTrim || (handled && got !== prev && !got.startsWith(prev)))) {
             el.dispatchEvent(new Event('change', { bubbles: true }));
-            return;
+            return { ok: true };
           }
           // Paste appended or did not replace the previous content: clear cleanly, then paste.
-          await clearRich(el);
-          if (!el.isConnected) return;
+          if (!await clearRich(el)) return removedErr();
           selectRich(el, false);
           await tick(25);
-          if (!el.isConnected) return;
-          sendPaste(el, text);
-          for (let i = 0; i < 4; i++) {
+          if (!el.isConnected) return removedErr();
+          handled = sendPaste(el, text);
+          for (let i = 0; i < 8; i++) {
             await tick(30);
-            if (!el.isConnected) return;
-            if (edText(el).trim() !== '') break;
+            if (!el.isConnected) return removedErr();
+            if (edText(el) !== '') break;
           }
-          got = edText(el).trim();
+          got = edText(el);
           if (got !== '') {
             el.dispatchEvent(new Event('change', { bubbles: true }));
-            return;
+            return { ok: true };
           }
         } else {
           selectRich(el, false);
           await tick(25);
-          if (!el.isConnected) return;
-          sendPaste(el, text);
-          for (let i = 0; i < 4; i++) {
+          if (!el.isConnected) return removedErr();
+          handled = sendPaste(el, text);
+          for (let i = 0; i < 8; i++) {
             await tick(30);
-            if (!el.isConnected) return;
-            if (edText(el).trim() !== '') break;
+            if (!el.isConnected) return removedErr();
+            if (edText(el) !== '') break;
           }
-          if (edText(el).trim() !== '') {
+          if (edText(el) !== '') {
             el.dispatchEvent(new Event('change', { bubbles: true }));
-            return;
+            return { ok: true };
           }
         }
-        if (!el.isConnected) return;
-        // Only fall back to execCommand when async paste left the editor completely empty.
+        if (!el.isConnected) return removedErr();
+        // Never double-insert via execCommand when the page accepted the paste event.
+        if (handled) {
+          return { ok: false, error: 'the page accepted the paste event, but no text appeared in the field' };
+        }
+        // Unhandled paste left the editor empty: fall back to line-by-line insertText.
         selectRich(el, false);
         const lines = wantNorm.split('\n');
         for (let i = 0; i < lines.length; i++) {
@@ -2650,14 +2664,14 @@
           }
         }
       } else {
-        if (edText(el).trim() !== '') {
+        if (edText(el) !== '') {
           for (let pass = 0; pass < 2; pass++) {
             const rg = document.createRange();
             rg.selectNodeContents(el);
             const s = getSelection(); s.removeAllRanges(); s.addRange(rg);
             document.execCommand('selectAll');
             document.execCommand('delete');
-            if (edText(el).trim() === '') break;
+            if (edText(el) === '') break;
           }
         }
         if (text === '') {
@@ -4024,7 +4038,8 @@
               : `[${n}] is read-only (it holds "${clean(el.value || '', 60)}"); nothing was typed`
           };
         }
-        await typeInto(el, String(arg));
+        const tr = await typeInto(el, String(arg));
+        if (tr && tr.ok === false) { before = null; return tr; }
         // lite's own fill keeps the tab awake like a user's typing. prod3 (fault D2): it is
         // marked as the agent's edit, not the owner's: `look` may then load the next page
         // in this tab, and the budget may put it to sleep once hidden.
