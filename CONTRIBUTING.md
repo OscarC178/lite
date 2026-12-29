@@ -38,3 +38,5 @@ python3 checks/test_social_upload.py
 ## Reviews
 
 Pull requests use [`.coderabbit.yaml`](.coderabbit.yaml) rules tuned for Rust, GTK 4, and WebKitGTK security. Because the repository is still under 10 stars, automatic PR reviews may be paused — comment `@coderabbitai full review` on a PR to run one manually.
+
+Before merging any PR, address every CodeRabbit finding (push a fix or reply explaining why it is declined) and wait for CodeRabbit to re-review the fix commits so new flaws are caught before hitting `main`.
