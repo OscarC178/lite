@@ -282,8 +282,9 @@
   }
 
   function viewportBounds() {
-    const ws = [window.innerWidth, document.documentElement ? document.documentElement.clientWidth : 0, window.visualViewport ? window.visualViewport.width : 0].filter((n) => n > 0);
-    const hs = [window.innerHeight, document.documentElement ? document.documentElement.clientHeight : 0, window.visualViewport ? window.visualViewport.height : 0].filter((n) => n > 0);
+    const rootEl = document.compatMode === 'CSS1Compat' ? document.documentElement : null;
+    const ws = [window.innerWidth, rootEl ? rootEl.clientWidth : 0, window.visualViewport ? window.visualViewport.width : 0].filter((n) => n > 0);
+    const hs = [window.innerHeight, rootEl ? rootEl.clientHeight : 0, window.visualViewport ? window.visualViewport.height : 0].filter((n) => n > 0);
     const vw = ws.length ? Math.floor(Math.min.apply(null, ws)) : 1024;
     const vh = hs.length ? Math.floor(Math.min.apply(null, hs)) : 768;
     const vx = window.visualViewport && window.visualViewport.offsetLeft > 0 ? Math.floor(window.visualViewport.offsetLeft) : 0;

@@ -738,17 +738,24 @@ struct ExpiryPass {
     lease_err: Option<String>,
 }
 
+#[derive(Debug)]
+struct ExpiryErr {
+    msg: String,
+    expired: Vec<String>,
+}
+
 /// One expiry check, read-decide-write under the store lock so an extension made by
 /// another Lite is either seen here or made after this pass, never overwritten by it.
 /// Order of writes: the pending-wipe note, then the site list, then the leases. An expired
 /// lease is only dropped from leases.json after the other two are on disk; until then the
 /// next check finds it expired again and repeats the pass.
-fn expiry_pass_in(dir: &Path, now: u64) -> Result<ExpiryPass, String> {
-    let _lock = lock_store(dir)?;
+fn expiry_pass_in(dir: &Path, now: u64) -> Result<ExpiryPass, ExpiryErr> {
+    let _lock = lock_store(dir).map_err(|msg| ExpiryErr { msg, expired: vec![] })?;
     let sites = sites_in(dir);
-    let (merged, merged_changed) = merge_leases(read_leases_in(dir)?, &sites, now);
+    let leases = read_leases_in(dir).map_err(|msg| ExpiryErr { msg, expired: vec![] })?;
+    let (merged, merged_changed) = merge_leases(leases, &sites, now);
     let (kept, expired, eval_changed) = evaluate_expiries(merged, now);
-    let mut wipes = read_wipes_in(dir)?;
+    let mut wipes = read_wipes_in(dir).map_err(|msg| ExpiryErr { msg, expired: expired.clone() })?;
     let mut live_sites = None;
     if !expired.is_empty() {
         for d in &expired {
@@ -756,15 +763,15 @@ fn expiry_pass_in(dir: &Path, now: u64) -> Result<ExpiryPass, String> {
                 wipes.push(d.clone());
             }
         }
-        write_wipes_in(dir, &wipes)?;
+        write_wipes_in(dir, &wipes).map_err(|msg| ExpiryErr { msg, expired: expired.clone() })?;
         let live: Vec<String> = sites.iter().filter(|s| !expired.contains(s)).cloned().collect();
         if live.len() != sites.len() {
-            write_sites_in(dir, &live)?;
+            write_sites_in(dir, &live).map_err(|msg| ExpiryErr { msg, expired: expired.clone() })?;
             live_sites = Some(live);
         }
     } else if !wipes.is_empty() && dir.join("wipe-providers.json").exists() {
         // The previous version's list, taken over: put it in wipes.json now.
-        write_wipes_in(dir, &wipes)?;
+        write_wipes_in(dir, &wipes).map_err(|msg| ExpiryErr { msg, expired: expired.clone() })?;
     }
     let lease_err = if merged_changed || eval_changed {
         write_leases_in(dir, &kept).err()
@@ -779,6 +786,10 @@ thread_local! {
     static WIPING: RefCell<std::collections::BTreeSet<String>> = const { RefCell::new(std::collections::BTreeSet::new()) };
     /// After a failed clear: not tried again before this moment (expiry checks run often).
     static WIPE_RETRY: RefCell<HashMap<String, std::time::Instant>> = RefCell::new(HashMap::new());
+    /// Expired sites blocked in memory when expiry enforcement could not update wipes.json.
+    static BLOCKED_EXPIRED: RefCell<std::collections::BTreeSet<String>> = const { RefCell::new(std::collections::BTreeSet::new()) };
+    /// Provider domains with an active background retry after lock contention.
+    static PROVIDER_RETRY: RefCell<std::collections::BTreeSet<String>> = const { RefCell::new(std::collections::BTreeSet::new()) };
     /// The last lease-store error noted, so a damaged file is said once and not on every check.
     static LEASE_ERR: RefCell<String> = const { RefCell::new(String::new()) };
 }
@@ -858,10 +869,28 @@ fn clear_site(s: NetworkSession, site: String, tries: u32, done: Box<dyn FnOnce(
 }
 
 /// Do agents' tabs open `uri` in the signed-in store? A site a person signed in to there, not
-/// on the block list.
+/// on the block list and not covered by an expired non-renewing lease.
 pub fn in_store(uri: &str) -> bool {
+    in_store_in(&store_dir(), uri, now_secs())
+}
+
+fn in_store_in(dir: &Path, uri: &str, now: u64) -> bool {
     let Some((_, host, _)) = parts(uri) else { return false };
-    safe_scheme(uri) && signed_sites().iter().any(|s| covers(s, &host)) && blocked(uri).is_none()
+    if !safe_scheme(uri) || blocked(uri).is_some() {
+        return false;
+    }
+    if BLOCKED_EXPIRED.with(|b| b.borrow().iter().any(|s| covers(s, &host))) {
+        return false;
+    }
+    if !sites_in(dir).iter().any(|s| covers(s, &host)) {
+        return false;
+    }
+    if let Ok(leases) = read_leases_in(dir) {
+        if leases.iter().any(|l| !l.auto_renew && l.expires_at <= now && covers(&l.site, &host)) {
+            return false;
+        }
+    }
+    true
 }
 
 /// An address that by itself deletes something or signs out.
@@ -1107,7 +1136,11 @@ impl App {
     /// Record a 30-day lease for an OAuth sign-in provider (e.g. `google.com`) so it stays
     /// signed in across tab closes for automation, until it expires or is deleted.
     pub fn record_provider_signin(&self, domain: &str) {
-        self.record_provider_signin_try(domain, 0);
+        let d = domain.trim().to_lowercase();
+        if d.is_empty() || !PROVIDER_RETRY.with(|p| p.borrow_mut().insert(d.clone())) {
+            return;
+        }
+        self.record_provider_signin_try(&d, 0);
     }
 
     fn record_provider_signin_try(&self, domain: &str, attempt: u8) {
@@ -1117,31 +1150,43 @@ impl App {
         }
         match note_provider_in(&store_dir(), &d, now_secs()) {
             // Said once, when the lease starts; later visits change nothing.
-            Ok(ProviderNote::Created(lease)) => self.note(format!(
-                "signed-in store: kept sign-in provider {d} ({}, auto-renew on)",
-                remaining_label(lease.expires_at, now_secs())
-            )),
-            Ok(ProviderNote::Existing) => {}
+            Ok(ProviderNote::Created(lease)) => {
+                PROVIDER_RETRY.with(|p| p.borrow_mut().remove(&d));
+                self.note(format!(
+                    "signed-in store: kept sign-in provider {d} ({}, auto-renew on)",
+                    remaining_label(lease.expires_at, now_secs())
+                ));
+            }
+            Ok(ProviderNote::Existing) => {
+                PROVIDER_RETRY.with(|p| p.borrow_mut().remove(&d));
+            }
             // Valid lease remains on disk; keep the existing sign-in and report metadata failure.
-            Ok(ProviderNote::ExistingMetaErr(e)) => self.note(format!(
-                "signed-in store: could not mark {d} as sign-in provider ({e}); existing lease kept"
-            )),
-            // Lock contention is retryable: never wipe a possibly valid provider lease on timeout.
+            Ok(ProviderNote::ExistingMetaErr(e)) => {
+                PROVIDER_RETRY.with(|p| p.borrow_mut().remove(&d));
+                self.note(format!(
+                    "signed-in store: could not mark {d} as sign-in provider ({e}); existing lease kept"
+                ));
+            }
+            // Lock contention is retryable: never wipe or drop a provider lease on timeout.
             Err(e) if e == STORE_BUSY_ERR => {
-                if attempt < 3 {
-                    let me = self.me.clone();
-                    glib::timeout_add_local_once(std::time::Duration::from_millis(750), crate::control::g0("signed.rs provider retry", move || {
-                        if let Some(a) = me.upgrade() {
-                            a.record_provider_signin_try(&d, attempt + 1);
-                        }
-                    }));
-                } else {
-                    self.note(format!("signed-in store: {d} lease check deferred ({e}); existing data kept"));
+                if attempt == 3 {
+                    self.note(format!("signed-in store: {d} lease check deferred ({e}); retrying in background, existing data kept"));
                 }
+                let delay_ms = (750u64 << attempt.min(4)).min(10_000);
+                let next_attempt = attempt.saturating_add(1);
+                let me = self.me.clone();
+                glib::timeout_add_local_once(std::time::Duration::from_millis(delay_ms), crate::control::g0("signed.rs provider retry", move || {
+                    if let Some(a) = me.upgrade() {
+                        a.record_provider_signin_try(&d, next_attempt);
+                    } else {
+                        PROVIDER_RETRY.with(|p| p.borrow_mut().remove(&d));
+                    }
+                }));
             }
             // Not saved: the provider's cookies would stay with no expiry on record. Its
             // data is cleared instead (sign in again once the store can be written).
             Err(e) => {
+                PROVIDER_RETRY.with(|p| p.borrow_mut().remove(&d));
                 self.note(format!("signed-in store: no lease could be saved for sign-in provider {d} ({e}); its data is cleared"));
                 // Later, not from inside the navigation decision this is called from.
                 let me = self.me.clone();
@@ -1189,11 +1234,25 @@ impl App {
     /// non-auto-renew leases.
     pub fn process_expiries(&self, now: u64) {
         let pass = match expiry_pass_in(&store_dir(), now) {
-            Ok(p) => p,
-            Err(e) => {
-                // Nothing was decided on unreadable data and nothing was overwritten.
-                if LEASE_ERR.with(|last| last.replace(e.clone())) != e {
-                    self.note(format!("signed-in store: sign-in leases were not checked: {e}"));
+            Ok(p) => {
+                BLOCKED_EXPIRED.with(|b| b.borrow_mut().clear());
+                p
+            }
+            Err(err) => {
+                // Keep the damaged journal untouched, but block any expired leases from
+                // being used in the signed-in store while expiry enforcement is failing.
+                if !err.expired.is_empty() {
+                    BLOCKED_EXPIRED.with(|b| {
+                        let mut set = b.borrow_mut();
+                        set.clear();
+                        for s in &err.expired {
+                            set.insert(s.clone());
+                        }
+                    });
+                    self.signed_known.borrow_mut().retain(|s| !err.expired.contains(s));
+                }
+                if LEASE_ERR.with(|last| last.replace(err.msg.clone())) != err.msg {
+                    self.note(format!("signed-in store: sign-in leases were not checked: {}", err.msg));
                 }
                 return;
             }
@@ -1911,6 +1970,24 @@ mod tests {
         std::fs::create_dir_all(d.join("leases.tmp")).unwrap();
         assert!(matches!(record_signin_in(&d, "new.org", 1_800_000_000), Err(SigninErr::Lease(_))));
         assert_eq!(sites_in(&d), vec!["existing.org".to_string()]);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn damaged_journal_blocks_expired_site_without_losing_wipes() {
+        let d = lease_dir("badwipe_exp");
+        let now = 1_800_000_000;
+        std::fs::write(d.join("wipes.json"), "{broken").unwrap();
+        std::fs::write(d.join("sites.json"), r#"["old.org","keep.org"]"#).unwrap();
+        write_leases_in(&d, &[
+            Lease { site: "old.org".into(), expires_at: now - 10, auto_renew: false, provider: false },
+            Lease { site: "keep.org".into(), expires_at: now + 86_400, auto_renew: false, provider: false },
+        ]).unwrap();
+        let err = expiry_pass_in(&d, now).unwrap_err();
+        assert_eq!(err.expired, vec!["old.org".to_string()]);
+        assert_eq!(std::fs::read_to_string(d.join("wipes.json")).unwrap(), "{broken");
+        assert!(!in_store_in(&d, "https://old.org/page", now));
+        assert!(in_store_in(&d, "https://keep.org/page", now));
         let _ = std::fs::remove_dir_all(&d);
     }
 }

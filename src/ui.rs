@@ -3590,12 +3590,12 @@ fn profile_button(app: &Rc<App>) {
         let l = gtk4::Label::new(Some(text));
         l.set_xalign(0.0);
         l.set_wrap(true);
-        l.set_max_width_chars(38);
+        l.set_max_width_chars(32);
         if let Some(c) = class { l.add_css_class(c) }
         l
     };
     let col = gtk4::Box::new(gtk4::Orientation::Vertical, 8);
-    col.set_width_request(360);
+    col.set_width_request(300);
     for set in [gtk4::Widget::set_margin_top, gtk4::Widget::set_margin_bottom, gtk4::Widget::set_margin_start, gtk4::Widget::set_margin_end] {
         set(col.upcast_ref(), 8);
     }
@@ -3606,7 +3606,7 @@ fn profile_button(app: &Rc<App>) {
     col.append(&gtk4::Separator::new(gtk4::Orientation::Horizontal));
     col.append(&label("Agents' sign-ins", Some("heading")));
     let list = gtk4::Box::new(gtk4::Orientation::Vertical, 4);
-    col.append(&gtk4::ScrolledWindow::builder().child(&list).hscrollbar_policy(gtk4::PolicyType::Never).propagate_natural_height(true).max_content_height(300).build());
+    col.append(&gtk4::ScrolledWindow::builder().child(&list).hscrollbar_policy(gtk4::PolicyType::Never).propagate_natural_width(true).propagate_natural_height(true).max_content_height(300).build());
     let add = gtk4::Button::with_label("Add a site...");
     let row = gtk4::Box::new(gtk4::Orientation::Horizontal, 6);
     let entry = gtk4::Entry::builder().hexpand(true).placeholder_text("example.org").build();
@@ -3624,6 +3624,7 @@ fn profile_button(app: &Rc<App>) {
     col.append(&label("Agents never see passwords. Accounts keep a 30-day timer — auto-renew, extend (+3d), or delete here.", Some("dim-label")));
     let pop = gtk4::Popover::new();
     pop.add_css_class("profiles");
+    pop.set_halign(gtk4::Align::End);
     pop.set_child(Some(&col));
     let button = gtk4::MenuButton::builder().icon_name("avatar-default-symbolic").tooltip_text("Profiles and agents' sign-ins").popover(&pop).build();
     button.update_property(&[gtk4::accessible::Property::Label("Profiles and agents' sign-ins")]);
@@ -3721,7 +3722,7 @@ fn profile_list(a: &App) {
         timer.add_css_class("dim-label");
         top.append(&timer);
 
-        let ctrls = gtk4::Box::new(gtk4::Orientation::Horizontal, 6);
+        let ctrls = gtk4::Box::new(gtk4::Orientation::Horizontal, 4);
         let auto = gtk4::CheckButton::with_label("Auto-renew");
         auto.set_active(lease.auto_renew);
         auto.set_hexpand(true);

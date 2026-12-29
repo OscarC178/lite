@@ -16,6 +16,13 @@ PAGE = """<!doctype html><meta charset="utf-8"><title>Compose</title>
 <div id="composer" class="public-DraftEditor-content" role="textbox" aria-label="Post text" contenteditable="true"
      style="min-height:80px;border:1px solid #999;padding:8px"></div>
 <button id="post-btn" disabled>Post</button>
+<div id="strict-draft" class="public-DraftEditor-content" role="textbox" aria-label="Strict Draft" contenteditable="true"
+     style="min-height:80px;border:1px solid #999;padding:8px"><div data-contents="true"><div data-block="true"><span data-offset-key="0"><br data-text="true"></span></div></div></div>
+<button id="strict-post-btn" disabled>Strict Post</button>
+<pre id="strict-out">EMPTY</pre>
+<div id="fallback-draft" class="public-DraftEditor-content" role="textbox" aria-label="Fallback Draft" contenteditable="true"
+     style="min-height:60px;border:1px solid #999;padding:8px"><div data-contents="true"><div data-block="true"><span data-offset-key="0"><br data-text="true"></span></div></div></div>
+<button id="rm-media" aria-label="Remove media" style="display:none">&times;</button>
 <input id="plain" type="text" aria-label="Plain" />
 <input id="file-in" type="file" data-testid="fileInput" accept="image/jpeg,image/png,image/webp,image/gif,video/mp4,video/quicktime" style="display:none" />
 <pre id="upload-out">NONE</pre>
@@ -58,9 +65,88 @@ ed.addEventListener('input', () => {
     btn.disabled = draftLines.join('').trim() === '';
   }
 });
+const rmMedia = document.getElementById('rm-media');
 document.getElementById('file-in').addEventListener('change', (e) => {
   const f = e.target.files && e.target.files[0];
   up.textContent = f ? JSON.stringify({name: f.name, type: f.type, size: f.size}) : 'NONE';
+  rmMedia.style.display = f ? '' : 'none';
+});
+rmMedia.addEventListener('click', () => {
+  rmMedia.style.display = 'none';
+  up.textContent = 'NONE';
+});
+
+// Strict DraftJS mock: refuses to render if [data-contents="true"] is wiped out.
+const strictEl = document.getElementById('strict-draft');
+const strictBtn = document.getElementById('strict-post-btn');
+const strictOut = document.getElementById('strict-out');
+let strictLines = [];
+function renderStrict() {
+  let root = strictEl.querySelector('[data-contents="true"]');
+  if (!root) {
+    strictOut.textContent = 'DESYNC';
+    strictBtn.disabled = true;
+    return;
+  }
+  root.innerHTML = '';
+  for (const line of (strictLines.length ? strictLines : [''])) {
+    const d = document.createElement('div');
+    d.setAttribute('data-block', 'true');
+    const sp = document.createElement('span');
+    sp.setAttribute('data-offset-key', '0');
+    if (line === '') {
+      const br = document.createElement('br');
+      br.setAttribute('data-text', 'true');
+      sp.appendChild(br);
+    } else {
+      const inner = document.createElement('span');
+      inner.setAttribute('data-text', 'true');
+      inner.textContent = line;
+      sp.appendChild(inner);
+    }
+    d.appendChild(sp);
+    root.appendChild(d);
+  }
+  const joined = strictLines.join('\\n');
+  strictOut.textContent = joined === '' ? 'EMPTY' : joined;
+  strictBtn.disabled = joined.trim() === '';
+}
+strictEl.addEventListener('paste', (e) => {
+  const txt = (e.clipboardData && e.clipboardData.getData('text/plain')) || '';
+  if (!txt) return;
+  e.preventDefault();
+  if (!strictEl.querySelector('[data-contents="true"]')) {
+    strictOut.textContent = 'DESYNC';
+    strictBtn.disabled = true;
+    return;
+  }
+  // Simulate React/DraftJS committing the pasted text asynchronously on the next tick.
+  setTimeout(() => {
+    strictLines = txt.replace(/\\r\\n/g, '\\n').split('\\n');
+    renderStrict();
+  }, 25);
+});
+strictEl.addEventListener('beforeinput', (e) => {
+  if (e.inputType === 'deleteContentBackward' && !e.data) {
+    const sel = getSelection();
+    if (sel && sel.toString().trim() !== '') {
+      e.preventDefault();
+      strictLines = [];
+      renderStrict();
+    }
+  }
+});
+strictEl.addEventListener('input', () => {
+  if (!strictEl.querySelector('[data-contents="true"]')) {
+    strictOut.textContent = 'DESYNC';
+    strictBtn.disabled = true;
+  }
+});
+
+// Fallback DraftJS mock: paste calls preventDefault() without mutating the DOM.
+const fbEl = document.getElementById('fallback-draft');
+fbEl.addEventListener('paste', (e) => {
+  e.preventDefault();
 });
 </script>
 </body>"""
@@ -165,6 +251,59 @@ def main():
         f3 = ctl("fill", "Plain", "Hello --confirm world")
         v3 = ctl("query", "#plain", "--attrs").stdout
         check("fill_default_still_strips_confirm", f3.returncode == 0 and "--confirm" not in v3 and "Hello world" in v3, f3.stdout + f3.stderr + " | " + v3)
+
+        # 8. Strict DraftJS (async paste commit): keeps [data-contents="true"], NO duplication, renders text, enables button
+        fs1 = ctl("fill", "Strict Draft", "--file", post_file)
+        cs1 = ctl("query", "#strict-out").stdout
+        bs1 = ctl("query", "#strict-post-btn", "--attrs").stdout
+        dc1 = ctl("query", '#strict-draft [data-contents="true"]').stdout
+        ok1 = ctl("query", '#strict-draft [data-offset-key]').stdout
+        check(
+            "strict_draftjs_file_fill",
+            fs1.returncode == 0
+            and "DESYNC" not in cs1
+            and cs1.count("Opening line.") == 1
+            and "--confirm" in cs1
+            and "disabled" not in bs1
+            and "count: 1" in dc1
+            and "count: 0" not in ok1,
+            f"{fs1.stdout}{fs1.stderr} | {cs1} | {bs1} | {dc1} | {ok1}",
+        )
+
+        # 9. Strict DraftJS: replacing existing text asynchronously keeps [data-contents="true"], clears old text, NO duplication
+        fs2 = ctl("fill", "Strict Draft", "--literal", "Draft v2 --confirm")
+        cs2 = ctl("query", "#strict-out").stdout
+        dc2 = ctl("query", '#strict-draft [data-contents="true"]').stdout
+        dt2_node = ctl("query", '#strict-draft [data-text="true"]').stdout
+        check(
+            "strict_draftjs_replace_literal",
+            fs2.returncode == 0
+            and "DESYNC" not in cs2
+            and "Opening line." not in cs2
+            and cs2.count("Draft v2 --confirm") == 1
+            and "count: 1" in dc2
+            and "count: 1" in dt2_node,
+            f"{fs2.stdout}{fs2.stderr} | {cs2} | {dc2} | {dt2_node}",
+        )
+
+        # 10. Paste that calls preventDefault() without mutating DOM triggers insertText fallback
+        ff1 = ctl("fill", "Fallback Draft", "--literal", "Fallback line 1\nFallback line 2")
+        fq1 = ctl("query", "#fallback-draft").stdout
+        check("draftjs_paste_noop_triggers_fallback", ff1.returncode == 0 and "Fallback line 1" in fq1 and "Fallback line 2" in fq1, f"{ff1.stdout}{ff1.stderr} | {fq1}")
+
+        # 11. Accessible-label wait & --gone (aria-label="Remove media" on icon button)
+        # Ensure Remove media starts hidden (prior upload tests left it visible).
+        ctl("click", "Remove media")
+        ctl("wait", "Remove media", "--gone", "--timeout", "3")
+        ctl("upload", mp4)
+        t0 = time.monotonic()
+        w1 = ctl("wait", "Remove media", "--timeout", "3")
+        dt1 = time.monotonic() - t0
+        ctl("click", "Remove media")
+        t1 = time.monotonic()
+        w2 = ctl("wait", "Remove media", "--gone", "--timeout", "3")
+        dt2 = time.monotonic() - t1
+        check("wait_aria_label_and_gone", w1.returncode == 0 and w2.returncode == 0 and dt1 < 1.5 and dt2 < 1.5, f"w1={w1.returncode} ({dt1:.2f}s) {w1.stdout}{w1.stderr} | w2={w2.returncode} ({dt2:.2f}s) {w2.stdout}{w2.stderr}")
 
     finally:
         ctl("quit")
