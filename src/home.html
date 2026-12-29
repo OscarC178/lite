@@ -538,6 +538,41 @@ function buildSearchSuggestions(term) {
     });
   });
 
+  // Rank visited pages from local history (bookmarks stay excluded).
+  const pageMatches = (data.history || [])
+    .map(h => {
+      const url = String((h && h.url) || '').trim();
+      const title = String((h && h.title) || '').trim();
+      const visits = Number((h && h.visits) || 0);
+      if (!url) return null;
+      const ul = url.toLowerCase();
+      const titleL = title.toLowerCase();
+      const host = ul.replace(/^https?:\/\/(www\.)?/, '').split('/')[0];
+      let score = 0;
+      if (host.startsWith(tl)) score = 110;
+      else if (titleL.startsWith(tl)) score = 95;
+      else if (ul.includes(tl) || titleL.includes(tl)) score = 75;
+      else if (words.length > 0 && words.every(w => ul.includes(w) || titleL.includes(w))) score = 55;
+      if (!score) return null;
+      return { url, title, visits, score };
+    })
+    .filter(Boolean)
+    .sort((a, b) => b.score - a.score || b.visits - a.visits || a.url.length - b.url.length)
+    .slice(0, 5);
+
+  pageMatches.forEach(({ url, title }) => {
+    const key = url.toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    list.push({
+      svg: 'hist',
+      title: title || url,
+      sub: url.replace(/^https?:\/\//i, ''),
+      end: 'History',
+      run: () => go(url)
+    });
+  });
+
   // Live autocomplete suggestions from Rust helper (DuckDuckGo OpenSearch endpoint).
   if (liveQuery === t && Array.isArray(liveSuggestions)) {
     liveSuggestions.slice(0, 6).forEach(s => {
@@ -909,6 +944,12 @@ window.liteHome = {
     }
     if (Array.isArray(info.searches)) {
       data.searches = info.searches;
+    }
+    if (Array.isArray(info.history)) {
+      data.history = info.history;
+    }
+    if (typeof info.historyCount === 'number') {
+      data.historyCount = info.historyCount;
     }
     if (info.searchEngineLabel) data.searchEngineLabel = info.searchEngineLabel;
     if (info.searchUrlTemplate) data.searchUrlTemplate = info.searchUrlTemplate;

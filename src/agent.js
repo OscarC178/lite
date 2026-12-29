@@ -2507,6 +2507,9 @@
   // instead of selecting the outer contenteditable itself, so DraftJS/Lexical/Slate keep
   // their internal [data-block] tree intact when clearing or inserting text.
   const selectRich = (el, selectAll) => {
+    if (!el.isConnected) return;
+    const s = getSelection();
+    if (!s) return;
     const root = el.querySelector('[data-contents="true"]') || el;
     const tw = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
     const texts = [];
@@ -2526,7 +2529,6 @@
       rg.setStart(leaf, 0);
       rg.collapse(true);
     }
-    const s = getSelection();
     s.removeAllRanges();
     s.addRange(rg);
     document.dispatchEvent(new Event('selectionchange'));
@@ -2534,6 +2536,7 @@
 
   const tick = (ms = 30) => new Promise((r) => setTimeout(r, ms));
   const sendPaste = (el, text) => {
+    if (!el.isConnected) return false;
     try {
       const dt = new DataTransfer();
       dt.setData('text/plain', text);
@@ -2549,14 +2552,17 @@
     }
   };
   const clearRich = async (el) => {
-    if (edText(el).trim() === '') return;
+    if (!el.isConnected || edText(el).trim() === '') return;
     selectRich(el, true);
     await tick(25);
+    if (!el.isConnected) return;
     el.dispatchEvent(new InputEvent('beforeinput', {
       inputType: 'deleteContentBackward', bubbles: true, cancelable: true, composed: true,
     }));
     await tick(40);
+    if (!el.isConnected) return;
     for (let pass = 0; pass < 2 && edText(el).trim() !== ''; pass++) {
+      if (!el.isConnected) return;
       selectRich(el, true);
       document.execCommand('delete');
       await tick(20);
@@ -2576,6 +2582,7 @@
       if (isRich) {
         if (text === '') {
           await clearRich(el);
+          if (!el.isConnected) return;
           el.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
           el.dispatchEvent(new Event('change', { bubbles: true }));
           return;
@@ -2586,9 +2593,11 @@
           // asynchronously before falling back to clearing or execCommand.
           selectRich(el, true);
           await tick(30);
+          if (!el.isConnected) return;
           const handled = sendPaste(el, text);
           for (let i = 0; i < 4; i++) {
             await tick(30);
+            if (!el.isConnected) return;
             if (edText(el).trim() !== prev) break;
           }
           let got = edText(el).trim();
@@ -2598,11 +2607,14 @@
           }
           // Paste appended or did not replace the previous content: clear cleanly, then paste.
           await clearRich(el);
+          if (!el.isConnected) return;
           selectRich(el, false);
           await tick(25);
+          if (!el.isConnected) return;
           sendPaste(el, text);
           for (let i = 0; i < 4; i++) {
             await tick(30);
+            if (!el.isConnected) return;
             if (edText(el).trim() !== '') break;
           }
           got = edText(el).trim();
@@ -2613,9 +2625,11 @@
         } else {
           selectRich(el, false);
           await tick(25);
+          if (!el.isConnected) return;
           sendPaste(el, text);
           for (let i = 0; i < 4; i++) {
             await tick(30);
+            if (!el.isConnected) return;
             if (edText(el).trim() !== '') break;
           }
           if (edText(el).trim() !== '') {
@@ -2623,6 +2637,7 @@
             return;
           }
         }
+        if (!el.isConnected) return;
         // Only fall back to execCommand when async paste left the editor completely empty.
         selectRich(el, false);
         const lines = wantNorm.split('\n');
@@ -3008,7 +3023,7 @@
   // transparent (opacity or colour), not clipped to a dot and not pushed off the page.
   // innerText alone would count transparent text. Open shadow roots are included.
   const norm = (s) => String(s || '').replace(/\s+/g, ' ').trim();
-  const visLines = () => {
+  const visLines = (outLabels) => {
     if (!document.body) return [];
     const vis = new Map();
     const ok = (el) => {
@@ -3063,6 +3078,12 @@
           if (b !== curBlock) { cut(); curBlock = b; }
           cur += n.data;
         } else {
+          if (outLabels && (n.hasAttribute('aria-label') || n.hasAttribute('title') || n.hasAttribute('placeholder')) && shown(n)) {
+            for (const attr of ['aria-label', 'title', 'placeholder']) {
+              const v = n.getAttribute(attr);
+              if (v && /\S/.test(v)) outLabels.push(norm(v));
+            }
+          }
           if (n.tagName === 'BR') cut();
           if (n.shadowRoot) { cut(); curBlock = null; walk(n.shadowRoot); cut(); curBlock = null; }
         }
@@ -3072,29 +3093,11 @@
     cut();
     return lines;
   };
-  const visLabels = () => {
-    if (!document.body) return [];
-    const out = [];
-    const walk = (root) => {
-      if (!root || !root.querySelectorAll) return;
-      for (const el of root.querySelectorAll('[aria-label],[title],[placeholder]')) {
-        if (!shown(el)) continue;
-        for (const attr of ['aria-label', 'title', 'placeholder']) {
-          const v = el.getAttribute(attr);
-          if (v && /\S/.test(v)) out.push(norm(v));
-        }
-      }
-      for (const el of root.querySelectorAll('*')) {
-        if (el.shadowRoot) walk(el.shadowRoot);
-      }
-    };
-    walk(document.body);
-    return out;
-  };
   const visText = () => norm(visLines().join(' '));
   const waitText = () => {
-    const vl = visLabels();
-    return norm(visLines().join(' ') + (vl.length ? ' ' + vl.join(' ') : ''));
+    const vl = [];
+    const bl = visLines(vl);
+    return norm(bl.join(' ') + (vl.length ? ' ' + vl.join(' ') : ''));
   };
   const elLabelText = (e) => {
     const parts = [];
@@ -3782,9 +3785,9 @@
     before.field = !!el && (isText(el) || /^(TEXTAREA|SELECT)$/.test(el.tagName) || el.isContentEditable);
     readyMark();
     before.kind = lite.dragTo ? 'drag' : lite.hover ? 'hover' : lite.right ? 'right' : kind;
-    // Speed round: one walk over the page's text, used for both (it was walked twice).
-    const bl = visLines();
-    const vl = visLabels();
+    // Speed round: one walk over the page's text and accessible labels.
+    const vl = [];
+    const bl = visLines(vl);
     actText = norm(bl.join(' ') + (vl.length ? ' ' + vl.join(' ') : ''));
     replyText = null;
     const beforeLines = bl.join('\n');

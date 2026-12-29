@@ -129,7 +129,19 @@ popover > contents {
 popover entry, popover searchentry {
   background-color: #f5f5f7; color: #111111; border: 1px solid rgba(0, 0, 0, 0.10);
 }
-popover row:selected { background-color: #f0f0f3; color: #111111; }
+popover list, popover listview {
+  background-color: transparent; color: #1c1c1e;
+}
+popover row {
+  background-color: transparent; color: #1c1c1e;
+  border-radius: 8px; padding: 6px 10px;
+}
+popover row label { color: #1c1c1e; }
+popover row label.dim-label { color: #6e6e73; opacity: 1.0; }
+popover row:hover { background-color: #f5f5f7; color: #111111; }
+popover row:selected { background-color: #ececef; color: #111111; }
+popover row:selected label { color: #111111; }
+popover row:selected label.dim-label { color: #52525b; }
 .sidebar {
   background-color: #efeff2;
   border-right: 1px solid rgba(0, 0, 0, 0.08);
@@ -1110,7 +1122,7 @@ pub fn show_in_bar(a: &App, id: u32, text: &str) {
         return;
     }
     let all = focused && a.addr.selection_bounds() == Some((0, a.addr.text().chars().count() as i32));
-    a.addr.set_text(text);
+    set_addr_text_programmatic(&a.addr, text);
     if all {
         a.addr.select_region(0, -1);
     }
@@ -1175,6 +1187,14 @@ struct Suggest {
 
 thread_local! {
     static SUGGEST: std::cell::RefCell<Option<Suggest>> = const { std::cell::RefCell::new(None) };
+    /// True while Lite itself updates `app.addr` (page loads, tab switches, picking a row).
+    static ADDR_PROGRAMMATIC: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+fn set_addr_text_programmatic(addr: &gtk4::Entry, text: &str) {
+    ADDR_PROGRAMMATIC.with(|p| p.set(true));
+    addr.set_text(text);
+    ADDR_PROGRAMMATIC.with(|p| p.set(false));
 }
 
 fn hide_suggestions() {
@@ -1222,12 +1242,20 @@ fn suggest_setup(app: &Rc<App>) {
         }
     });
     app.addr.add_controller(keys);
-    // Text changed: refresh the list (only for the person's own typing).
+    // Text changed: refresh suggestions for any user-driven edit (typing, paste, IME),
+    // ignoring programmatic address updates from page loads or tab switches.
     let me = app.me.clone();
     app.addr.connect_changed(move |e| {
+        if ADDR_PROGRAMMATIC.with(|p| p.get()) {
+            return;
+        }
         let Some(a) = me.upgrade() else { return };
-        let typed = SUGGEST.with(|s| s.borrow().as_ref().map(|s| s.typed).unwrap_or(false));
-        if typed && bar_focused(&a) {
+        if bar_focused(&a) {
+            SUGGEST.with(|s| {
+                if let Some(s) = s.borrow_mut().as_mut() {
+                    s.typed = true;
+                }
+            });
             fill_suggestions(&a, &e.text());
         }
     });
@@ -1358,7 +1386,11 @@ fn fill_suggestions(a: &App, text: &str) {
             s.pop.popdown();
         } else {
             s.pop.set_size_request(a.addr.width().max(300), -1);
-            s.pop.popup();
+            if !s.pop.is_visible() {
+                s.pop.popup();
+            } else {
+                s.pop.present();
+            }
         }
     });
 }
@@ -1421,11 +1453,11 @@ fn take_suggestion(a: &App, i: i32) {
     let Some(it) = it else { return };
     match it {
         crate::history::Suggestion::Page { url, .. } => {
-            a.addr.set_text(&url);
+            set_addr_text_programmatic(&a.addr, &url);
             submit(a, &url);
         }
         crate::history::Suggestion::Search { words } => {
-            a.addr.set_text(&words);
+            set_addr_text_programmatic(&a.addr, &words);
             submit(a, &words);
         }
     }

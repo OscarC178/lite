@@ -868,6 +868,10 @@ fn clear_site(s: NetworkSession, site: String, tries: u32, done: Box<dyn FnOnce(
     });
 }
 
+fn is_expiry_blocked(host: &str) -> bool {
+    BLOCKED_EXPIRED.with(|b| b.borrow().iter().any(|s| covers(s, host)))
+}
+
 /// Do agents' tabs open `uri` in the signed-in store? A site a person signed in to there, not
 /// on the block list and not covered by an expired non-renewing lease.
 pub fn in_store(uri: &str) -> bool {
@@ -876,19 +880,15 @@ pub fn in_store(uri: &str) -> bool {
 
 fn in_store_in(dir: &Path, uri: &str, now: u64) -> bool {
     let Some((_, host, _)) = parts(uri) else { return false };
-    if !safe_scheme(uri) || blocked(uri).is_some() {
-        return false;
-    }
-    if BLOCKED_EXPIRED.with(|b| b.borrow().iter().any(|s| covers(s, &host))) {
+    if !safe_scheme(uri) || blocked(uri).is_some() || is_expiry_blocked(&host) {
         return false;
     }
     if !sites_in(dir).iter().any(|s| covers(s, &host)) {
         return false;
     }
-    if let Ok(leases) = read_leases_in(dir) {
-        if leases.iter().any(|l| !l.auto_renew && l.expires_at <= now && covers(&l.site, &host)) {
-            return false;
-        }
+    let Ok(leases) = read_leases_in(dir) else { return false };
+    if leases.iter().any(|l| !l.auto_renew && l.expires_at <= now && covers(&l.site, &host)) {
+        return false;
     }
     true
 }
@@ -1230,6 +1230,18 @@ impl App {
         });
     }
 
+    /// Close already-open signed-in agent tabs for `site` (leaving sign-in windows untouched).
+    fn close_signed_tabs(&self, site: &str) {
+        let on = |u: &str| parts(u).map(|p| covers(site, &p.1)).unwrap_or(false);
+        let ids: Vec<u32> = self.tabs.borrow().iter()
+            .filter(|t| t.signin.is_none() && t.signed && (on(&t.uri) || on(&t.committed_uri)))
+            .map(|t| t.id).collect();
+        for id in ids {
+            self.note(format!("tab {id}: closed, sign-in lease for {site} expired"));
+            self.close(id);
+        }
+    }
+
     /// Auto-renew leases within 7 days of expiry, and wipe cookies/site data for expired
     /// non-auto-renew leases.
     pub fn process_expiries(&self, now: u64) {
@@ -1240,7 +1252,7 @@ impl App {
             }
             Err(err) => {
                 // Keep the damaged journal untouched, but block any expired leases from
-                // being used in the signed-in store while expiry enforcement is failing.
+                // being used in the signed-in store and close open signed-in agent tabs.
                 if !err.expired.is_empty() {
                     BLOCKED_EXPIRED.with(|b| {
                         let mut set = b.borrow_mut();
@@ -1250,6 +1262,9 @@ impl App {
                         }
                     });
                     self.signed_known.borrow_mut().retain(|s| !err.expired.contains(s));
+                    for site in &err.expired {
+                        self.close_signed_tabs(site);
+                    }
                 }
                 if LEASE_ERR.with(|last| last.replace(err.msg.clone())) != err.msg {
                     self.note(format!("signed-in store: sign-in leases were not checked: {}", err.msg));
@@ -1469,8 +1484,9 @@ impl App {
         self.process_expiries(now_secs());
         // Not there, or not readable: nothing is known to have changed.
         let Some(now) = std::fs::read_to_string(store_dir().join("sites.json")).ok().and_then(|s| serde_json::from_str::<Vec<String>>(&s).ok()) else { return };
-        let was = self.signed_known.replace(now.clone());
-        for site in was.into_iter().filter(|s| !now.contains(s)) {
+        let live: Vec<String> = now.into_iter().filter(|s| !is_expiry_blocked(s)).collect();
+        let was = self.signed_known.replace(live.clone());
+        for site in was.into_iter().filter(|s| !live.contains(s)) {
             let me = self.me.clone();
             self.forget_site(site, move |v| {
                 if let Some(a) = me.upgrade() { a.note(format!("signed-in store: {}", v["did"].as_str().or(v["error"].as_str()).unwrap_or(""))); }
@@ -1988,6 +2004,15 @@ mod tests {
         assert_eq!(std::fs::read_to_string(d.join("wipes.json")).unwrap(), "{broken");
         assert!(!in_store_in(&d, "https://old.org/page", now));
         assert!(in_store_in(&d, "https://keep.org/page", now));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn damaged_leases_file_fails_closed_for_in_store() {
+        let d = lease_dir("badleases_instore");
+        std::fs::write(d.join("sites.json"), r#"["keep.org"]"#).unwrap();
+        std::fs::write(d.join("leases.json"), "{broken").unwrap();
+        assert!(!in_store_in(&d, "https://keep.org/page", 1_800_000_000));
         let _ = std::fs::remove_dir_all(&d);
     }
 }
