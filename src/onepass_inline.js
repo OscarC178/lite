@@ -281,13 +281,14 @@
     el.style.setProperty('left', left + 'px', 'important');
   }
 
-  function viewportSize() {
+  function viewportBounds() {
     const ws = [window.innerWidth, document.documentElement ? document.documentElement.clientWidth : 0, window.visualViewport ? window.visualViewport.width : 0].filter((n) => n > 0);
     const hs = [window.innerHeight, document.documentElement ? document.documentElement.clientHeight : 0, window.visualViewport ? window.visualViewport.height : 0].filter((n) => n > 0);
-    return {
-      vw: ws.length ? Math.floor(Math.min.apply(null, ws)) : 1024,
-      vh: hs.length ? Math.floor(Math.min.apply(null, hs)) : 768
-    };
+    const vw = ws.length ? Math.floor(Math.min.apply(null, ws)) : 1024;
+    const vh = hs.length ? Math.floor(Math.min.apply(null, hs)) : 768;
+    const vx = window.visualViewport && window.visualViewport.offsetLeft > 0 ? Math.floor(window.visualViewport.offsetLeft) : 0;
+    const vy = window.visualViewport && window.visualViewport.offsetTop > 0 ? Math.floor(window.visualViewport.offsetTop) : 0;
+    return { vw, vh, vx, vy, vr: vx + vw, vb: vy + vh };
   }
 
   function positionUI() {
@@ -297,17 +298,17 @@
       return;
     }
     ensureShadowUI();
-    const { vw, vh } = viewportSize();
+    const { vw, vh, vx, vy, vr, vb } = viewportBounds();
     const r = activeEl.getBoundingClientRect();
-    const inViewport = r.bottom > 0 && r.top < vh && r.right > 0 && r.left < vw;
+    const inViewport = r.bottom > vy && r.top < vb && r.right > vx && r.left < vr;
     if (!inViewport) {
       setHostShow(badgeHost, false);
       setHostShow(popHost, false);
       return;
     }
 
-    const bTop = Math.round(Math.max(4, Math.min(Math.max(4, vh - BADGE_SIZE - 4), r.top + (r.height - BADGE_SIZE) / 2)));
-    const bLeft = Math.round(Math.max(4, Math.min(Math.max(4, vw - BADGE_SIZE - 4), Math.max(r.left + 4, r.right - BADGE_SIZE - 8))));
+    const bTop = Math.round(Math.max(vy + 4, Math.min(Math.max(vy + 4, vb - BADGE_SIZE - 4), r.top + (r.height - BADGE_SIZE) / 2)));
+    const bLeft = Math.round(Math.max(vx + 4, Math.min(Math.max(vx + 4, vr - BADGE_SIZE - 4), Math.max(r.left + 4, r.right - BADGE_SIZE - 8))));
     setHostPos(badgeHost, bTop, bLeft);
     setHostShow(badgeHost, true);
 
@@ -320,26 +321,27 @@
     popCard.style.width = width + 'px';
     popCard.style.maxWidth = maxW + 'px';
     setHostShow(popHost, true);
-    setHostPos(popHost, 0, 8);
+    setHostPos(popHost, vy, vx + 8);
     const measured = popCard.getBoundingClientRect();
     const cardW = Math.min(maxW, Math.ceil(measured.width || width));
     const cardH = Math.ceil(measured.height || 140);
-    const spaceBelow = vh - r.bottom - 8;
-    const rawTop = spaceBelow >= cardH || spaceBelow >= r.top
+    const spaceBelow = vb - r.bottom - 8;
+    const spaceAbove = r.top - vy - 8;
+    const rawTop = spaceBelow >= cardH || spaceBelow >= spaceAbove
       ? Math.round(r.bottom + 6)
       : Math.round(r.top - cardH - 6);
-    const top = Math.round(Math.max(8, Math.min(Math.max(8, vh - cardH - 8), rawTop)));
-    let left = Math.round(Math.max(8, Math.min(vw - cardW - 8, r.left)));
+    const top = Math.round(Math.max(vy + 8, Math.min(Math.max(vy + 8, vb - cardH - 8), rawTop)));
+    let left = Math.round(Math.max(vx + 8, Math.min(vr - cardW - 8, r.left)));
     setHostPos(popHost, top, left);
     // Post-layout self-correction in case page zoom, scrollbars or borders shift the rendered card.
     const after = popCard.getBoundingClientRect();
-    if (after.right > vw - 8) {
-      left = Math.round(Math.max(8, left - Math.ceil(after.right - (vw - 8))));
+    if (after.right > vr - 8) {
+      left = Math.round(Math.max(vx + 8, left - Math.ceil(after.right - (vr - 8))));
       setHostPos(popHost, top, left);
     }
     const after2 = popCard.getBoundingClientRect();
-    if (after2.left < 8) {
-      left = Math.round(left + Math.ceil(8 - after2.left));
+    if (after2.left < vx + 8) {
+      left = Math.round(left + Math.ceil((vx + 8) - after2.left));
       setHostPos(popHost, top, left);
     }
   }

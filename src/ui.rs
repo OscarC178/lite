@@ -3402,29 +3402,41 @@ fn populate_onepass_popover_opts(a: &Rc<App>, pop: &gtk4::Popover, force: bool, 
                                         let pop_w4 = pop_w3.clone();
                                         let st_w4 = st_w3.clone();
                                         wv.evaluate_javascript(&js, Some(crate::tabs::WORLD), None, None::<&gtk4::gio::Cancellable>, move |res| {
-                                            let val = res.ok()
-                                                .and_then(|v| v.to_json(0))
-                                                .and_then(|s| serde_json::from_str::<serde_json::Value>(s.as_str()).ok());
-                                            match val {
-                                                Some(v) if v["stale"] == true => {
-                                                    if let Some(st) = st_w4.upgrade() {
+                                            match res {
+                                                Ok(val) => {
+                                                    let p: serde_json::Value = serde_json::from_str(&val.to_str()).unwrap_or(serde_json::json!({}));
+                                                    let any = p["filled_user"] == true || p["filled_pass"] == true || p["filled_otp"] == true;
+                                                    if p["filled_user"] == true && p["has_pw_field"] == true && p["filled_pass"] == false && p["has_pass"] == false {
+                                                        if let Some(st) = st_w4.upgrade() {
+                                                            st.set_visible(true);
+                                                            st.set_text("Filled username — this 1Password item has no saved password.");
+                                                        }
+                                                    } else if any {
+                                                        if let Some(p) = pop_w4.upgrade() { p.popdown(); }
+                                                    } else if p["stale"] == true {
+                                                        if let Some(st) = st_w4.upgrade() {
+                                                            st.set_visible(true);
+                                                            st.set_text(crate::onepass::STALE_FILL);
+                                                        }
+                                                    } else if p["active_is_pw"] == true && p["has_pass"] == false {
+                                                        if let Some(st) = st_w4.upgrade() {
+                                                            st.set_visible(true);
+                                                            st.set_text("This 1Password item has no saved password (e.g. Sign in with Google / Passkey).");
+                                                        }
+                                                    } else if p["has_user"] == false && p["has_pass"] == false {
+                                                        if let Some(st) = st_w4.upgrade() {
+                                                            st.set_visible(true);
+                                                            st.set_text("This 1Password item has no saved username or password.");
+                                                        }
+                                                    } else if let Some(st) = st_w4.upgrade() {
                                                         st.set_visible(true);
-                                                        st.set_text(crate::onepass::STALE_FILL);
+                                                        st.set_text("No visible login field found.");
                                                     }
                                                 }
-                                                Some(v) if v["ok"] == true => {
-                                                    if let Some(p) = pop_w4.upgrade() { p.popdown(); }
-                                                }
-                                                Some(v) => {
+                                                Err(e) => {
                                                     if let Some(st) = st_w4.upgrade() {
                                                         st.set_visible(true);
-                                                        st.set_text(v["error"].as_str().unwrap_or("Could not autofill this login."));
-                                                    }
-                                                }
-                                                None => {
-                                                    if let Some(st) = st_w4.upgrade() {
-                                                        st.set_visible(true);
-                                                        st.set_text("Could not autofill this login.");
+                                                        st.set_text(&format!("Autofill failed: {e}"));
                                                     }
                                                 }
                                             }

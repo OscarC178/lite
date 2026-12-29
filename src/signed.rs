@@ -417,6 +417,8 @@ fn leases_file_in(dir: &Path) -> PathBuf {
 /// Never taken twice by one thread (flock on a second handle would wait for the first).
 struct StoreLock(#[allow(dead_code)] std::fs::File);
 
+const STORE_BUSY_ERR: &str = "the signed-in store is busy";
+
 fn lock_store(dir: &Path) -> Result<StoreLock, String> {
     use std::os::unix::fs::OpenOptionsExt;
     use std::os::unix::io::AsRawFd;
@@ -439,7 +441,7 @@ fn lock_store(dir: &Path) -> Result<StoreLock, String> {
         }
         if e.raw_os_error() == Some(libc::EWOULDBLOCK) || e.kind() == std::io::ErrorKind::WouldBlock {
             if std::time::Instant::now() >= deadline {
-                return Err("the signed-in store is busy".into());
+                return Err(STORE_BUSY_ERR.into());
             }
             std::thread::sleep(std::time::Duration::from_millis(5));
             continue;
@@ -1105,6 +1107,10 @@ impl App {
     /// Record a 30-day lease for an OAuth sign-in provider (e.g. `google.com`) so it stays
     /// signed in across tab closes for automation, until it expires or is deleted.
     pub fn record_provider_signin(&self, domain: &str) {
+        self.record_provider_signin_try(domain, 0);
+    }
+
+    fn record_provider_signin_try(&self, domain: &str, attempt: u8) {
         let d = domain.trim().to_lowercase();
         if d.is_empty() {
             return;
@@ -1120,6 +1126,19 @@ impl App {
             Ok(ProviderNote::ExistingMetaErr(e)) => self.note(format!(
                 "signed-in store: could not mark {d} as sign-in provider ({e}); existing lease kept"
             )),
+            // Lock contention is retryable: never wipe a possibly valid provider lease on timeout.
+            Err(e) if e == STORE_BUSY_ERR => {
+                if attempt < 3 {
+                    let me = self.me.clone();
+                    glib::timeout_add_local_once(std::time::Duration::from_millis(750), crate::control::g0("signed.rs provider retry", move || {
+                        if let Some(a) = me.upgrade() {
+                            a.record_provider_signin_try(&d, attempt + 1);
+                        }
+                    }));
+                } else {
+                    self.note(format!("signed-in store: {d} lease check deferred ({e}); existing data kept"));
+                }
+            }
             // Not saved: the provider's cookies would stay with no expiry on record. Its
             // data is cleared instead (sign in again once the store can be written).
             Err(e) => {

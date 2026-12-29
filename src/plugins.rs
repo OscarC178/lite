@@ -572,9 +572,10 @@ struct LoadedPlugin {
     js: Vec<String>,
 }
 
-fn load_user_plugin_sources() -> Vec<LoadedPlugin> {
+fn load_user_plugin_sources(disabled: &[String]) -> Vec<LoadedPlugin> {
     list_user_plugins()
         .into_iter()
+        .filter(|plugin| !disabled.iter().any(|d| d == &plugin.id))
         .map(|plugin| {
             let css = plugin
                 .css
@@ -626,7 +627,8 @@ pub fn refresh_views() {
     {
         use gtk4::glib::object::ObjectExt;
         let old = INSTALLED.with(|i| std::mem::take(&mut *i.borrow_mut()));
-        let loaded = load_user_plugin_sources();
+        let cfg = config();
+        let loaded = load_user_plugin_sources(&cfg.disabled_user_plugins);
         for weak in old {
             let Some(ucm) = weak.upgrade() else { continue };
             if let Some(prev) = unsafe { ucm.steal_data::<InstalledBundles>(INSTALLED_DATA_KEY) } {
@@ -706,7 +708,7 @@ fn apply_to_ucm_with(ucm: &UserContentManager, is_human: bool, preloaded: Option
     let plugins = match preloaded {
         Some(p) => p,
         None => {
-            owned_plugins = load_user_plugin_sources();
+            owned_plugins = load_user_plugin_sources(&cfg.disabled_user_plugins);
             owned_plugins.as_slice()
         }
     };

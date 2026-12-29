@@ -70,7 +70,10 @@ class Input:
                     ids[obj] = a[4:3 + l].decode(errors="replace")
                 if obj == cb:
                     return [v for v in ids.values() if v]
-            buf += self.s.recv(65536)
+            chunk = self.s.recv(65536)
+            if not chunk:
+                raise OSError("Wayland compositor disconnected")
+            buf += chunk
 
     def sync(self, reg=0):
         """Wait until the compositor has done all of it; the names it offered on `reg`."""
@@ -89,7 +92,10 @@ class Input:
                     if iface == "wl_output":
                         outs.append((n, ver))
                 if obj == cb: return (names, outs) if reg else names
-            buf += self.s.recv(65536)
+            chunk = self.s.recv(65536)
+            if not chunk:
+                raise OSError("Wayland compositor disconnected")
+            buf += chunk
 
     def key(self, combo, caps=False):
         """"ctrl+t", "ctrl+shift+tab", "a": pressed and let go, modifiers first; `caps`: with Caps Lock on."""
