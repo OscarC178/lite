@@ -84,6 +84,24 @@ class H(http.server.BaseHTTPRequestHandler):
                 "<button type='submit'>Sign in</button>"
                 "</form>"
             ).encode()
+        elif self.path.startswith("/right-edge-login"):
+            body = (
+                "<!doctype html><meta charset=utf-8><title>Right Edge Login</title>"
+                "<style>"
+                "body{min-height:2200px;margin:0;font-family:sans-serif;background:#f5f5f7;color:#111}"
+                "div{margin-left:160px}"
+                ".drawer{position:fixed;right:12px;top:80px;width:220px;margin:0;padding:16px;background:#fff;border:1px solid #d1d1d6;border-radius:10px;box-sizing:border-box}"
+                ".drawer input{display:block;width:100%;box-sizing:border-box;padding:8px;margin:6px 0 10px;border:1px solid #d1d1d6;border-radius:6px}"
+                "</style>"
+                "<div class='drawer'>"
+                "<form method=post action=/submit>"
+                "<label for='re-email'>Email</label>"
+                "<input id='re-email' name='email' type='email' autocomplete='username' placeholder='Email'>"
+                "<label for='re-pass'>Password</label>"
+                "<input id='re-pass' name='password' type='password' placeholder='Password'>"
+                "<button type='submit'>Sign in</button>"
+                "</form></div>"
+            ).encode()
         else:
             body = b"<!doctype html><title>Home</title><p>Other page</p>"
         self.send_response(200)
@@ -249,7 +267,7 @@ def main():
             "--setenv=LITE_OP_BIN=" + mock_op,
             "--setenv=LITE_1PASSWORD_CONFIG=" + cfg,
             "--setenv=LITE_BLOCKED_SITES=" + blocked,
-        ], [LITE_BIN, login_url])
+        ], [LITE_BIN, "--debug", login_url])
         for _ in range(40):
             if os.path.exists(sock):
                 try:
@@ -450,6 +468,36 @@ def main():
             "8e: GitHub-style username-or-email field receives username plus password",
             rc_gh == 0 and got_gh.get("login") == ["octocat"] and got_gh.get("password") == [SECRET],
             (rc_gh, out_gh, got_gh),
+        )
+
+        # 8f. Right-edge login drawer + vertical scrollbar + light-DOM CSS interference:
+        # inline #lite-1p-host must stay strictly inside the visible viewport.
+        sock_call(sock, "open", f"http://127.0.0.1:{port}/right-edge-login")
+        time.sleep(1.1)
+        sock_call(sock, "click", "Email")
+        re_info = None
+        for _ in range(15):
+            time.sleep(0.2)
+            ev = sock_call(
+                sock,
+                "eval",
+                "const h = document.getElementById('lite-1p-host');"
+                "if (!h) return null;"
+                "const r = h.getBoundingClientRect();"
+                "const vw = Math.min(window.innerWidth, document.documentElement.clientWidth || window.innerWidth, window.visualViewport ? Math.floor(window.visualViewport.width) : window.innerWidth);"
+                "return {state: h.getAttribute('data-state'), vw: vw, innerWidth: window.innerWidth, clientWidth: document.documentElement.clientWidth, left: r.left, right: r.right, width: r.width, height: r.height};",
+            )
+            val = ev.get("value") if ev.get("ok") else None
+            if isinstance(val, dict) and val.get("state") == "open" and val.get("width", 0) > 0:
+                re_info = val
+                break
+        check(
+            "8f: right-edge 1Password popup stays inside visible viewport despite page div CSS",
+            isinstance(re_info, dict)
+            and re_info.get("left", -1) >= 4
+            and re_info.get("right", 99999) <= re_info.get("vw", 0) - 4
+            and 160 <= re_info.get("width", 0) <= re_info.get("vw", 0) - 8,
+            re_info,
         )
 
         # 9. Confirm zero passwords written to disk in 1password.json.
