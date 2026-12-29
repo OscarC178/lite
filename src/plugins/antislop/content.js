@@ -251,9 +251,21 @@
   // and the rest is not in the page. If the preview is already borderline, press the button
   // so the full text gets scored; the observer re-runs evaluate() when the text changes.
   function peekBehindMore(post, previewPoints) {
-    // The marker holds the key of the post that was expanded, so a recycled element
-    // showing a new post can be expanded once more (and each post only once).
-    if (!settings.peek || !site.more || post.dataset.antislopPeeked === post.dataset[PROCESSED]) return;
+    // Use the site's stable post key when available. For keyless posts, compare the
+    // leading text prefix so expanding a post (appending text) does not rearm, while
+    // recycling the DOM node for a completely different post does.
+    const stableKey = site.key(post);
+    const prefix = stableKey ? '' : postText(post).replace(/\s+/g, ' ').slice(0, 48);
+    const peekMark = stableKey || ('prefix:' + prefix);
+    if (!settings.peek || !site.more) return;
+    if (stableKey) {
+      if (post.dataset.antislopPeeked === peekMark) return;
+    } else if (post.dataset.antislopPeeked === peekMark) {
+      return;
+    } else if (post.dataset.antislopPeeked && post.dataset.antislopPeeked.startsWith('prefix:')) {
+      const prevPrefix = post.dataset.antislopPeeked.slice(7);
+      if (prevPrefix && prefix.startsWith(prevPrefix)) return;
+    }
     if (previewPoints < Math.max(1, settings.threshold - 2)) return;
     let btn = null;
     if (site.moreText) {
@@ -268,7 +280,7 @@
     // A "more" inside a link opens the post rather than expanding it (LinkedIn profile Activity
     // wraps each preview in a link to the post). Pressing it would yank the user off the page.
     if (btn.closest('a[href]')) return;
-    post.dataset.antislopPeeked = post.dataset[PROCESSED];
+    post.dataset.antislopPeeked = peekMark;
     try { btn.click(); } catch (e) { /* ignore */ }
   }
 

@@ -538,6 +538,51 @@ function buildSearchSuggestions(term) {
     });
   });
 
+  // Rank visited pages from local history (bookmarks stay excluded).
+  const pageMatches = (data.history || [])
+    .map(h => {
+      const url = String((h && h.url) || '').trim();
+      const title = String((h && h.title) || '').trim();
+      const visits = Number((h && h.visits) || 0);
+      if (!url) return null;
+      const ul = url.toLowerCase();
+      const titleL = title.toLowerCase();
+      const host = ul.replace(/^https?:\/\/(www\.)?/, '').split('/')[0];
+      let score = 0;
+      if (host.startsWith(tl)) score = 110;
+      else if (titleL.startsWith(tl)) score = 95;
+      else if (ul.includes(tl) || titleL.includes(tl)) score = 75;
+      else if (words.length > 0 && words.every(w => ul.includes(w) || titleL.includes(w))) score = 55;
+      if (!score) return null;
+      return { url, title, visits, score };
+    })
+    .filter(Boolean)
+    .sort((a, b) => b.score - a.score || b.visits - a.visits || a.url.length - b.url.length)
+    .slice(0, 5);
+
+  const urlDedupKey = (raw) => {
+    try {
+      const u = new URL(raw);
+      return u.protocol.toLowerCase() + '//' + u.host.toLowerCase() + u.pathname + u.search + u.hash;
+    } catch (_) {
+      return raw;
+    }
+  };
+  const seenUrls = new Set();
+
+  pageMatches.forEach(({ url, title }) => {
+    const key = urlDedupKey(url);
+    if (seenUrls.has(key)) return;
+    seenUrls.add(key);
+    list.push({
+      svg: 'hist',
+      title: title || url,
+      sub: url.replace(/^https?:\/\//i, ''),
+      end: 'History',
+      run: () => go(url)
+    });
+  });
+
   // Live autocomplete suggestions from Rust helper (DuckDuckGo OpenSearch endpoint).
   if (liveQuery === t && Array.isArray(liveSuggestions)) {
     liveSuggestions.slice(0, 6).forEach(s => {
@@ -618,6 +663,36 @@ function requestLiveSuggestions() {
 }
 
 let splitCardIds = [];
+function openRename(card, p, focus = true) {
+  if (card.querySelector('.split-rename-row')) return null;
+  const row = document.createElement('div');
+  row.className = 'split-rename-row';
+  const inp = document.createElement('input');
+  inp.type = 'text';
+  inp.maxLength = 40;
+  inp.value = p.name;
+  const ok = document.createElement('button');
+  ok.type = 'button';
+  ok.textContent = 'Save';
+  const submitRename = () => {
+    const next = inp.value.trim();
+    if (next) go('lite-action://split-rename/' + encodeURIComponent(p.id) + '?name=' + encodeURIComponent(next));
+  };
+  ok.onclick = ev => { ev.preventDefault(); ev.stopPropagation(); submitRename(); };
+  inp.onclick = ev => { ev.preventDefault(); ev.stopPropagation(); };
+  inp.onkeydown = ev => {
+    if (ev.key === 'Enter') { ev.preventDefault(); ev.stopPropagation(); submitRename(); }
+    else if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); row.remove(); }
+  };
+  row.append(inp, ok);
+  card.appendChild(row);
+  if (focus) {
+    inp.focus();
+    inp.select();
+  }
+  return inp;
+}
+
 function renderSplits() {
   const presets = data.splitPresets || [];
   splitsDrawn = JSON.stringify(presets);
@@ -663,30 +738,7 @@ function renderSplits() {
     ren.onclick = e => {
       e.preventDefault();
       e.stopPropagation();
-      if (card.querySelector('.split-rename-row')) return;
-      const row = document.createElement('div');
-      row.className = 'split-rename-row';
-      const inp = document.createElement('input');
-      inp.type = 'text';
-      inp.maxLength = 40;
-      inp.value = p.name;
-      const ok = document.createElement('button');
-      ok.type = 'button';
-      ok.textContent = 'Save';
-      const submitRename = () => {
-        const next = inp.value.trim();
-        if (next) go('lite-action://split-rename/' + encodeURIComponent(p.id) + '?name=' + encodeURIComponent(next));
-      };
-      ok.onclick = ev => { ev.preventDefault(); ev.stopPropagation(); submitRename(); };
-      inp.onclick = ev => { ev.preventDefault(); ev.stopPropagation(); };
-      inp.onkeydown = ev => {
-        if (ev.key === 'Enter') { ev.preventDefault(); ev.stopPropagation(); submitRename(); }
-        else if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); row.remove(); }
-      };
-      row.append(inp, ok);
-      card.appendChild(row);
-      inp.focus();
-      inp.select();
+      openRename(card, p, true);
     };
 
     const del = document.createElement('button');
@@ -754,14 +806,13 @@ function setSplitPresets(list) {
   renderSplits();
   if (openId && draft) {
     const at = splitCardIds.indexOf(openId);
-    const ren = at >= 0 && splitGrid.children[at] && splitGrid.children[at].querySelector('.split-ren');
-    if (ren) {
-      ren.click();
-      const again = splitGrid.children[at].querySelector('.split-rename-row input');
+    const p = (data.splitPresets || []).find(x => x.id === openId);
+    const targetCard = at >= 0 && splitGrid.children[at];
+    if (targetCard && p) {
+      const again = openRename(targetCard, p, draft.focused);
       if (again) {
         again.value = draft.value;
-        if (draft.focused) { again.focus(); try { again.setSelectionRange(draft.a, draft.b); } catch (_) {} }
-        else again.blur();
+        if (draft.focused) { try { again.setSelectionRange(draft.a, draft.b); } catch (_) {} }
       }
     }
   }
@@ -901,8 +952,21 @@ window.liteHome = {
       data.stats = info.stats;
       renderStats();
     }
+    let histChanged = false;
     if (Array.isArray(info.searches)) {
       data.searches = info.searches;
+      histChanged = true;
+    }
+    if (Array.isArray(info.history)) {
+      data.history = info.history;
+      histChanged = true;
+    }
+    if (typeof info.historyCount === 'number') {
+      data.historyCount = info.historyCount;
+      histChanged = true;
+    }
+    if (histChanged && (cmdMode || q.value.trim().length > 0)) {
+      renderActions();
     }
     if (info.searchEngineLabel) data.searchEngineLabel = info.searchEngineLabel;
     if (info.searchUrlTemplate) data.searchUrlTemplate = info.searchUrlTemplate;

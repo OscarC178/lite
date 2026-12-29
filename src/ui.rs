@@ -129,7 +129,19 @@ popover > contents {
 popover entry, popover searchentry {
   background-color: #f5f5f7; color: #111111; border: 1px solid rgba(0, 0, 0, 0.10);
 }
-popover row:selected { background-color: #f0f0f3; color: #111111; }
+popover list, popover listview {
+  background-color: transparent; color: #1c1c1e;
+}
+popover row {
+  background-color: transparent; color: #1c1c1e;
+  border-radius: 8px; padding: 6px 10px;
+}
+popover row label { color: #1c1c1e; }
+popover row label.dim-label { color: #6e6e73; opacity: 1.0; }
+popover row:hover { background-color: #f5f5f7; color: #111111; }
+popover row:selected { background-color: #ececef; color: #111111; }
+popover row:selected label { color: #111111; }
+popover row:selected label.dim-label { color: #52525b; }
 .sidebar {
   background-color: #efeff2;
   border-right: 1px solid rgba(0, 0, 0, 0.08);
@@ -1110,7 +1122,7 @@ pub fn show_in_bar(a: &App, id: u32, text: &str) {
         return;
     }
     let all = focused && a.addr.selection_bounds() == Some((0, a.addr.text().chars().count() as i32));
-    a.addr.set_text(text);
+    set_addr_text_programmatic(&a.addr, text);
     if all {
         a.addr.select_region(0, -1);
     }
@@ -1175,6 +1187,14 @@ struct Suggest {
 
 thread_local! {
     static SUGGEST: std::cell::RefCell<Option<Suggest>> = const { std::cell::RefCell::new(None) };
+    /// True while Lite itself updates `app.addr` (page loads, tab switches, picking a row).
+    static ADDR_PROGRAMMATIC: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+fn set_addr_text_programmatic(addr: &gtk4::Entry, text: &str) {
+    ADDR_PROGRAMMATIC.with(|p| p.set(true));
+    addr.set_text(text);
+    ADDR_PROGRAMMATIC.with(|p| p.set(false));
 }
 
 fn hide_suggestions() {
@@ -1222,12 +1242,20 @@ fn suggest_setup(app: &Rc<App>) {
         }
     });
     app.addr.add_controller(keys);
-    // Text changed: refresh the list (only for the person's own typing).
+    // Text changed: refresh suggestions for any user-driven edit (typing, paste, IME),
+    // ignoring programmatic address updates from page loads or tab switches.
     let me = app.me.clone();
     app.addr.connect_changed(move |e| {
+        if ADDR_PROGRAMMATIC.with(|p| p.get()) {
+            return;
+        }
         let Some(a) = me.upgrade() else { return };
-        let typed = SUGGEST.with(|s| s.borrow().as_ref().map(|s| s.typed).unwrap_or(false));
-        if typed && bar_focused(&a) {
+        if bar_focused(&a) {
+            SUGGEST.with(|s| {
+                if let Some(s) = s.borrow_mut().as_mut() {
+                    s.typed = true;
+                }
+            });
             fill_suggestions(&a, &e.text());
         }
     });
@@ -1358,7 +1386,11 @@ fn fill_suggestions(a: &App, text: &str) {
             s.pop.popdown();
         } else {
             s.pop.set_size_request(a.addr.width().max(300), -1);
-            s.pop.popup();
+            if !s.pop.is_visible() {
+                s.pop.popup();
+            } else {
+                s.pop.present();
+            }
         }
     });
 }
@@ -1421,11 +1453,11 @@ fn take_suggestion(a: &App, i: i32) {
     let Some(it) = it else { return };
     match it {
         crate::history::Suggestion::Page { url, .. } => {
-            a.addr.set_text(&url);
+            set_addr_text_programmatic(&a.addr, &url);
             submit(a, &url);
         }
         crate::history::Suggestion::Search { words } => {
-            a.addr.set_text(&words);
+            set_addr_text_programmatic(&a.addr, &words);
             submit(a, &words);
         }
     }
@@ -3195,6 +3227,8 @@ thread_local! {
 
 thread_local! {
     static ONEPASS_BTN: std::cell::RefCell<Option<(gtk4::MenuButton, gtk4::Popover)>> = const { std::cell::RefCell::new(None) };
+    /// Bumped each time the 1Password popover is populated so stale fill callbacks cannot close a reopened menu.
+    static ONEPASS_POP_GEN: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
 pub(crate) fn open_onepass_popover() {
@@ -3219,6 +3253,7 @@ fn populate_onepass_popover(a: &Rc<App>, pop: &gtk4::Popover, force: bool) {
 }
 
 fn populate_onepass_popover_opts(a: &Rc<App>, pop: &gtk4::Popover, force: bool, include_all_vaults: bool) {
+    ONEPASS_POP_GEN.with(|g| g.set(g.get().wrapping_add(1)));
     let col = gtk4::Box::new(gtk4::Orientation::Vertical, 8);
     col.set_width_request(340);
     for set in [gtk4::Widget::set_margin_top, gtk4::Widget::set_margin_bottom, gtk4::Widget::set_margin_start, gtk4::Widget::set_margin_end] {
@@ -3387,11 +3422,15 @@ fn populate_onepass_popover_opts(a: &Rc<App>, pop: &gtk4::Popover, force: bool, 
                     std::thread::spawn(move || {
                         let _ = tx2.send(crate::onepass::get_credentials(&id_bg, Some(&v_bg)));
                     });
+                    let pop_gen = ONEPASS_POP_GEN.with(|g| g.get());
                     let pop_w3 = pop_w2.clone();
                     let wv_w3 = wv_w2.clone();
                     let st_w3 = st_w2.clone();
                     glib::timeout_add_local(std::time::Duration::from_millis(40), move || {
                         let Ok(res) = rx2.try_recv() else { return glib::ControlFlow::Continue };
+                        if ONEPASS_POP_GEN.with(|g| g.get()) != pop_gen {
+                            return glib::ControlFlow::Break;
+                        }
                         match res {
                             Ok(creds) => {
                                 let wv = wv_w3.as_ref().and_then(|w| w.upgrade());
@@ -3399,8 +3438,51 @@ fn populate_onepass_popover_opts(a: &Rc<App>, pop: &gtk4::Popover, force: bool, 
                                     (Some(wv), Some(t)) if t.still_current(&wv) => {
                                         let js = crate::onepass::build_fill_js(&creds, t);
                                         drop(creds);
-                                        wv.evaluate_javascript(&js, Some(crate::tabs::WORLD), None, None::<&gtk4::gio::Cancellable>, |_| {});
-                                        if let Some(p) = pop_w3.upgrade() { p.popdown(); }
+                                        let pop_w4 = pop_w3.clone();
+                                        let st_w4 = st_w3.clone();
+                                        wv.evaluate_javascript(&js, Some(crate::tabs::WORLD), None, None::<&gtk4::gio::Cancellable>, move |res| {
+                                            if ONEPASS_POP_GEN.with(|g| g.get()) != pop_gen {
+                                                return;
+                                            }
+                                            match res {
+                                                Ok(val) => {
+                                                    let p: serde_json::Value = serde_json::from_str(&val.to_str()).unwrap_or(serde_json::json!({}));
+                                                    let any = p["filled_user"] == true || p["filled_pass"] == true || p["filled_otp"] == true;
+                                                    if p["filled_user"] == true && p["has_pw_field"] == true && p["filled_pass"] == false && p["has_pass"] == false {
+                                                        if let Some(st) = st_w4.upgrade() {
+                                                            st.set_visible(true);
+                                                            st.set_text("Filled username — this 1Password item has no saved password.");
+                                                        }
+                                                    } else if any {
+                                                        if let Some(p) = pop_w4.upgrade() { p.popdown(); }
+                                                    } else if p["stale"] == true {
+                                                        if let Some(st) = st_w4.upgrade() {
+                                                            st.set_visible(true);
+                                                            st.set_text(crate::onepass::STALE_FILL);
+                                                        }
+                                                    } else if p["active_is_pw"] == true && p["has_pass"] == false {
+                                                        if let Some(st) = st_w4.upgrade() {
+                                                            st.set_visible(true);
+                                                            st.set_text("This 1Password item has no saved password (e.g. Sign in with Google / Passkey).");
+                                                        }
+                                                    } else if p["has_user"] == false && p["has_pass"] == false {
+                                                        if let Some(st) = st_w4.upgrade() {
+                                                            st.set_visible(true);
+                                                            st.set_text("This 1Password item has no saved username or password.");
+                                                        }
+                                                    } else if let Some(st) = st_w4.upgrade() {
+                                                        st.set_visible(true);
+                                                        st.set_text("No visible login field found.");
+                                                    }
+                                                }
+                                                Err(e) => {
+                                                    if let Some(st) = st_w4.upgrade() {
+                                                        st.set_visible(true);
+                                                        st.set_text(&format!("Autofill failed: {e}"));
+                                                    }
+                                                }
+                                            }
+                                        });
                                     }
                                     _ => {
                                         drop(creds);
@@ -3550,12 +3632,12 @@ fn profile_button(app: &Rc<App>) {
         let l = gtk4::Label::new(Some(text));
         l.set_xalign(0.0);
         l.set_wrap(true);
-        l.set_max_width_chars(38);
+        l.set_max_width_chars(32);
         if let Some(c) = class { l.add_css_class(c) }
         l
     };
     let col = gtk4::Box::new(gtk4::Orientation::Vertical, 8);
-    col.set_width_request(360);
+    col.set_width_request(300);
     for set in [gtk4::Widget::set_margin_top, gtk4::Widget::set_margin_bottom, gtk4::Widget::set_margin_start, gtk4::Widget::set_margin_end] {
         set(col.upcast_ref(), 8);
     }
@@ -3566,7 +3648,7 @@ fn profile_button(app: &Rc<App>) {
     col.append(&gtk4::Separator::new(gtk4::Orientation::Horizontal));
     col.append(&label("Agents' sign-ins", Some("heading")));
     let list = gtk4::Box::new(gtk4::Orientation::Vertical, 4);
-    col.append(&gtk4::ScrolledWindow::builder().child(&list).hscrollbar_policy(gtk4::PolicyType::Never).propagate_natural_height(true).max_content_height(300).build());
+    col.append(&gtk4::ScrolledWindow::builder().child(&list).hscrollbar_policy(gtk4::PolicyType::Never).propagate_natural_width(true).propagate_natural_height(true).max_content_height(300).build());
     let add = gtk4::Button::with_label("Add a site...");
     let row = gtk4::Box::new(gtk4::Orientation::Horizontal, 6);
     let entry = gtk4::Entry::builder().hexpand(true).placeholder_text("example.org").build();
@@ -3584,6 +3666,7 @@ fn profile_button(app: &Rc<App>) {
     col.append(&label("Agents never see passwords. Accounts keep a 30-day timer — auto-renew, extend (+3d), or delete here.", Some("dim-label")));
     let pop = gtk4::Popover::new();
     pop.add_css_class("profiles");
+    pop.set_halign(gtk4::Align::End);
     pop.set_child(Some(&col));
     let button = gtk4::MenuButton::builder().icon_name("avatar-default-symbolic").tooltip_text("Profiles and agents' sign-ins").popover(&pop).build();
     button.update_property(&[gtk4::accessible::Property::Label("Profiles and agents' sign-ins")]);
@@ -3681,7 +3764,7 @@ fn profile_list(a: &App) {
         timer.add_css_class("dim-label");
         top.append(&timer);
 
-        let ctrls = gtk4::Box::new(gtk4::Orientation::Horizontal, 6);
+        let ctrls = gtk4::Box::new(gtk4::Orientation::Horizontal, 4);
         let auto = gtk4::CheckButton::with_label("Auto-renew");
         auto.set_active(lease.auto_renew);
         auto.set_hexpand(true);

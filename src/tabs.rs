@@ -2881,6 +2881,7 @@ impl App {
                 t.session = s;
                 // Loaded again it gets a process of its own, and no opener.
                 t.group = None;
+                t.shares_split_process = false;
                 t.state = State::Crashed;
                 t.counts[2] += 1;
                 crate::ui::crash_show(&t.crash_box, "This page crashed.", false);

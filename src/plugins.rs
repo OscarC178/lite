@@ -563,18 +563,57 @@ pub fn is_antislop_url(url: &str) -> bool {
             && u.starts_with("http://127.0.0.1:"))
 }
 
-/// What apply_to_ucm put into one view's content manager, so it can be taken out again
-/// when a setting changes (scripts are added with the settings of that moment built in).
+/// Loaded source files for one user plugin, reused across views in a single refresh pass.
+struct LoadedPlugin {
+    id: String,
+    matches: Vec<String>,
+    run_at_start: bool,
+    css: Vec<String>,
+    js: Vec<String>,
+}
+
+fn load_user_plugin_sources(disabled: &[String]) -> Vec<LoadedPlugin> {
+    list_user_plugins()
+        .into_iter()
+        .filter(|plugin| !disabled.iter().any(|d| d == &plugin.id))
+        .map(|plugin| {
+            let css = plugin
+                .css
+                .iter()
+                .filter_map(|rel| safe_rel_path(&plugin.dir, rel))
+                .filter_map(|full| std::fs::read_to_string(&full).ok())
+                .collect();
+            let js = plugin
+                .js
+                .iter()
+                .filter_map(|rel| safe_rel_path(&plugin.dir, rel))
+                .filter_map(|full| std::fs::read_to_string(&full).ok())
+                .collect();
+            LoadedPlugin {
+                id: plugin.id,
+                matches: plugin.matches,
+                run_at_start: plugin.run_at_start,
+                css,
+                js,
+            }
+        })
+        .collect()
+}
+
+/// What apply_to_ucm put into one view's content manager, stored on the manager itself so
+/// closing or sleeping a tab immediately frees its script and stylesheet handles.
 #[cfg(target_os = "linux")]
-struct Installed {
-    ucm: gtk4::glib::WeakRef<UserContentManager>,
+struct InstalledBundles {
     scripts: Vec<UserScript>,
     sheets: Vec<UserStyleSheet>,
 }
 
 #[cfg(target_os = "linux")]
+const INSTALLED_DATA_KEY: &str = "lite-plugins-installed";
+
+#[cfg(target_os = "linux")]
 thread_local! {
-    static INSTALLED: RefCell<Vec<Installed>> = const { RefCell::new(Vec::new()) };
+    static INSTALLED: RefCell<Vec<gtk4::glib::WeakRef<UserContentManager>>> = const { RefCell::new(Vec::new()) };
 }
 
 /// A plugin setting changed: every open person's view gets its plugin scripts and style
@@ -586,16 +625,21 @@ thread_local! {
 pub fn refresh_views() {
     #[cfg(target_os = "linux")]
     {
+        use gtk4::glib::object::ObjectExt;
         let old = INSTALLED.with(|i| std::mem::take(&mut *i.borrow_mut()));
-        for e in old {
-            let Some(ucm) = e.ucm.upgrade() else { continue };
-            for sc in &e.scripts {
-                ucm.remove_script(sc);
+        let cfg = config();
+        let loaded = load_user_plugin_sources(&cfg.disabled_user_plugins);
+        for weak in old {
+            let Some(ucm) = weak.upgrade() else { continue };
+            if let Some(prev) = unsafe { ucm.steal_data::<InstalledBundles>(INSTALLED_DATA_KEY) } {
+                for sc in &prev.scripts {
+                    ucm.remove_script(sc);
+                }
+                for sh in &prev.sheets {
+                    ucm.remove_style_sheet(sh);
+                }
             }
-            for sh in &e.sheets {
-                ucm.remove_style_sheet(sh);
-            }
-            apply_to_ucm(&ucm, true);
+            apply_to_ucm_with(&ucm, true, Some(&loaded));
         }
     }
 }
@@ -603,6 +647,10 @@ pub fn refresh_views() {
 /// Inject enabled plugins (built-in Anti-Slop + user plugins) into a human tab's `UserContentManager`.
 /// Agent tabs always pass `is_human = false` and stay completely untouched.
 pub fn apply_to_ucm(ucm: &UserContentManager, is_human: bool) {
+    apply_to_ucm_with(ucm, is_human, None);
+}
+
+fn apply_to_ucm_with(ucm: &UserContentManager, is_human: bool, preloaded: Option<&[LoadedPlugin]>) {
     if !is_human || crate::signed::agent_only() {
         return;
     }
@@ -655,51 +703,62 @@ pub fn apply_to_ucm(ucm: &UserContentManager, is_human: bool) {
         ));
     }
 
-    // 2. Local user plugins in ~/.config/lite/plugins/.
-    for plugin in list_user_plugins() {
+    // 2. Local user plugins in ~/.config/lite/plugins/ (reusing snapshot during refresh_views).
+    let owned_plugins;
+    let plugins = match preloaded {
+        Some(p) => p,
+        None => {
+            owned_plugins = load_user_plugin_sources(&cfg.disabled_user_plugins);
+            owned_plugins.as_slice()
+        }
+    };
+    for plugin in plugins {
         if cfg.disabled_user_plugins.iter().any(|d| d == &plugin.id) {
             continue;
         }
         let allow: Vec<&str> = plugin.matches.iter().map(|s| s.as_str()).collect();
-        for css_rel in &plugin.css {
-            if let Some(full) = safe_rel_path(&plugin.dir, css_rel) {
-                if let Ok(src) = std::fs::read_to_string(&full) {
-                    add_sheet(UserStyleSheet::new(
-                        &src,
-                        UserContentInjectedFrames::TopFrame,
-                        UserStyleLevel::User,
-                        &allow,
-                        &[],
-                    ));
-                }
-            }
+        for src in &plugin.css {
+            add_sheet(UserStyleSheet::new(
+                src,
+                UserContentInjectedFrames::TopFrame,
+                UserStyleLevel::User,
+                &allow,
+                &[],
+            ));
         }
         let inj = if plugin.run_at_start {
             UserScriptInjectionTime::Start
         } else {
             UserScriptInjectionTime::End
         };
-        for js_rel in &plugin.js {
-            if let Some(full) = safe_rel_path(&plugin.dir, js_rel) {
-                if let Ok(src) = std::fs::read_to_string(&full) {
-                    add_script(UserScript::new(
-                        &src,
-                        UserContentInjectedFrames::TopFrame,
-                        inj,
-                        &allow,
-                        &[],
-                    ));
-                }
-            }
+        for src in &plugin.js {
+            add_script(UserScript::new(
+                src,
+                UserContentInjectedFrames::TopFrame,
+                inj,
+                &allow,
+                &[],
+            ));
         }
     }
     #[cfg(target_os = "linux")]
-    INSTALLED.with(|i| {
+    {
         use gtk4::glib::object::ObjectExt;
-        let mut i = i.borrow_mut();
-        i.retain(|e| e.ucm.upgrade().is_some());
-        i.push(Installed { ucm: ucm.downgrade(), scripts: scripts.into_inner(), sheets: sheets.into_inner() });
-    });
+        unsafe {
+            ucm.set_data(
+                INSTALLED_DATA_KEY,
+                InstalledBundles {
+                    scripts: scripts.into_inner(),
+                    sheets: sheets.into_inner(),
+                },
+            );
+        }
+        INSTALLED.with(|i| {
+            let mut i = i.borrow_mut();
+            i.retain(|w| w.upgrade().is_some());
+            i.push(ucm.downgrade());
+        });
+    }
     #[cfg(not(target_os = "linux"))]
     let _ = (scripts, sheets);
 }

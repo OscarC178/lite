@@ -97,7 +97,7 @@
       badgeHost.id = 'lite-1p-badge';
       badgeHost.setAttribute('data-lite', '1p');
       badgeHost.setAttribute('aria-hidden', 'true');
-      badgeHost.style.cssText = 'position:fixed;z-index:2147483646;pointer-events:none;top:0;left:0;display:none;';
+      badgeHost.style.cssText = 'all:initial !important;position:fixed !important;z-index:2147483646 !important;pointer-events:none !important;top:0 !important;left:0 !important;right:auto !important;bottom:auto !important;margin:0 !important;padding:0 !important;border:0 !important;width:auto !important;height:auto !important;max-width:none !important;max-height:none !important;transform:none !important;overflow:visible !important;display:none !important;';
       const br = badgeHost.attachShadow({ mode: 'closed' });
       const bst = document.createElement('style');
       bst.textContent = `
@@ -143,7 +143,7 @@
       popHost.setAttribute('data-lite', '1p');
       popHost.setAttribute('data-state', 'closed');
       popHost.setAttribute('data-count', '0');
-      popHost.style.cssText = 'position:fixed;z-index:2147483647;top:0;left:0;display:none;pointer-events:auto;';
+      popHost.style.cssText = 'all:initial !important;position:fixed !important;z-index:2147483647 !important;top:0 !important;left:0 !important;right:auto !important;bottom:auto !important;margin:0 !important;padding:0 !important;border:0 !important;width:auto !important;height:auto !important;max-width:none !important;max-height:none !important;transform:none !important;overflow:visible !important;display:none !important;pointer-events:auto !important;';
       popRoot = popHost.attachShadow({ mode: 'closed' });
       const st = document.createElement('style');
       st.textContent = `
@@ -158,8 +158,8 @@
           border-radius: 12px;
           box-shadow: 0 12px 32px rgba(0, 0, 0, 0.14), 0 2px 6px rgba(0, 0, 0, 0.05);
           overflow: hidden;
-          min-width: 280px;
-          max-width: 380px;
+          min-width: 0;
+          max-width: calc(100vw - 16px);
           box-sizing: border-box;
         }
         .head {
@@ -175,7 +175,8 @@
           color: #52525b;
           letter-spacing: 0.01em;
         }
-        .head-l { display: inline-flex; align-items: center; gap: 6px; color: #111111; }
+        .head-l { display: inline-flex; align-items: center; gap: 6px; color: #111111; flex-shrink: 0; }
+        .host-lbl { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: right; }
         .list { max-height: 240px; overflow-y: auto; padding: 4px; }
         .row {
           all: initial;
@@ -271,42 +272,79 @@
     }
   }
 
+  function setHostShow(el, show) {
+    el.style.setProperty('display', show ? 'block' : 'none', 'important');
+  }
+
+  function setHostPos(el, top, left) {
+    el.style.setProperty('top', top + 'px', 'important');
+    el.style.setProperty('left', left + 'px', 'important');
+  }
+
+  function viewportBounds() {
+    const rootEl = document.compatMode === 'CSS1Compat' ? document.documentElement : null;
+    const ws = [window.innerWidth, rootEl ? rootEl.clientWidth : 0, window.visualViewport ? window.visualViewport.width : 0].filter((n) => n > 0);
+    const hs = [window.innerHeight, rootEl ? rootEl.clientHeight : 0, window.visualViewport ? window.visualViewport.height : 0].filter((n) => n > 0);
+    const vw = ws.length ? Math.floor(Math.min.apply(null, ws)) : 1024;
+    const vh = hs.length ? Math.floor(Math.min.apply(null, hs)) : 768;
+    const vx = window.visualViewport && window.visualViewport.offsetLeft > 0 ? Math.floor(window.visualViewport.offsetLeft) : 0;
+    const vy = window.visualViewport && window.visualViewport.offsetTop > 0 ? Math.floor(window.visualViewport.offsetTop) : 0;
+    return { vw, vh, vx, vy, vr: vx + vw, vb: vy + vh };
+  }
+
   function positionUI() {
     if (!activeEl || !isVisibleInput(activeEl)) {
-      if (badgeHost) badgeHost.style.display = 'none';
+      if (badgeHost) setHostShow(badgeHost, false);
       if (popHost && open) closeDropdown();
       return;
     }
     ensureShadowUI();
+    const { vw, vh, vx, vy, vr, vb } = viewportBounds();
     const r = activeEl.getBoundingClientRect();
-    const inViewport = r.bottom > 0 && r.top < window.innerHeight && r.right > 0 && r.left < window.innerWidth;
+    const inViewport = r.bottom > vy && r.top < vb && r.right > vx && r.left < vr;
     if (!inViewport) {
-      badgeHost.style.display = 'none';
-      popHost.style.display = 'none';
+      setHostShow(badgeHost, false);
+      setHostShow(popHost, false);
       return;
     }
 
-    const bTop = Math.round(r.top + (r.height - BADGE_SIZE) / 2);
-    const bLeft = Math.round(Math.max(r.left + 4, r.right - BADGE_SIZE - 8));
-    badgeHost.style.top = bTop + 'px';
-    badgeHost.style.left = bLeft + 'px';
-    badgeHost.style.display = 'block';
+    const bTop = Math.round(Math.max(vy + 4, Math.min(Math.max(vy + 4, vb - BADGE_SIZE - 4), r.top + (r.height - BADGE_SIZE) / 2)));
+    const bLeft = Math.round(Math.max(vx + 4, Math.min(Math.max(vx + 4, vr - BADGE_SIZE - 4), Math.max(r.left + 4, r.right - BADGE_SIZE - 8))));
+    setHostPos(badgeHost, bTop, bLeft);
+    setHostShow(badgeHost, true);
 
     if (!open) {
-      popHost.style.display = 'none';
+      setHostShow(popHost, false);
       return;
     }
-    const width = Math.min(380, Math.max(280, Math.round(r.width)));
+    const maxW = Math.max(160, vw - 16);
+    const width = Math.min(380, maxW, Math.max(Math.min(280, maxW), Math.round(r.width)));
     popCard.style.width = width + 'px';
-    popHost.style.display = 'block';
-    const cardH = popCard.getBoundingClientRect().height || 140;
-    const spaceBelow = window.innerHeight - r.bottom - 8;
-    const top = spaceBelow >= cardH || spaceBelow >= r.top
+    popCard.style.maxWidth = maxW + 'px';
+    setHostShow(popHost, true);
+    setHostPos(popHost, vy, vx + 8);
+    const measured = popCard.getBoundingClientRect();
+    const cardW = Math.min(maxW, Math.ceil(measured.width || width));
+    const cardH = Math.ceil(measured.height || 140);
+    const spaceBelow = vb - r.bottom - 8;
+    const spaceAbove = r.top - vy - 8;
+    const rawTop = spaceBelow >= cardH || spaceBelow >= spaceAbove
       ? Math.round(r.bottom + 6)
-      : Math.round(Math.max(8, r.top - cardH - 6));
-    const left = Math.round(Math.max(8, Math.min(window.innerWidth - width - 8, r.left)));
-    popHost.style.top = top + 'px';
-    popHost.style.left = left + 'px';
+      : Math.round(r.top - cardH - 6);
+    const top = Math.round(Math.max(vy + 8, Math.min(Math.max(vy + 8, vb - cardH - 8), rawTop)));
+    let left = Math.round(Math.max(vx + 8, Math.min(vr - cardW - 8, r.left)));
+    setHostPos(popHost, top, left);
+    // Post-layout self-correction in case page zoom, scrollbars or borders shift the rendered card.
+    const after = popCard.getBoundingClientRect();
+    if (after.right > vr - 8) {
+      left = Math.round(Math.max(vx + 8, left - Math.ceil(after.right - (vr - 8))));
+      setHostPos(popHost, top, left);
+    }
+    const after2 = popCard.getBoundingClientRect();
+    if (after2.left < vx + 8) {
+      left = Math.round(left + Math.ceil((vx + 8) - after2.left));
+      setHostPos(popHost, top, left);
+    }
   }
 
   function renderDropdown() {
@@ -321,6 +359,7 @@
     hl.className = 'head-l';
     hl.innerHTML = LOCK_SVG + '<span>1Password</span>';
     const hr = document.createElement('span');
+    hr.className = 'host-lbl';
     hr.textContent = host;
     head.append(hl, hr);
     popCard.appendChild(head);
@@ -433,7 +472,7 @@
     statusText = '';
     if (popHost) {
       popHost.setAttribute('data-state', 'closed');
-      popHost.style.display = 'none';
+      setHostShow(popHost, false);
     }
   }
 
@@ -597,6 +636,10 @@
 
   window.addEventListener('scroll', positionUI, true);
   window.addEventListener('resize', positionUI, true);
+  if (window.visualViewport) {
+    window.visualViewport.addEventListener('resize', positionUI);
+    window.visualViewport.addEventListener('scroll', positionUI);
+  }
 
   // If the page auto-focused a login input before our script ran, attach the subtle key badge
   // and open ONLY if 1Password metadata cache is already warm (never ambush with a prompt).

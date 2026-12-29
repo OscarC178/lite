@@ -952,14 +952,14 @@ impl UserScript {
         Self::build(src, frames, at, Some(world), allow, block)
     }
     /// WKUserScript has no list of addresses to run on, so the script checks for itself.
-    /// An entry with no `*` must equal the address (as before); one with `*` is a pattern
-    /// as WebKitGTK's allow list reads it, each `*` standing for any run of characters
+    /// An entry with no `*` must equal the address (as before); one with `*` matches scheme,
+    /// hostname, and path separately so a hostname wildcard never spans into the path
     /// (`https://*/*`, `https://*.x.com/*`).
     fn build(src: &str, frames: UserContentInjectedFrames, at: UserScriptInjectionTime, w: Option<&str>, allow: &[&str], _block: &[&str]) -> UserScript {
         let src = if allow.is_empty() {
             src.to_string()
         } else {
-            const MATCHES: &str = r"(function(list){var u=location.href.split('#')[0];return list.some(function(p){if(p.indexOf('*')<0)return p===u;var re=p.split('*').map(function(s){return s.replace(/[.+?^${}()|[\]\\\/]/g,'\\$&');}).join('.*');return new RegExp('^'+re+'$').test(u);});})";
+            const MATCHES: &str = r"(function(list){var u=location.href.split('#')[0];var parsed=null,parseTried=false;var getUrl=function(){if(!parseTried){parseTried=true;try{parsed=new URL(u);}catch(_){parsed=null;}}return parsed;};var esc=function(s){return s.replace(/[.+?^${}()|[\]\\]/g,'\\$&');};var defPort=function(pr){return pr==='http:'?'80':pr==='https:'?'443':'';};return list.some(function(p){if(p.indexOf('*')<0)return p===u;var pu=getUrl();if(!pu)return false;var m=p.match(/^([^:]+):\/\/([^/]*)(\/.*)?$/);if(!m)return false;var sp=m[1].toLowerCase(),auth=m[2],pp=m[3]||'/*';var sc=pu.protocol.replace(/:$/,'');if(sp!=='*'&&!new RegExp('^'+sp.split('*').map(esc).join('[^:]*')+'$').test(sc))return false;var hp=auth,portPat='';if(auth.charAt(0)==='['){var cb=auth.indexOf(']');if(cb<0)return false;hp=auth.slice(0,cb+1);if(auth.length>cb+1){if(auth.charAt(cb+1)!==':')return false;portPat=auth.slice(cb+2);}}else{var ci=auth.lastIndexOf(':');if(ci>=0){hp=auth.slice(0,ci);portPat=auth.slice(ci+1);}}if(sp!=='file'&&!hp)return false;if(sp==='file'&&portPat!=='')return false;var host=pu.hostname.toLowerCase(),hpl=hp.toLowerCase(),hostOk=false;if(sp==='file'&&hpl===''){hostOk=host==='';}else if(hpl==='*'){hostOk=true;}else if(hpl.indexOf('*.')===0){var base=hpl.slice(2);if(!base)return false;hostOk=new RegExp('^(?:[^/]+\\.)?'+base.split('*').map(esc).join('[^/]*')+'$').test(host);}else{hostOk=new RegExp('^'+hpl.split('*').map(esc).join('[^/]*')+'$').test(host);}if(!hostOk)return false;var effPort=pu.port||defPort(pu.protocol);var portOk=false;if(portPat===''){portOk=hpl==='*'||effPort===defPort(pu.protocol);}else if(portPat==='*'){portOk=true;}else{portOk=new RegExp('^'+portPat.split('*').map(esc).join('\\d*')+'$').test(effPort);}if(!portOk)return false;var pathRe=new RegExp('^'+pp.split('*').map(esc).join('.*')+'$');return pathRe.test(pu.pathname+pu.search);});})";
             let mut out = String::with_capacity(src.len() + 400);
             out.push_str("if (");
             out.push_str(MATCHES);

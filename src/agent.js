@@ -91,7 +91,7 @@
       if (!noteTouched) return;
       for (const m of ms) {
         if (touched.size >= 200) break;
-        if (m.type === 'attributes') continue;
+        if (m.type === 'attributes' && !/^(aria-label|title|placeholder)$/.test(m.attributeName || '')) continue;
         const e = m.target.nodeType === 1 ? m.target : m.target.parentElement;
         if (e) touched.add(e);
       }
@@ -2501,51 +2501,209 @@
   const isText = (el) => (el.tagName === 'INPUT' && !['checkbox', 'radio', 'submit', 'button', 'reset', 'image', 'range', 'color', 'file'].includes(el.type)) ||
     el.tagName === 'TEXTAREA' || el.isContentEditable;
 
+  const edText = (el) => (el.innerText || '').replace(/\u200b/g, '').replace(/\r\n/g, '\n').replace(/\n$/, '');
+
+  // Place the DOM selection inside a rich editor's content wrapper ([data-contents="true"])
+  // instead of selecting the outer contenteditable itself, so DraftJS/Lexical/Slate keep
+  // their internal [data-block] tree intact when clearing or inserting text.
+  const selectRich = (el, selectAll) => {
+    if (!el.isConnected) return;
+    const s = getSelection();
+    if (!s) return;
+    const root = el.querySelector('[data-contents="true"]') || el;
+    const tw = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    const texts = [];
+    for (let n = tw.nextNode(); n; n = tw.nextNode()) texts.push(n);
+    const rg = document.createRange();
+    if (selectAll && texts.length) {
+      const first = texts[0], last = texts[texts.length - 1];
+      rg.setStart(first, 0);
+      rg.setEnd(last, last.length);
+    } else if (!selectAll && texts.length) {
+      const last = texts[texts.length - 1];
+      rg.setStart(last, last.length);
+      rg.collapse(true);
+    } else {
+      const dt = root.querySelector('[data-text="true"]');
+      const leaf = (dt && dt.parentElement) || root.querySelector('[data-offset-key]') || root.querySelector('[data-block="true"]') || root;
+      rg.setStart(leaf, 0);
+      rg.collapse(true);
+    }
+    s.removeAllRanges();
+    s.addRange(rg);
+    document.dispatchEvent(new Event('selectionchange'));
+  };
+
+  const tick = async (ms = 30) => {
+    const wasTyping = !!window.__liteAgentTyping;
+    if (wasTyping) window.__liteAgentTyping = false;
+    try {
+      await new Promise((r) => setTimeout(r, ms));
+    } finally {
+      if (wasTyping) window.__liteAgentTyping = true;
+    }
+  };
+  const removedErr = () => ({ ok: false, error: 'field was removed from the page while filling' });
+  const sendPaste = (el, text) => {
+    if (!el.isConnected) return false;
+    try {
+      const dt = new DataTransfer();
+      dt.setData('text/plain', text);
+      const pev = new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: dt });
+      // Some WebKit builds ignore clipboardData in the ClipboardEvent constructor.
+      if (!pev.clipboardData || pev.clipboardData.getData('text/plain') !== text) {
+        try { Object.defineProperty(pev, 'clipboardData', { value: dt }); } catch (_) {}
+      }
+      el.dispatchEvent(pev);
+      return pev.defaultPrevented;
+    } catch (_) {
+      return false;
+    }
+  };
+  const clearRich = async (el) => {
+    if (!el.isConnected) return false;
+    if (edText(el) === '') return true;
+    selectRich(el, true);
+    await tick(25);
+    if (!el.isConnected) return false;
+    el.dispatchEvent(new InputEvent('beforeinput', {
+      inputType: 'deleteContentBackward', bubbles: true, cancelable: true, composed: true,
+    }));
+    await tick(40);
+    if (!el.isConnected) return false;
+    for (let pass = 0; pass < 2 && edText(el) !== ''; pass++) {
+      if (!el.isConnected) return false;
+      selectRich(el, true);
+      document.execCommand('delete');
+      await tick(20);
+    }
+    return el.isConnected;
+  };
+
   // Replace the text in a text field. execCommand gives the page real-looking
   // beforeinput/input events; if it did not take (number/date fields), set the value
   // directly and send input + change ourselves.
-  const typeInto = (el, text) => {
+  const typeInto = async (el, text) => {
     el.focus({ preventScroll: true });
     if (el.isContentEditable) {
-      // Clear rich editors (DraftJS, Lexical, Slate) thoroughly — a single select/delete
-      // can leave behind trailing blocks or internal undo state.
-      for (let pass = 0; pass < 2; pass++) {
-        const rg = document.createRange();
-        rg.selectNodeContents(el);
-        const s = getSelection(); s.removeAllRanges(); s.addRange(rg);
-        document.execCommand('selectAll');
-        document.execCommand('delete');
-        if ((el.innerText || '').replace(/\u200b/g, '').trim() === '') break;
-      }
-      if (text === '') {
-        el.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
-        el.dispatchEvent(new Event('change', { bubbles: true }));
-        return;
-      }
-      // Multi-line text or rich editors: try synthetic paste first so DraftJS/Lexical/Slate
-      // handle line breaks and block creation natively instead of mangling insertText.
-      const isRich = !!el.closest('[data-contents],[data-lexical-editor],[data-slate-editor],.public-DraftEditor-content');
-      if (text.includes('\n') || isRich) {
-        try {
-          const dt = new DataTransfer();
-          dt.setData('text/plain', text);
-          const pev = new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: dt });
-          // Some WebKit builds ignore clipboardData in the ClipboardEvent constructor.
-          if (!pev.clipboardData || pev.clipboardData.getData('text/plain') !== text) {
-            try { Object.defineProperty(pev, 'clipboardData', { value: dt }); } catch (_) {}
+      const isRich = !!el.closest('[data-contents],[data-lexical-editor],[data-slate-editor],.public-DraftEditor-content') ||
+        !!el.querySelector('[data-contents],[data-block="true"]');
+      const wantNorm = text.replace(/\r\n/g, '\n');
+      const wantTrim = wantNorm.trim();
+      if (isRich) {
+        if (text === '') {
+          if (!await clearRich(el)) return removedErr();
+          el.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+          el.dispatchEvent(new Event('change', { bubbles: true }));
+          return { ok: true };
+        }
+        const prev = edText(el);
+        let handled = false;
+        if (prev !== '') {
+          // Select inside [data-contents] and let DraftJS commit selection + paste
+          // asynchronously before falling back to clearing or execCommand.
+          selectRich(el, true);
+          await tick(30);
+          if (!el.isConnected) return removedErr();
+          handled = sendPaste(el, text);
+          for (let i = 0; i < 8; i++) {
+            await tick(30);
+            if (!el.isConnected) return removedErr();
+            if (edText(el) !== prev) break;
           }
-          el.dispatchEvent(pev);
-          const got = (el.innerText || '').replace(/\u200b/g, '').replace(/\r\n/g, '\n').replace(/\n$/, '');
-          if (pev.defaultPrevented || got.trim() === text.replace(/\r\n/g, '\n').trim()) {
+          let got = edText(el);
+          if (got !== '' && (got.trim() === wantTrim || (handled && got !== prev && !got.startsWith(prev)))) {
+            el.dispatchEvent(new Event('change', { bubbles: true }));
+            return { ok: true };
+          }
+          // Paste appended or did not replace the previous content: clear cleanly, then paste.
+          if (!await clearRich(el)) return removedErr();
+          selectRich(el, false);
+          await tick(25);
+          if (!el.isConnected) return removedErr();
+          handled = sendPaste(el, text);
+          for (let i = 0; i < 8; i++) {
+            await tick(30);
+            if (!el.isConnected) return removedErr();
+            if (edText(el) !== '') break;
+          }
+          got = edText(el);
+          if (got !== '') {
+            el.dispatchEvent(new Event('change', { bubbles: true }));
+            return { ok: true };
+          }
+        } else {
+          selectRich(el, false);
+          await tick(25);
+          if (!el.isConnected) return removedErr();
+          handled = sendPaste(el, text);
+          for (let i = 0; i < 8; i++) {
+            await tick(30);
+            if (!el.isConnected) return removedErr();
+            if (edText(el) !== '') break;
+          }
+          if (edText(el) !== '') {
+            el.dispatchEvent(new Event('change', { bubbles: true }));
+            return { ok: true };
+          }
+        }
+        if (!el.isConnected) return removedErr();
+        // Never double-insert via execCommand when the page accepted the paste event.
+        if (handled) {
+          return { ok: false, error: 'the page accepted the paste event, but no text appeared in the field' };
+        }
+        // Unhandled paste left the editor empty: fall back to line-by-line insertText.
+        selectRich(el, false);
+        const lines = wantNorm.split('\n');
+        for (let i = 0; i < lines.length; i++) {
+          if (lines[i] !== '') document.execCommand('insertText', false, lines[i]);
+          if (i < lines.length - 1) {
+            if (!document.execCommand('insertParagraph', false, null)) {
+              document.execCommand('insertLineBreak', false, null);
+            }
+          }
+        }
+      } else {
+        if (edText(el) !== '') {
+          for (let pass = 0; pass < 2; pass++) {
+            const rg = document.createRange();
+            rg.selectNodeContents(el);
+            const s = getSelection(); s.removeAllRanges(); s.addRange(rg);
+            document.execCommand('selectAll');
+            document.execCommand('delete');
+            if (edText(el) === '') break;
+          }
+        }
+        if (text === '') {
+          el.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+          el.dispatchEvent(new Event('change', { bubbles: true }));
+          return;
+        }
+        if (wantNorm.includes('\n')) {
+          const handled = sendPaste(el, text);
+          const got = edText(el).trim();
+          if (got !== '' && (got === wantTrim || handled)) {
             el.dispatchEvent(new Event('change', { bubbles: true }));
             return;
           }
-        } catch (_) {}
+        }
+        const rg = document.createRange();
+        rg.selectNodeContents(el);
+        const s = getSelection(); s.removeAllRanges(); s.addRange(rg);
+        if (wantNorm.includes('\n')) {
+          const lines = wantNorm.split('\n');
+          for (let i = 0; i < lines.length; i++) {
+            if (lines[i] !== '') document.execCommand('insertText', false, lines[i]);
+            if (i < lines.length - 1) {
+              if (!document.execCommand('insertParagraph', false, null)) {
+                document.execCommand('insertLineBreak', false, null);
+              }
+            }
+          }
+        } else {
+          document.execCommand('insertText', false, text);
+        }
       }
-      const rg = document.createRange();
-      rg.selectNodeContents(el);
-      const s = getSelection(); s.removeAllRanges(); s.addRange(rg);
-      document.execCommand('insertText', false, text);
     } else {
       if (el.select) el.select();
       if (text === '') document.execCommand('delete');
@@ -2879,7 +3037,7 @@
   // transparent (opacity or colour), not clipped to a dot and not pushed off the page.
   // innerText alone would count transparent text. Open shadow roots are included.
   const norm = (s) => String(s || '').replace(/\s+/g, ' ').trim();
-  const visLines = () => {
+  const visLines = (outLabels) => {
     if (!document.body) return [];
     const vis = new Map();
     const ok = (el) => {
@@ -2934,6 +3092,12 @@
           if (b !== curBlock) { cut(); curBlock = b; }
           cur += n.data;
         } else {
+          if (outLabels && (n.hasAttribute('aria-label') || n.hasAttribute('title') || n.hasAttribute('placeholder')) && shown(n)) {
+            for (const attr of ['aria-label', 'title', 'placeholder']) {
+              const v = n.getAttribute(attr);
+              if (v && /\S/.test(v)) outLabels.push(norm(v));
+            }
+          }
           if (n.tagName === 'BR') cut();
           if (n.shadowRoot) { cut(); curBlock = null; walk(n.shadowRoot); cut(); curBlock = null; }
         }
@@ -2944,6 +3108,22 @@
     return lines;
   };
   const visText = () => norm(visLines().join(' '));
+  const waitText = () => {
+    const vl = [];
+    const bl = visLines(vl);
+    return norm(bl.join(' ') + (vl.length ? ' ' + vl.join(' ') : ''));
+  };
+  const elLabelText = (e) => {
+    const parts = [];
+    if (e.textContent && e.textContent.length < 2000) parts.push(e.textContent);
+    if (e.getAttribute) {
+      for (const attr of ['aria-label', 'title', 'placeholder']) {
+        const v = e.getAttribute(attr);
+        if (v) parts.push(v);
+      }
+    }
+    return norm(parts.join(' '));
+  };
   const count = (hay, t) => {
     if (!t) return 0;
     let n = 0;
@@ -3002,7 +3182,7 @@
     };
     const check = () => {
       if (done) return;
-      const c = count(fold(visText(), exact), t);
+      const c = count(fold(waitText(), exact), t);
       if (gone ? c === 0 : c > low) return finish(true);
       if (c < low) low = c;
     };
@@ -3025,19 +3205,19 @@
   lite.cancelWaits = () => { for (const f of [...watches]) f(false); return { ok: true }; };
   // r9t frames: lite calls this in every frame when an action starts elsewhere, so a
   // later wait here counts only text that appears after it (as for the frame's own actions).
-  lite.mark = () => { ensureMut(); actText = visText(); replyText = null; touched.clear(); noteTouched = !!TRK; return { ok: true }; };
+  lite.mark = () => { ensureMut(); actText = waitText(); replyText = null; touched.clear(); noteTouched = !!TRK; return { ok: true }; };
 
   // Stand-alone wait. mode: 'after' (default: ignore text that was there before the
   // last action), 'now' (any visible copy counts), 'new' (a new page: any copy counts).
   lite.wait = (text, gone, mode, ms, exact) => {
     ensureMut();
     const t = fold(norm(text), exact);
-    const vt = fold(visText(), exact);
+    const vt = fold(waitText(), exact);
     let base = 0;
     if (!gone && mode === 'after' && actText !== null) {
       base = Math.min(count(fold(actText, exact), t), replyText === null ? Infinity : count(fold(replyText, exact), t), count(vt, t));
       // Written again since the action (Done -> Loading -> Done): it counts as new.
-      for (const e of touched) if (e.isConnected && e !== document.body && e.textContent.length < 2000 && count(fold(norm(e.textContent), exact), t)) { base = 0; break; }
+      for (const e of touched) if (e.isConnected && e !== document.body && count(fold(elLabelText(e), exact), t)) { base = 0; break; }
     }
     const start = visLines().join('\n');
     return watch(t, gone, base, ms, start, exact);
@@ -3352,10 +3532,10 @@
   // waits for the page to settle and calls lite.changes().
   // prod3 (fault D2): while lite itself types or clicks, the edit watcher (FRAME_WATCH_JS,
   // same isolated world) does not take the page's trusted input events for the owner's.
-  lite.act = (...a) => {
+  lite.act = async (...a) => {
     ensureMut();
     if (P3) window.__liteAgentTyping = true;
-    try { return actInner(...a); } finally { window.__liteAgentTyping = false; syncFocus(); }
+    try { return await actInner(...a); } finally { window.__liteAgentTyping = false; syncFocus(); }
   };
   let lastResized = false;
   // Names a click by part of a name does not guess at (nameHits).
@@ -3416,7 +3596,7 @@
     const b = [...c.form.elements].find((x) => /^(submit|image)$/.test(x.type || ''));
     return b ? press(b) : formSays(c.form, null) ? 'Enter here sends a form whose address pays, buys, deletes, posts or sends' : null;
   };
-  const actInner = (kind, n, arg, doc, w, fh) => {
+  const actInner = async (kind, n, arg, doc, w, fh) => {
     pendingWait = null;
     lastResized = false;
     looks.clear();
@@ -3619,9 +3799,10 @@
     before.field = !!el && (isText(el) || /^(TEXTAREA|SELECT)$/.test(el.tagName) || el.isContentEditable);
     readyMark();
     before.kind = lite.dragTo ? 'drag' : lite.hover ? 'hover' : lite.right ? 'right' : kind;
-    // Speed round: one walk over the page's text, used for both (it was walked twice).
-    const bl = visLines();
-    actText = norm(bl.join(' '));
+    // Speed round: one walk over the page's text and accessible labels.
+    const vl = [];
+    const bl = visLines(vl);
+    actText = norm(bl.join(' ') + (vl.length ? ' ' + vl.join(' ') : ''));
     replyText = null;
     const beforeLines = bl.join('\n');
     memoDrop();
@@ -3857,7 +4038,8 @@
               : `[${n}] is read-only (it holds "${clean(el.value || '', 60)}"); nothing was typed`
           };
         }
-        typeInto(el, String(arg));
+        const tr = await typeInto(el, String(arg));
+        if (tr && tr.ok === false) { before = null; return tr; }
         // lite's own fill keeps the tab awake like a user's typing. prod3 (fault D2): it is
         // marked as the agent's edit, not the owner's: `look` may then load the next page
         // in this tab, and the budget may put it to sleep once hidden.
@@ -3942,7 +4124,7 @@
   lite.changes = (fast) => {
     ensureMut();
     if (!before) return {};
-    replyText = visText();
+    replyText = waitText();
     const b = before, a = state();
     before = null;
     const out = {};
@@ -4215,7 +4397,7 @@
           if (no) return { ok: false, listed: no };
           L.listedFrames = o.listedFrames || null;
           L.at = o.at || null; L.hover = !!o.hover; L.dragTo = o.dragTo || null; L.right = !!o.right; L.dbl = !!o.dbl; L.hold = o.hold || 0; L.judge = o.judge || 0; L.signedIn = !!o.signed;
-          const r = L.act(q.kind, q.n, q.arg, null, q.w || null);
+          const r = await L.act(q.kind, q.n, q.arg, null, q.w || null);
           if (!r || r.ok !== true) return r;
           if (q.w) r.waited = await L.waited();
           else await L.calm(q.quiet || 150, 3000);

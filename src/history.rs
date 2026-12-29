@@ -505,7 +505,7 @@ pub fn command(args: &[String]) -> Value {
 /// engines (DuckDuckGo, Google, Bing, Brave, Ecosia, Kagi, Perplexity, Startpage, Yahoo,
 /// Wikipedia's search: every engine Home can be set to, prefs.rs), else None. Used for addresses an agent opens (`open`, `look`, `steps`).
 pub fn search_words_of(url: &str) -> Option<String> {
-    let u = glib::Uri::parse(url, glib::UriFlags::NONE).ok()?;
+    let u = glib::Uri::parse(url, glib::UriFlags::ENCODED_QUERY).ok()?;
     let host = u.host()?.to_lowercase();
     let host = host.trim_start_matches("www.").trim_start_matches("html.").trim_start_matches("lite.");
     let path = u.path().to_string();
@@ -755,5 +755,11 @@ mod tests {
         assert!(age_weight(2 * DAY) > age_weight(10 * DAY));
         assert!(age_weight(10 * DAY) > age_weight(20 * DAY));
         assert!(age_weight(20 * DAY) > age_weight(60 * DAY));
+    }
+
+    #[test]
+    fn search_words_preserve_encoded_plus_and_ampersand() {
+        assert_eq!(search_words_of("https://kagi.com/search?q=C%2B%2B+%26+Rust").as_deref(), Some("C++ & Rust"));
+        assert_eq!(search_words_of("https://www.perplexity.ai/search?q=a%26b").as_deref(), Some("a&b"));
     }
 }

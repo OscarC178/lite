@@ -72,16 +72,20 @@ fn searches_json() -> Vec<String> {
         .collect()
 }
 
+fn history_json() -> Vec<serde_json::Value> {
+    crate::history::pages(200, "")
+        .into_iter()
+        .map(|p| json!({"title": if p.title.is_empty() { p.url.clone() } else { p.title }, "url": p.url, "visits": p.visits}))
+        .collect()
+}
+
 /// The user script that hands initial data to the page.
 pub fn data_script() -> String {
     let bm: Vec<serde_json::Value> = crate::bookmarks::list()
         .into_iter()
         .map(|b| json!({"title": b.title, "url": b.url}))
         .collect();
-    let hist: Vec<serde_json::Value> = crate::history::pages(8, "")
-        .into_iter()
-        .map(|p| json!({"title": if p.title.is_empty() { p.url.clone() } else { p.title }, "url": p.url, "visits": p.visits}))
-        .collect();
+    let hist = history_json();
     let total_hist = crate::history::pages(5000, "").len();
     let split = crate::bookmarks::split_preset();
     let prefs = crate::prefs::get();
@@ -116,6 +120,8 @@ pub fn memory_js(mb: u64, tabs: usize, awake: usize) -> String {
         "awake": awake,
         "at": at,
         "bookmarks": bm,
+        "history": history_json(),
+        "historyCount": crate::history::pages(5000, "").len(),
         "searches": searches_json(),
         "splitPresets": split_presets_json(),
         "stats": crate::stats::snapshot().to_json(),

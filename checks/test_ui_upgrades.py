@@ -111,7 +111,7 @@ def main():
     with open(os.path.join(prof, "history.json"), "w") as f:
         json.dump({
             "version": 1,
-            "pages": [],
+            "pages": [{"url": "https://github.com/example/lite-repo", "title": "Lite Repo History", "first": now_s, "last": now_s, "visits": 4}],
             "searches": [{"words": "how do i screenshot on linux", "first": now_s, "last": now_s, "count": 2}],
         }, f)
     sock = os.path.join(rt, "ctl.sock")
@@ -223,6 +223,17 @@ def main():
             (q_ref, act_typed),
         )
         if q_ref:
+            sock_call(sock, "fill", q_ref, "lite-repo")
+            time.sleep(0.4)
+        act_hist = sock_call(sock, "query", "#actions .act", "--attrs")
+        act_hist_text = " ".join(act_hist.get("found") or []).lower()
+        check(
+            "3g: Typing in Home search shows matching visited page history and zero bookmarks",
+            "lite repo history" in act_hist_text
+            and "howdoibookmark" not in act_hist_text,
+            (q_ref, act_hist),
+        )
+        if q_ref:
             sock_call(sock, "fill", q_ref, "")
             time.sleep(0.25)
 
@@ -332,6 +343,19 @@ def main():
             and ch_web.get("reader_visible") is True,
             ch_web,
         )
+        addr_sug = sock_call(sock, "ui-type", "lite-repo")
+        time.sleep(0.35)
+        addr_items = addr_sug.get("items") or []
+        check(
+            "8c: Typing in top address bar opens history suggestions popover",
+            addr_sug.get("open") is True and "https://github.com/example/lite-repo" in addr_items,
+            addr_sug,
+        )
+        addr_shot = os.environ.get("LITE_ADDR_SHOT")
+        if addr_shot:
+            sock_call(sock, "ui-shot", addr_shot)
+            time.sleep(0.3)
+        sock_call(sock, "ui-key", "Escape")
         sock_call(sock, "ui-reader")
         time.sleep(0.8)
         q_on = sock_call(sock, "query", "#lite-reader-overlay", "--attrs")

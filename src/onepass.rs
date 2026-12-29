@@ -595,12 +595,20 @@ fn run_op_direct(bin: &str, args: &[&str], timeout: Duration) -> Result<String, 
     // The command has ended; its output is normally complete at once. Two seconds covers
     // a helper it left behind that still holds a pipe; that helper is then ended too.
     let grace = Duration::from_secs(2);
-    let stdout = out_rx.recv_timeout(grace);
-    let stderr = err_rx.recv_timeout(grace);
+    let mut stdout = out_rx.recv_timeout(grace);
+    let mut stderr = err_rx.recv_timeout(grace);
     if stdout.is_err() || stderr.is_err() {
         #[cfg(unix)]
         unsafe {
             libc::kill(-(child.id() as i32), libc::SIGKILL);
+        }
+        // Once the helper is killed, collect any buffered bytes released as pipes close.
+        let drain = Duration::from_millis(500);
+        if stdout.is_err() {
+            stdout = out_rx.recv_timeout(drain);
+        }
+        if stderr.is_err() {
+            stderr = err_rx.recv_timeout(drain);
         }
     }
     let stdout = stdout.unwrap_or_default();
@@ -841,12 +849,17 @@ pub fn parse_credentials(json_text: &str) -> Result<Credentials, String> {
             || label.contains("previous");
         if email.is_none()
             && !is_bad_meta
+            // Never an OTP or concealed field: an "Email OTP" field can hold an otpauth:// seed.
+            && ftype != "OTP"
+            && ftype != "CONCEALED"
             && (ftype == "EMAIL" || label.contains("email") || label.contains("e-mail"))
         {
             email = Some(s.to_string());
         }
         if username.is_none()
             && !is_bad_meta
+            && ftype != "OTP"
+            && ftype != "CONCEALED"
             && (ftype == "EMAIL"
                 || matches!(label.as_str(), "username" | "email" | "e-mail" | "login" | "user id" | "account"))
         {
@@ -1717,8 +1730,24 @@ mod tests {
         let r = run_op_direct(&exits, &[], Duration::from_secs(20));
         assert!(t.elapsed() < Duration::from_secs(8), "success branch took {:?}", t.elapsed());
         // The wrapper's own output was written before it exited; the helper's open pipe
-        // only costs the two-second grace.
-        assert!(r.is_ok() || r.is_err());
+        // only costs the two-second grace, and buffered output is collected after kill.
+        assert_eq!(r.unwrap().trim(), "[]");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn extract_credentials_excludes_otp_and_concealed_from_email_fallback() {
+        let raw = serde_json::json!({
+            "fields": [
+                { "type": "OTP", "label": "Email OTP", "value": "otpauth://totp/Example?secret=ABC" },
+                { "type": "CONCEALED", "label": "Email secret", "value": "hidden-seed-123" },
+                { "purpose": "PASSWORD", "label": "password", "value": "pw-only" }
+            ]
+        })
+        .to_string();
+        let creds = parse_credentials(&raw).unwrap();
+        assert_eq!(creds.email, None);
+        assert_eq!(creds.username, None);
+        assert_eq!(creds.password.as_deref(), Some("pw-only"));
     }
 }

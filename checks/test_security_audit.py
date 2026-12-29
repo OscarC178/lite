@@ -206,7 +206,7 @@ def main():
 
         # The window screenshot works at all (no session), so a refusal below is the
         # guard and not a renderer that cannot draw.
-        free_png = os.path.join(tmp, "free-win.png")
+        free_png = os.path.join(rt, "free-win.png")
         r_free = sock_call(sock, "ui-shot", free_png)
         free_bytes = b""
         if os.path.exists(free_png):
@@ -224,7 +224,7 @@ def main():
         time.sleep(1.0)
 
         # CWE-863: agent session cannot call ui-shot or ui-tab.
-        shot_out = os.path.join(tmp, "agent-win.png")
+        shot_out = os.path.join(rt, "agent-win.png")
         r_uishot = sock_call(sock, "ui-shot", shot_out, session="bot")
         check(
             "CWE-863: the ui-shot refusal is the guard, not a missing tab",
@@ -240,17 +240,19 @@ def main():
         check("CWE-863: agent session refused ui-tab", r_uitab.get("ok") is False, r_uitab)
 
         # CWE-59: symlink target refused by shot & ui-shot.
+        # Keep the files inside `rt` (an allowed screenshot directory) even when
+        # TMPDIR=/var/tmp so the assertion always exercises the symlink guard.
         # The victim is a real PNG: `shot` also refuses to replace a file that is not a
         # picture, and that older rule would hide a missing symlink check.
-        ok_png = os.path.join(tmp, "page.png")
+        ok_png = os.path.join(rt, "page.png")
         r_shot_ok = sock_call(sock, "shot", ok_png)
         check("shot to a plain path writes a PNG", r_shot_ok.get("ok") is True and os.path.exists(ok_png), r_shot_ok)
-        png_victim = os.path.join(tmp, "victim.png")
+        png_victim = os.path.join(rt, "victim.png")
         with open(png_victim, "wb") as f:
             f.write(free_bytes or PNG_MAGIC)
         with open(png_victim, "rb") as f:
             before = f.read()
-        sym_png = os.path.join(tmp, "link.png")
+        sym_png = os.path.join(rt, "link.png")
         os.symlink(png_victim, sym_png)
         r_shot_sym = sock_call(sock, "shot", sym_png)
         r_uishot_sym = sock_call(sock, "ui-shot", sym_png)
